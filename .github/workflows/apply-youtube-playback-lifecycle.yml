@@ -11,7 +11,7 @@ permissions:
 jobs:
   apply-and-verify:
     if: startsWith(github.head_ref, 'codex/youtube-playback-lifecycle')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout lifecycle branch
         uses: actions/checkout@v4
