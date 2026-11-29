@@ -213,7 +213,7 @@ jobs:
       - name: Run Media3 playback integration tests on emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          ANDROID_I_WANT_TCG: 'yes'
+          ANDROID_I_WANT_MY_TCG: 'yes'
         with:
           api-level: 35
           target: google_apis
