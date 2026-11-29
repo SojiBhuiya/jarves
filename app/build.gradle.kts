@@ -101,26 +101,40 @@ dependencies {
 }
 
 // CI emulator runs: on software-emulated (TCG) runners the package manager
-// service can lag several minutes behind boot_completed, and installing the
-// test APK then fails with "cmd: Can't find service: package". Wait for the
-// service before any connected test instead of racing it. Only affects
+// service can vanish after boot_completed, and installing the test APK then
+// fails with "cmd: Can't find service: package". A single `service check`
+// is not enough: it once reported "found" 45s before the install failed.
+// So probe the exact command the installer uses (`cmd package`), and probe
+// it again right before the install runs. Only affects
 // connectedDebugAndroidTest; unit tests and assemble are untouched.
 tasks.register<Exec>("waitForEmulatorPackageService") {
     group = "verification"
-    description = "Waits until the connected emulator's package service answers."
+    description = "Waits until the connected emulator's package service answers cmd calls."
     commandLine(
         "sh", "-c",
         "for i in \$(seq 1 60); do " +
-            "if adb shell service check package 2>/dev/null | grep -q 'Service package: found'; then " +
-            "echo 'Package service is up.'; exit 0; fi; " +
+            "if adb shell cmd package list packages >/dev/null 2>&1; then " +
+            "echo 'Package service answers cmd calls.'; break; fi; " +
+            "if [ \"\$i\" -eq 60 ]; then echo 'Package service did not answer in 10 minutes.'; exit 1; fi; " +
             "sleep 10; done; " +
-            "echo 'Package service did not come up in 10 minutes.'; " +
-            "adb shell service check package || true; exit 1"
+            "sleep 60"
     )
 }
 
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     dependsOn("waitForEmulatorPackageService")
+    doFirst {
+        project.exec {
+            commandLine(
+                "sh", "-c",
+                "for i in \$(seq 1 30); do " +
+                    "if adb shell cmd package list packages >/dev/null 2>&1; then " +
+                    "echo 'Package service answers right before install.'; exit 0; fi; " +
+                    "sleep 10; done; " +
+                    "echo 'Package service did not answer before install.'; exit 1"
+            )
+        }
+    }
 }
 
 
