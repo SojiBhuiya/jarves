@@ -225,17 +225,7 @@ jobs:
           script: |
             adb devices -l
             echo "Waiting for the emulator shell to answer..."
-            for i in $(seq 1 60); do
-              if [ "$(adb shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r')" = "30" ]; then
-                  echo "Emulator shell answers (API 30)."
-                      break
-                        fi
-                          if [ "$i" -eq 60 ]; then
-                              echo "Emulator shell did not answer in 10 minutes."
-                                  exit 1
-                                    fi
-                                      sleep 10
-                                      done
+            for i in $(seq 1 60); do if [ "$(adb shell getprop ro.build.version.sdk 2>/dev/null | tr -d '\r')" = "30" ]; then echo "Emulator shell answers (API 30)."; break; fi; if [ "$i" -eq 60 ]; then echo "Emulator shell did not answer in 10 minutes."; exit 1; fi; sleep 10; done
             gradle :app:connectedDebugAndroidTest
 
       - name: Remove temporary bootstrap workflow
