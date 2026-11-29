@@ -121,8 +121,19 @@ tasks.register<Exec>("waitForEmulatorPackageService") {
     )
 }
 
+tasks.register<Exec>("dumpEmulatorLogcat") {
+    group = "verification"
+    description = "Prints the emulator logcat errors after connected tests, for crash diagnosis."
+    isIgnoreExitValue = true
+    commandLine(
+        "sh", "-c",
+        "adb logcat -d -b main -b system -b crash -v threadtime '*:E' 2>/dev/null | tail -n 400 || true"
+    )
+}
+
 tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     dependsOn("waitForEmulatorPackageService")
+    finalizedBy("dumpEmulatorLogcat")
     doFirst {
         project.exec {
             commandLine(
