@@ -14,6 +14,7 @@ android {
         targetSdk = 35
         versionCode = 31
         versionName = "0.2.29"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // ---- 0.2.7: ONE fixed signing key for every installed APK.
@@ -92,6 +93,8 @@ dependencies {
     // runtime must not be left to a transitive version.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     // Host-JVM implementation for exercising the real Android org.json frame-handling path.
     testImplementation("org.json:json:20240303")
     // Exercises the REAL OkHttp transport (incl. gzip/chunked decoding) instead of a fake —

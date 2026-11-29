@@ -1,6 +1,7 @@
 package com.sojibhuiya.jarves
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -101,12 +103,16 @@ import com.sojibhuiya.jarves.youtube.OkHttpNewPipeDownloader
 import com.sojibhuiya.jarves.youtube.YouTubeApiKeyStore
 import com.sojibhuiya.jarves.youtube.YouTubeAuthHolder
 import com.sojibhuiya.jarves.youtube.YouTubeCookieStore
+import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubePlayerController
 import com.sojibhuiya.jarves.youtube.YouTubePlayerHolder
 import com.sojibhuiya.jarves.youtube.YouTubePlayerOverlay
 import com.sojibhuiya.jarves.youtube.YouTubePlayerUiState
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
+import com.sojibhuiya.jarves.youtube.YouTubeStreams
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
+import com.sojibhuiya.jarves.youtube.officialYouTubeWatchUrl
+import com.sojibhuiya.jarves.youtube.requestYouTubePlayback
 import kotlinx.coroutines.flow.first
 import com.sojibhuiya.jarves.ui.chats.ChatsScreen
 import com.sojibhuiya.jarves.storage.AndroidMicSensitivityStore
@@ -137,7 +143,10 @@ import com.sojibhuiya.jarves.ui.components.SectionLabel
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -262,22 +271,41 @@ private fun AgiApp() {
     val youTubeController = remember { YouTubePlayerController(context.applicationContext) }
     val youTubePlayerState by youTubeController.state.collectAsState()
     var youTubeUiState by remember { mutableStateOf<YouTubePlayerUiState>(YouTubePlayerUiState.Hidden) }
+    var youTubeIssue by remember { mutableStateOf<YouTubePlaybackIssue?>(null) }
+    var youTubeRequest by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(youTubePlayerState.issue) {
+        if (youTubeUiState == YouTubePlayerUiState.Playing) {
+            youTubePlayerState.issue?.let { youTubeIssue = it }
+        }
+    }
     var videoQueue by remember { mutableStateOf<List<YouTubeVideo>>(emptyList()) }
     var queueIndex by remember { mutableStateOf(-1) }
 
+    fun submitYouTubeVideo(video: YouTubeVideo, streams: YouTubeStreams): YouTubePlaybackIssue? {
+        val issue = youTubeController.play(video, streams)
+        if (issue == null) {
+            queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
+            youTubeUiState = YouTubePlayerUiState.Playing
+        }
+        return issue
+    }
+
+    fun closeYouTubePlayer() {
+        youTubeRequest?.cancel()
+        youTubeIssue = null
+        youTubeController.stop()
+        youTubeUiState = YouTubePlayerUiState.Hidden
+    }
+
     /** Plays a video picked from a card or from the queue (next / previous). */
     fun playYouTubeVideo(video: YouTubeVideo) {
-        scope.launch {
-            val streams = runCatching { youTubeResolver.resolve(video.videoId) }.getOrNull()
-            if (streams == null || streams.failure != null ||
-                (streams.videoUrl == null && streams.audioUrl == null)
-            ) {
-                status = "ভিডিও চালানো যায়নি"
-                return@launch
-            }
-            queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
-            youTubeController.play(video, streams)
-            youTubeUiState = YouTubePlayerUiState.Playing
+        youTubeRequest?.cancel()
+        youTubeIssue = null
+        youTubeRequest = scope.launch {
+            youTubeIssue = requestYouTubePlayback(
+                video.videoId,
+                resolve = { youTubeResolver.resolve(video.videoId) }
+            ) { submitYouTubeVideo(video, it) }
         }
     }
 
@@ -502,21 +530,21 @@ private fun AgiApp() {
                 youtubeKeyProvider = { youTubeKeyStore.load() },
                 youtubeResolver = youTubeResolver,
                 onYouTubePlay = { video, streams ->
-                    scope.launch {
-                        queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
-                        youTubeController.play(video, streams)
-                        youTubeUiState = YouTubePlayerUiState.Playing
+                    withContext(Dispatchers.Main.immediate) {
+                        youTubeRequest?.cancel()
+                        youTubeIssue = null
+                        submitYouTubeVideo(video, streams)
                     }
+                },
+                onYouTubePlayFailure = { issue ->
+                    withContext(Dispatchers.Main.immediate) { youTubeIssue = issue }
                 },
                 onYouTubeControl = { action ->
                     scope.launch {
                         when (action) {
                             "pause" -> youTubeController.pause()
                             "resume" -> youTubeController.resume()
-                            "stop" -> {
-                                youTubeController.stop()
-                                youTubeUiState = YouTubePlayerUiState.Hidden
-                            }
+                            "stop" -> closeYouTubePlayer()
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                         }
@@ -524,6 +552,8 @@ private fun AgiApp() {
                 },
                 onYouTubeSearchResults = { videos ->
                     scope.launch {
+                        youTubeRequest?.cancel()
+                        youTubeIssue = null
                         videoQueue = videos
                         queueIndex = -1
                         youTubeUiState = YouTubePlayerUiState.Choose(videos)
@@ -610,6 +640,8 @@ private fun AgiApp() {
             latestEngine.value?.stop(CloseInitiator.LIFECYCLE)
             LiveSessionService.stop(context.applicationContext)
             networkMonitor.close()
+            // Detach UI observation but leave the foreground media service playing.
+            youTubeController.dispose()
         }
     }
 
@@ -795,10 +827,7 @@ private fun AgiApp() {
                         playerState = youTubePlayerState,
                         player = YouTubePlayerHolder.player(context.applicationContext),
                         onPick = { video -> playYouTubeVideo(video) },
-                        onClose = {
-                            youTubeController.stop()
-                            youTubeUiState = YouTubePlayerUiState.Hidden
-                        },
+                        onClose = { closeYouTubePlayer() },
                         onPause = { youTubeController.pause() },
                         onResume = { youTubeController.resume() },
                         onSeek = { youTubeController.seekTo(it) },
@@ -806,10 +835,46 @@ private fun AgiApp() {
                         onNext = { if (queueIndex >= 0) playQueueIndex(queueIndex + 1) },
                         onPrevious = { if (queueIndex >= 0) playQueueIndex(queueIndex - 1) }
                     )
+                    youTubeIssue?.let { issue ->
+                        YouTubePlaybackFailureDialog(issue, onDismiss = { youTubeIssue = null })
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun YouTubePlaybackFailureDialog(issue: YouTubePlaybackIssue, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val watchUrl = officialYouTubeWatchUrl(issue.videoId)
+    var appUnavailable by remember(issue) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(issue.message) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(issue.diagnostic)
+                if (appUnavailable) Text("এই ডিভাইসে অফিসিয়াল YouTube অ্যাপ খোলা যায়নি।")
+            }
+        },
+        confirmButton = {
+            if (watchUrl != null) {
+                TextButton(onClick = {
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(watchUrl))
+                            .setPackage("com.google.android.youtube"))
+                        onDismiss()
+                    } catch (_: ActivityNotFoundException) {
+                        appUnavailable = true
+                    } catch (_: SecurityException) {
+                        appUnavailable = true
+                    }
+                }) { Text("YouTube অ্যাপে খুলুন") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("বন্ধ করুন") } }
+    )
 }
 
 @Composable

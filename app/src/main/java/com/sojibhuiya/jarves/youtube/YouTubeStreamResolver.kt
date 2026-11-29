@@ -1,12 +1,14 @@
 package com.sojibhuiya.jarves.youtube
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.stream.StreamInfo
-import java.io.IOException
 
 /** Resolves a videoId into direct playback URLs (no YouTube player, no ads). */
 interface YouTubeStreamResolver {
@@ -15,18 +17,17 @@ interface YouTubeStreamResolver {
 
 /**
  * Picks the streams ExoPlayer gets. Pure, so it is unit-tested without the network:
- * the best muxed (audio included) video at most 1080p, falling back to any muxed video,
- * then to the best video-only stream; plus the highest-bitrate audio-only stream for
- * lock-screen / audio-only playback.
+ * Prefer muxed (audio included) video to separate tracks and cap the first choice at
+ * 1080p when available. Keep the highest-bitrate audio-only stream independently.
  */
 internal fun pickPlaybackStreams(
     videos: List<StreamCandidate>,
     audios: List<StreamCandidate>
 ): Pair<String?, String?> {
-    val muxed = videos.filter { it.hasAudio && it.url.isNotBlank() }
-    val videoUrl = muxed.filter { it.height in 1..1080 }.maxByOrNull { it.height }?.url
-        ?: muxed.maxByOrNull { it.height }?.url
-        ?: videos.filter { it.url.isNotBlank() }.maxByOrNull { it.height }?.url
+    val available = videos.filter { it.url.isNotBlank() }
+    val preferred = available.filter { it.hasAudio }.ifEmpty { available }
+    val videoUrl = preferred.filter { it.height in 1..1080 }.maxByOrNull { it.height }?.url
+        ?: preferred.maxByOrNull { it.height }?.url
     val audioUrl = audios.filter { it.url.isNotBlank() }.maxByOrNull { it.bitrate }?.url
     return videoUrl to audioUrl
 }
@@ -61,108 +62,90 @@ open class NewPipeStreamResolver(
         val id = videoId.trim()
         if (id.isEmpty()) return YouTubeStreams(videoId = id, failure = YouTubeFailure.EMPTY)
         return withContext(Dispatchers.IO) {
-            val fetched = withTimeoutOrNull(timeoutMillis) {
-                runInterruptible { fetch(id) }
-            }
+            val fetched = withTimeoutOrNull(timeoutMillis) { fetch(id) }
             fetched ?: YouTubeStreams(
                 videoId = id,
                 failure = YouTubeFailure.NETWORK,
-                detail = "timeout"
+                detail = "timeout",
+                source = "resolver"
             )
         }
     }
 
-    private fun fetch(videoId: String): YouTubeStreams {
-        val first = tryVisionOs(videoId)
+    private suspend fun fetch(videoId: String): YouTubeStreams {
+        val first = attempt(videoId, "visionOS") { tryVisionOs(videoId) }
         if (first.failure == null) return first
-        if (first.detail.startsWith(BOT_CHECK)) {
-            try {
-                Thread.sleep(retryDelayMillis)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return first
-            }
-            val retried = tryVisionOs(videoId)
-            if (retried.failure == null) return retried.copy(source = "visionOS-retry")
-            val android = androidFallback(videoId)
-            if (android.failure == null) return android
-            // 0.2.25: both ways failed — keep the first cause, but name what the Android
-            // fallback hit too, or the next phone test cannot tell them apart (0.2.24 showed
-            // only the first failure, so the Android result was invisible).
-            return first.copy(
-                detail = "${first.detail}; android ${android.failure} (${android.detail})"
-            )
+        val retry = if (first.failure == YouTubeFailure.REFUSED && first.detail == BOT_CHECK) {
+            delay(retryDelayMillis)
+            attempt(videoId, "visionOS-retry") { tryVisionOs(videoId) }
+        } else null
+        if (retry != null && retry.failure == null) return retry
+        val android = attempt(videoId, "android") {
+            (androidClient ?: AndroidPlayerClient(downloader)).fetch(videoId)
         }
-        // 0.2.26: any other visionOS failure gets the Android attempt too. The phone's
-        // 0.2.25 test proved why: signed in, the bot-check is gone, but visionOS now
-        // throws a plain ExtractionException — the visionOS client plus web cookies is
-        // a combination YouTube answers badly — and the old code returned that failure
-        // without ever trying Android. The Android client plus the signed-in session is
-        // the combination yt-dlp uses.
-        val android = androidFallback(videoId)
         if (android.failure == null) return android
-        return first.copy(
-            detail = "${first.detail}; android ${android.failure} (${android.detail})"
-        )
+        val failures = listOfNotNull(first, retry, android)
+        val primary = failures.firstOrNull { it.failure == YouTubeFailure.REFUSED } ?: first
+        return primary.withFailureTrace(failures.map { it.source to it })
     }
 
-    private fun androidFallback(videoId: String): YouTubeStreams =
-        (androidClient ?: AndroidPlayerClient(downloader)).fetch(videoId)
+    private suspend fun attempt(videoId: String, source: String, fetch: () -> YouTubeStreams): YouTubeStreams =
+        try {
+            val streams = runInterruptible { fetch() }.copy(source = source)
+            if (streams.failure == null && streams.playbackSource() == null) {
+                // A direct video-only URL (even alongside a DASH manifest) is not a
+                // successful in-app resolution if it has no usable direct audio.
+                streams.copy(failure = YouTubeFailure.EMPTY, detail = streams.noMediaDetail(), failureTrace = null)
+            } else {
+                streams
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e is SignInConfirmNotBotException) {
+                YouTubeStreams(videoId, failure = YouTubeFailure.REFUSED, detail = BOT_CHECK, source = source)
+            } else {
+                failedResolution(videoId, source, e)
+            }
+        }
 
     /** One visionOS attempt (the extractor's `StreamInfo` path). Overridden in tests. */
     protected open fun tryVisionOs(videoId: String): YouTubeStreams {
-        ensureInit()
-        return try {
-            val info = StreamInfo.getInfo(
-                NewPipe.getService(0),
-                "https://www.youtube.com/watch?v=$videoId"
-            )
-            val videos = info.videoStreams.map {
-                StreamCandidate(
-                    url = it.url.orEmpty(),
-                    height = parseHeight(it.resolution),
-                    bitrate = it.bitrate,
-                    hasAudio = !it.isVideoOnly
-                )
-            }
-            val audios = info.audioStreams.map {
-                StreamCandidate(
-                    url = it.url.orEmpty(),
-                    height = 0,
-                    bitrate = it.averageBitrate,
-                    hasAudio = true
-                )
-            }
-            val (videoUrl, audioUrl) = pickPlaybackStreams(videos, audios)
-            if (videoUrl == null && audioUrl == null) {
-                return YouTubeStreams(
-                    videoId = videoId,
-                    title = info.name.orEmpty(),
-                    failure = YouTubeFailure.EMPTY,
-                    detail = "no playable streams"
-                )
-            }
-            YouTubeStreams(
-                videoId = videoId,
-                title = info.name.orEmpty(),
-                durationSeconds = if (info.duration > 0) info.duration else null,
-                videoUrl = videoUrl,
-                audioUrl = audioUrl,
-                videoOptions = videos.filter { it.hasAudio }.sortedByDescending { it.height }
-            )
-        } catch (e: IOException) {
-            YouTubeStreams(
-                videoId = videoId,
-                failure = YouTubeFailure.NETWORK,
-                detail = describeFailure(e)
-            )
-        } catch (e: Exception) {
-            YouTubeStreams(
-                videoId = videoId,
-                failure = YouTubeFailure.INTERNAL,
-                detail = describeFailure(e)
+        val info = loadStreamInfo(videoId)
+        val videos = (info.videoStreams + info.videoOnlyStreams).mapNotNull {
+            StreamCandidate(
+                url = playableHttpUrl(it.url) ?: return@mapNotNull null,
+                height = parseHeight(it.resolution),
+                bitrate = it.bitrate,
+                hasAudio = !it.isVideoOnly
             )
         }
+        val audios = info.audioStreams.mapNotNull {
+            StreamCandidate(
+                url = playableHttpUrl(it.url) ?: return@mapNotNull null,
+                bitrate = it.averageBitrate,
+                hasAudio = true
+            )
+        }
+        val (videoUrl, audioUrl) = pickPlaybackStreams(videos, audios)
+        if (videoUrl == null && audioUrl == null) {
+            return YouTubeStreams(videoId, failure = YouTubeFailure.EMPTY, detail = "no playable streams")
+        }
+        return YouTubeStreams(
+            videoId = videoId,
+            title = info.name.orEmpty(),
+            durationSeconds = if (info.duration > 0) info.duration else null,
+            videoUrl = videoUrl,
+            audioUrl = audioUrl,
+            videoOptions = videos.filter { it.hasAudio }.sortedByDescending { it.height },
+            videoHasAudio = videos.any { it.url == videoUrl && it.hasAudio }
+        )
+    }
+
+    /** Provides extractor output; tests supply a StreamInfo fixture without making requests. */
+    protected open fun loadStreamInfo(videoId: String): StreamInfo {
+        ensureInit()
+        return StreamInfo.getInfo(NewPipe.getService(0), "https://www.youtube.com/watch?v=$videoId")
     }
 
     private fun ensureInit() {
@@ -181,20 +164,6 @@ open class NewPipeStreamResolver(
          * "confirm you're not a bot" challenge (see `SignInConfirmNotBotException`). */
         private const val BOT_CHECK = "SignInConfirmNotBotException"
     }
-}
-
-/**
- * 0.2.26: the failure detail carries the exception's message too, not just its class
- * name — the 0.2.25 phone test showed only "ExtractionException", which says nothing
- * about what YouTube actually answered. No message means the plain class name, so
- * existing detail strings are unchanged. The message is bounded to one line so the
- * diagnostics stay readable.
- */
-internal fun describeFailure(e: Exception): String {
-    val name = e.javaClass.simpleName
-    val message = e.message?.replace('\n', ' ')?.replace('\r', ' ')?.trim()
-        ?.takeIf { it.isNotBlank() }?.take(200)
-    return if (message == null) name else "$name: $message"
 }
 
 /** "720p", "720p60" → 720. Anything else → 0 (sorts last). */

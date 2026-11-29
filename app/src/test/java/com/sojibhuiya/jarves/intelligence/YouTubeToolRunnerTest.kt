@@ -1,11 +1,13 @@
 package com.sojibhuiya.jarves.intelligence
 
+import com.sojibhuiya.jarves.youtube.YOUTUBE_REFUSAL_BENGALI
 import com.sojibhuiya.jarves.youtube.YouTubeFailure
+import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
 import com.sojibhuiya.jarves.youtube.YouTubeStreamResolver
 import com.sojibhuiya.jarves.youtube.YouTubeStreams
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.awaitCancellation
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -14,6 +16,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -30,7 +33,7 @@ class YouTubeToolRunnerTest {
     private val played = LinkedBlockingQueue<Pair<YouTubeVideo, YouTubeStreams>>()
     private val controlled = LinkedBlockingQueue<String>()
     private val searched = LinkedBlockingQueue<List<YouTubeVideo>>()
-    private val failedPlays = LinkedBlockingQueue<String>()
+    private val failedPlays = LinkedBlockingQueue<YouTubePlaybackIssue>()
     private val playedSources = LinkedBlockingQueue<String>()
 
     private class FakeResolver(var streams: YouTubeStreams? = null) : YouTubeStreamResolver {
@@ -44,7 +47,8 @@ class YouTubeToolRunnerTest {
     private fun runner(
         key: String? = "test-key",
         resolver: YouTubeStreamResolver = FakeResolver(),
-        client: YouTubeSearchClient? = null
+        client: YouTubeSearchClient? = null,
+        submit: suspend (YouTubeVideo, YouTubeStreams) -> YouTubePlaybackIssue? = { _, _ -> null }
     ): YouTubeToolRunner {
         val searchClient = client ?: YouTubeSearchClient(
             baseUrl = server.url("/").toString().dropLast(1)
@@ -56,7 +60,10 @@ class YouTubeToolRunnerTest {
             onResult = { callId, functionName, result, _ ->
                 results.add(Triple(callId, functionName, result))
             },
-            onPlayVideo = { video, streams -> played.add(video to streams) },
+            onPlayVideo = { video, streams ->
+                played.add(video to streams)
+                submit(video, streams)
+            },
             onControl = { action -> controlled.add(action) },
             onSearchResults = { videos -> searched.add(videos) },
             onPlayFailure = { cause -> failedPlays.add(cause) },
@@ -132,7 +139,7 @@ class YouTubeToolRunnerTest {
         runner(resolver = resolver).handlePlay(YouTubePlayCall("c1", "abc123", "Old Song"))
         val (_, name, result) = awaitResult()
         assertEquals(LiveSessionConfig.FUNCTION_PLAY_VIDEO, name)
-        assertTrue(result.contains("Playing Old Song."))
+        assertTrue(result.contains("Starting playback for Old Song."))
         val (video, playedStreams) = played.poll(5, TimeUnit.SECONDS)
             ?: throw AssertionError("onPlayVideo was not called")
         assertEquals("abc123", video.videoId)
@@ -168,7 +175,74 @@ class YouTubeToolRunnerTest {
             YouTubeStreams(videoId = "bad123", failure = YouTubeFailure.INTERNAL, detail = "ExtractionException")
         )
         runner(resolver = resolver).handlePlay(YouTubePlayCall("c1", "bad123", "Bad Song"))
-        assertEquals("INTERNAL (ExtractionException)", failedPlays.poll(5, TimeUnit.SECONDS))
+        assertEquals("resolve [visionOS]: INTERNAL (ExtractionException)",
+            failedPlays.poll(5, TimeUnit.SECONDS)?.diagnostic)
+    }
+
+    @Test
+    fun refusalUsesTheBengaliLineAndOffersOnlyTheSelectedId() {
+        val id = "A_BcDeF12xY"
+        val resolver = FakeResolver(YouTubeStreams(id, failure = YouTubeFailure.REFUSED,
+            detail = "playability:LOGIN_REQUIRED", source = "android"))
+        runner(resolver = resolver).handlePlay(YouTubePlayCall("c1", id, "Selected Song"))
+        val (_, _, result) = awaitResult()
+        assertEquals(1, result.split(YOUTUBE_REFUSAL_BENGALI).size - 1)
+        assertTrue(result.contains("this same video"))
+        val issue = requireNotNull(failedPlays.poll(5, TimeUnit.SECONDS))
+        assertEquals(id, issue.videoId)
+        assertEquals(YOUTUBE_REFUSAL_BENGALI, issue.message)
+        assertNull(played.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun unsuccessfulSubmissionNeverReportsPlaybackStart() {
+        val streams = YouTubeStreams("abc123", audioUrl = "https://example.test/a.m4a")
+        runner(resolver = FakeResolver(streams), submit = { _, _ ->
+            throw IllegalStateException("https://example.test/a?sig=secret")
+        }).handlePlay(YouTubePlayCall("c1", "abc123", "Song"))
+        val (_, _, result) = awaitResult()
+        assertEquals("The player could not start (Media3 [visionOS]: IllegalStateException).", result)
+        assertEquals(YouTubePlaybackIssue.Kind.PLAYER, failedPlays.poll(5, TimeUnit.SECONDS)?.kind)
+        assertNull(playedSources.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun cancelledResolutionDoesNotStartPlaybackOrReportFailure() {
+        val resolving = CountDownLatch(1)
+        val resolver = object : YouTubeStreamResolver {
+            override suspend fun resolve(videoId: String): YouTubeStreams {
+                resolving.countDown()
+                awaitCancellation()
+            }
+        }
+        val r = runner(resolver = resolver)
+        r.handlePlay(YouTubePlayCall("c1", "abc123", "Song"))
+        assertTrue(resolving.await(5, TimeUnit.SECONDS))
+        r.cancel(listOf("c1"))
+        assertNull(results.poll(200, TimeUnit.MILLISECONDS))
+        assertNull(failedPlays.poll())
+        assertNull(played.poll())
+    }
+
+    @Test
+    fun resolverDetailsNeverReachVoiceToolOutputOrDiagnostics() {
+        val streams = YouTubeStreams("abc123", failure = YouTubeFailure.INTERNAL,
+            detail = "ExtractionException\nAuthorization: Bearer synthetic-token",
+            source = "android; Cookie: SID=synthetic-cookie")
+        runner(resolver = FakeResolver(streams)).handlePlay(YouTubePlayCall("c1", "abc123", "Song"))
+        val (_, _, result) = awaitResult()
+        val expected = "resolve [resolver]: INTERNAL"
+        assertEquals("The video could not be resolved ($expected).", result)
+        assertEquals(expected, failedPlays.poll(5, TimeUnit.SECONDS)?.diagnostic)
+    }
+
+    @Test
+    fun successfulPlayReportsOnlyAKnownSourceLabel() {
+        val streams = YouTubeStreams("abc123", audioUrl = "https://example.test/a.m4a",
+            source = "https://example.test/v?sig=synthetic-signature")
+        runner(resolver = FakeResolver(streams)).handlePlay(YouTubePlayCall("c1", "abc123", "Song"))
+        awaitResult()
+        assertEquals("resolver", playedSources.poll(5, TimeUnit.SECONDS))
     }
 
     @Test

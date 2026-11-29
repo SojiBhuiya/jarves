@@ -58,9 +58,72 @@ class AndroidPlayerClientTest {
             }}
         """.trimIndent()
         val streams = AndroidPlayerClient.parsePlayerResponse("abc123", json)
-        assertEquals(YouTubeFailure.INTERNAL, streams.failure)
-        assertEquals("SignInConfirmNotBotException", streams.detail)
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
+        assertEquals("playability:LOGIN_REQUIRED", streams.detail)
         assertEquals("android", streams.source)
+    }
+
+    @Test
+    fun `uppercase login required is a refusal without exposing reason text`() {
+        val streams = AndroidPlayerClient.parsePlayerResponse("abc123", """
+            {"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Cookie: SAPISID=secret"}}
+        """.trimIndent())
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
+        assertEquals("playability:LOGIN_REQUIRED", streams.detail)
+    }
+
+    @Test
+    fun `unknown playability status is not echoed`() {
+        val streams = AndroidPlayerClient.parsePlayerResponse("abc123", """
+            {"playabilityStatus":{"status":"https://example.test/?sig=secret"}}
+        """.trimIndent())
+        assertEquals(YouTubeFailure.INTERNAL, streams.failure)
+        assertEquals("unrecognized playability status", streams.detail)
+    }
+
+    private fun responseWith(streamingData: String) = """
+        {"playabilityStatus":{"status":"OK"},"streamingData":$streamingData,
+         "videoDetails":{"videoId":"abc123"}}
+    """.trimIndent()
+
+    @Test
+    fun `cipher-only response has no direct playable streams`() {
+        val streams = AndroidPlayerClient.parsePlayerResponse("abc123", responseWith("""
+            {"adaptiveFormats":[{"mimeType":"video/mp4","signatureCipher":"s=test&url=https://example.test/v"}]}
+        """.trimIndent()))
+        assertEquals(YouTubeFailure.EMPTY, streams.failure)
+        assertNull(streams.playbackSource())
+    }
+
+    @Test
+    fun `manifest-only response has no direct playable streams`() {
+        val streams = AndroidPlayerClient.parsePlayerResponse("abc123", responseWith("""
+            {"dashManifestUrl":"https://example.test/dash","hlsManifestUrl":"https://example.test/hls"}
+        """.trimIndent()))
+        assertEquals(YouTubeFailure.EMPTY, streams.failure)
+        assertNull(streams.playbackSource())
+    }
+
+    @Test
+    fun `direct adaptive video and audio are marked as separate tracks`() {
+        val streams = AndroidPlayerClient.parsePlayerResponse("abc123", responseWith("""
+            {"adaptiveFormats":[{"mimeType":"video/mp4","url":"https://example.test/v.mp4"},
+             {"mimeType":"audio/mp4","url":"https://example.test/a.m4a"}]}
+        """.trimIndent()))
+        assertNull(streams.failure)
+        assertEquals(false, streams.videoHasAudio)
+        assertEquals(YouTubePlaybackSource("https://example.test/v.mp4", "https://example.test/a.m4a"),
+            streams.playbackSource())
+    }
+
+    @Test
+    fun `direct adaptive audio alone is playable`() {
+        val streams = AndroidPlayerClient.parsePlayerResponse("abc123", responseWith("""
+            {"adaptiveFormats":[{"mimeType":"audio/mp4","url":"https://example.test/a.m4a"}]}
+        """.trimIndent()))
+        assertNull(streams.failure)
+        assertNull(streams.videoUrl)
+        assertEquals(YouTubePlaybackSource("https://example.test/a.m4a", audioOnly = true), streams.playbackSource())
     }
 
     @Test
@@ -277,6 +340,22 @@ class AndroidPlayerClientFetchTest {
         assertEquals("https://example.test/v18.mp4", streams.videoUrl)
         assertEquals("android", streams.source)
         assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `signed-in login required is not buried by an anonymous HTTP failure`() {
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setResponseCode(400))
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        val streams = AndroidPlayerClient(
+            OkHttpNewPipeDownloader(),
+            visitorIdUrl = server.url("/visitor_id").toString(),
+            playerUrlBase = server.url("/player").toString()
+        ).fetch("abc123")
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
+        assertEquals("anonymous HTTP (400); signed-in REFUSED (playability:LOGIN_REQUIRED)", streams.detail)
+        assertEquals(4, server.requestCount)
     }
 
     @Test
