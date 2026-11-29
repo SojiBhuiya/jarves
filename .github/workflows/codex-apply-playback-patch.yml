@@ -25,7 +25,8 @@ jobs:
             echo "Playback patch already applied; nothing to do."
             exit 0
           fi
-          test "$(git rev-parse HEAD)" = "e067bfa482db5044e126a66855b78beda11aedfa"
+          git merge-base --is-ancestor e067bfa482db5044e126a66855b78beda11aedfa HEAD
+          git diff --quiet e067bfa482db5044e126a66855b78beda11aedfa HEAD -- . ':(exclude).github/workflows/codex-apply-playback-patch.yml'
           test -z "$(git status --porcelain)"
 
       - name: Download and verify archived patch
