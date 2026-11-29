@@ -100,4 +100,27 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
+// CI emulator runs: on software-emulated (TCG) runners the package manager
+// service can lag several minutes behind boot_completed, and installing the
+// test APK then fails with "cmd: Can't find service: package". Wait for the
+// service before any connected test instead of racing it. Only affects
+// connectedDebugAndroidTest; unit tests and assemble are untouched.
+tasks.register<Exec>("waitForEmulatorPackageService") {
+    group = "verification"
+    description = "Waits until the connected emulator's package service answers."
+    commandLine(
+        "sh", "-c",
+        "for i in \$(seq 1 60); do " +
+            "if adb shell service check package 2>/dev/null | grep -q 'Service package: found'; then " +
+            "echo 'Package service is up.'; exit 0; fi; " +
+            "sleep 10; done; " +
+            "echo 'Package service did not come up in 10 minutes.'; " +
+            "adb shell service check package || true; exit 1"
+    )
+}
+
+tasks.named("connectedDebugAndroidTest") {
+    dependsOn("waitForEmulatorPackageService")
+}
+
 
