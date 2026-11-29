@@ -217,7 +217,12 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          script: gradle :app:connectedDebugAndroidTest
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data
+          disable-animations: true
+          emulator-boot-timeout: 900
+          script: |
+            adb devices -l
+            gradle :app:connectedDebugAndroidTest
 
       - name: Remove temporary bootstrap workflow
         run: rm .github/workflows/apply-youtube-playback-lifecycle.yml
