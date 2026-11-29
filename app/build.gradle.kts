@@ -119,7 +119,7 @@ tasks.register<Exec>("waitForEmulatorPackageService") {
     )
 }
 
-tasks.named("connectedDebugAndroidTest") {
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
     dependsOn("waitForEmulatorPackageService")
 }
 
