@@ -9,28 +9,41 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.sojibhuiya.jarves.R
 import java.io.ByteArrayInputStream
 
 /**
@@ -45,10 +58,17 @@ import java.io.ByteArrayInputStream
  * The WebView is destroyed when this leaves the tree, so a closed browser
  * keeps no page running.
  *
- * 0.2.36: the title is English ("Jarves Browser") with a cross button, the
- * video is unmuted once the page loads (YouTube starts autoplay muted), and
- * voice controls reach the page through [controller] (pause, resume, mute,
- * unmute).
+ * 0.2.36: voice controls reach the page through [controller] (pause, resume,
+ * mute, unmute).
+ *
+ * 0.2.37: the own player is gone, so this IS the player now. The top bar
+ * shows the Jarves logo instead of a written name, the window resizes
+ * between full screen and a small floating window (the chat stays usable
+ * around it), and the page loop ([YouTubeBrowserController.startAdHandling])
+ * unmutes the video, mutes during ads and clicks the skip button.
+ *
+ * Resizing only changes this composable's Modifier — the WebView itself is
+ * never recreated, so the video keeps playing through the resize.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -59,12 +79,14 @@ fun YouTubeBrowserPlayer(
 ) {
     // Best-effort autoplay; if the page does not start it, the user taps play.
     val url = officialYouTubeWatchUrl(videoId)?.let { "$it&autoplay=1" } ?: return
+    var small by remember { mutableStateOf(false) }
     // Plain holders, not Compose state: the factory runs while composing, and
     // writing state there would ask for another recomposition.
     val webViewHolder = remember { arrayOfNulls<WebView>(1) }
     val loadedIdHolder = remember { arrayOfNulls<String>(1) }
     val fullscreenHolder = remember { arrayOfNulls<WebChromeClient.CustomViewCallback>(1) }
 
+    BackHandler(onBack = onClose)
     DisposableEffect(Unit) {
         onDispose {
             controller.detach()
@@ -76,23 +98,46 @@ fun YouTubeBrowserPlayer(
         }
     }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+        Column(
+            if (small) {
+                Modifier
+                    .width(340.dp)
+                    .padding(12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0xFF2A323B), RoundedCornerShape(12.dp))
+                    .background(Color.Black)
+            } else {
+                Modifier.fillMaxSize().background(Color.Black)
+            }
+        ) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Jarves Browser", color = Color.White)
+                Image(
+                    painter = painterResource(R.drawable.ic_jarves_logo),
+                    contentDescription = "Jarves",
+                    modifier = Modifier.size(28.dp)
+                )
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = { small = !small }) {
+                    Icon(
+                        if (small) Icons.Default.Fullscreen else Icons.Default.FullscreenExit,
+                        contentDescription = if (small) "বড় করুন" else "ছোট করুন",
+                        tint = Color.White
+                    )
+                }
                 IconButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    Icon(Icons.Default.Close, contentDescription = "বন্ধ করুন", tint = Color.White)
                 }
             }
             AndroidView(
-                modifier = Modifier.fillMaxSize(),
+                modifier = if (small) {
+                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                } else {
+                    Modifier.fillMaxSize()
+                },
                 factory = { ctx ->
                     val container = FrameLayout(ctx)
                     val wv = WebView(ctx).apply {
@@ -102,9 +147,10 @@ fun YouTubeBrowserPlayer(
                         settings.mediaPlaybackRequiresUserGesture = false
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView, url: String?) {
-                                // 0.2.36: YouTube starts autoplay muted — unmute
-                                // once the page loads so sound plays at once.
-                                controller.unmuteOnLoad()
+                                // 0.2.37: the page loop unmutes the video, mutes
+                                // during ads and clicks the skip button when it
+                                // appears. (0.2.36 only unmuted, and only for 10 s.)
+                                controller.startAdHandling()
                             }
 
                             override fun shouldInterceptRequest(
