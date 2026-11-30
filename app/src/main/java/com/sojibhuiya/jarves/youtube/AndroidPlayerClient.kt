@@ -43,6 +43,10 @@ import org.schabi.newpipe.extractor.localization.Localization
  * www.youtube.com when GAPIS gives none, and the failure trace names where the
  * visitorData came from, so the next phone test says which step worked.
  *
+ * 0.2.32: the 0.2.31 phone test proved the GAPIS visitor_id works on the phone
+ * (visitorData=gapis) yet the player still answers LOGIN_REQUIRED with it, so a
+ * refused GAPIS visitorData is retried once with a www-issued one.
+ *
  * Blocking; call on Dispatchers.IO (the resolver does). Playback failures come back as
  * [YouTubeStreams] with `failure` set and `source` "android"; cancellation propagates.
  */
@@ -126,7 +130,16 @@ open class AndroidPlayerClient(
                     source = "android",
                     visitorDataSource = vdSource
                 )
-            parsePlayerResponse(videoId, text).copy(visitorDataSource = vdSource)
+            val first = parsePlayerResponse(videoId, text).copy(visitorDataSource = vdSource)
+            // 0.2.32: if the GAPIS visitorData was refused, retry once with a
+            // www-issued visitorData — the 0.2.31 phone test proved the GAPIS
+            // visitor_id works on the phone (visitorData=gapis) yet the player
+            // still answers LOGIN_REQUIRED, so the issuing endpoint may matter.
+            // A failed retry keeps the first refusal.
+            if (first.failure == YouTubeFailure.REFUSED && vdSource == "gapis") {
+                retryWithWwwVisitorData(downloader, videoId)?.let { return it }
+            }
+            first
         } catch (e: CancellationException) {
             throw e
         } catch (e: InterruptedException) {
@@ -148,6 +161,35 @@ open class AndroidPlayerClient(
                 visitorDataSource = vdSource
             )
         }
+    }
+
+    /**
+     * 0.2.32: one player POST with a fresh www-issued visitorData. Null when
+     * anything fails — the caller keeps the first refusal then. Only used as a
+     * retry after a GAPIS visitorData was refused.
+     */
+    private fun retryWithWwwVisitorData(
+        downloader: OkHttpNewPipeDownloader,
+        videoId: String
+    ): YouTubeStreams? {
+        val wwwData = visitorDataFrom(downloader, visitorIdWwwUrl) ?: return null
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        val body = MiniJson.encode(playerBody(videoId, wwwData))
+            .toByteArray(Charsets.UTF_8)
+        val response = try {
+            downloader.postWithContentTypeJson(
+                playerUrl(videoId), headers(), body, Localization.DEFAULT
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
+        if (response.responseCode() != 200) return null
+        val text = response.responseBody() ?: return null
+        return parsePlayerResponse(videoId, text).copy(visitorDataSource = "www")
     }
 
     /**

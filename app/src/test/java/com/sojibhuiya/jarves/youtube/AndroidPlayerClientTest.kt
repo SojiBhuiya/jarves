@@ -413,6 +413,68 @@ class AndroidPlayerClientFetchTest {
     }
 
     @Test
+    fun `gapis visitorData refused, www visitorData retry plays`() {
+        // 0.2.32: the 0.2.31 phone test proved the GAPIS visitor_id works on
+        // the phone (visitorData=gapis) yet the player still answers
+        // LOGIN_REQUIRED, so a refused GAPIS visitorData is retried once with
+        // a www-issued one.
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfWwwVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody(playerJson))
+        val client = AndroidPlayerClient(
+            OkHttpNewPipeDownloader(),
+            visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
+            playerUrlBase = server.url("/player").toString()
+        )
+        val streams = client.fetch("abc123")
+        assertNull(streams.failure)
+        assertEquals("https://example.test/v18.mp4", streams.videoUrl)
+        assertEquals("www", streams.visitorDataSource)
+        assertEquals(4, server.requestCount)
+        assertEquals("/visitor_id", server.takeRequest().path)
+        assertTrue(server.takeRequest().path!!.startsWith("/player?"))
+        assertEquals("/visitor_id_www", server.takeRequest().path)
+        val retryPlayer = server.takeRequest()
+        assertTrue(retryPlayer.path!!.startsWith("/player?"))
+        assertTrue(retryPlayer.body.readUtf8().contains("CgtfWwwVmlnUEVTZg"))
+    }
+
+    @Test
+    fun `www retry also refused keeps the www source in the trace`() {
+        // 0.2.32: when the www retry is also refused, the trace must name the
+        // www source, so the phone test says the www visitorData was tried.
+        repeat(2) {
+            server.enqueue(
+                MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+            )
+            server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+            server.enqueue(
+                MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfWwwVmlnUEVTZg"}}""")
+            )
+            server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        }
+        val streams = AndroidPlayerClient(
+            OkHttpNewPipeDownloader(),
+            visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
+            playerUrlBase = server.url("/player").toString()
+        ).fetch("abc123")
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
+        assertEquals(
+            "anonymous REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]; " +
+                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]",
+            streams.detail
+        )
+        assertEquals(8, server.requestCount)
+    }
+
+    @Test
     fun `signed-in login required is not buried by an anonymous HTTP failure`() {
         // 0.2.31: both visitor_id steps fail for both attempts here, so the
         // trace must say the visitorData was missing for each.
