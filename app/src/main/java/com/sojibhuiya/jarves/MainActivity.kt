@@ -103,6 +103,7 @@ import com.sojibhuiya.jarves.youtube.NewPipeStreamResolver
 import com.sojibhuiya.jarves.youtube.OkHttpNewPipeDownloader
 import com.sojibhuiya.jarves.youtube.YouTubeApiKeyStore
 import com.sojibhuiya.jarves.youtube.YouTubeAuthHolder
+import com.sojibhuiya.jarves.youtube.YouTubeBrowserPlayer
 import com.sojibhuiya.jarves.youtube.YouTubeCookieStore
 import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubePlayerController
@@ -292,6 +293,10 @@ private fun AgiApp() {
     val youTubePlayerState by youTubeController.state.collectAsState()
     var youTubeUiState by remember { mutableStateOf<YouTubePlayerUiState>(YouTubePlayerUiState.Hidden) }
     var youTubeIssue by remember { mutableStateOf<YouTubePlaybackIssue?>(null) }
+    // 0.2.35: the in-app browser player — opened when the own player cannot
+    // play the video (extraction refused). The old player stays for now; the
+    // browser is the fallback until the phone test proves it.
+    var browserVideoId by remember { mutableStateOf<String?>(null) }
     var youTubeRequest by remember { mutableStateOf<Job?>(null) }
     // 0.2.34: the last crash / mid-playback error, read once at startup from
     // the files CrashLog keeps — the 0.2.33 phone test played 12 s then the
@@ -321,6 +326,7 @@ private fun AgiApp() {
         if (issue == null) {
             queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
             youTubeUiState = YouTubePlayerUiState.Playing
+            browserVideoId = null
         }
         return issue
     }
@@ -328,6 +334,7 @@ private fun AgiApp() {
     fun closeYouTubePlayer() {
         youTubeRequest?.cancel()
         youTubeIssue = null
+        browserVideoId = null
         youTubeController.stop()
         youTubeUiState = YouTubePlayerUiState.Hidden
     }
@@ -337,10 +344,20 @@ private fun AgiApp() {
         youTubeRequest?.cancel()
         youTubeIssue = null
         youTubeRequest = scope.launch {
-            youTubeIssue = requestYouTubePlayback(
+            val issue = requestYouTubePlayback(
                 video.videoId,
                 resolve = { youTubeResolver.resolve(video.videoId) }
             ) { submitYouTubeVideo(video, it) }
+            // 0.2.35: the own player is still tried first; when it cannot
+            // play the video, open Jarves' in-app browser instead of the
+            // failure dialog.
+            if (issue != null) {
+                if (officialYouTubeWatchUrl(video.videoId) != null) {
+                    browserVideoId = video.videoId
+                } else {
+                    youTubeIssue = issue
+                }
+            }
         }
     }
 
@@ -572,7 +589,15 @@ private fun AgiApp() {
                     }
                 },
                 onYouTubePlayFailure = { issue ->
-                    withContext(Dispatchers.Main.immediate) { youTubeIssue = issue }
+                    withContext(Dispatchers.Main.immediate) {
+                        // 0.2.35: open the in-app browser instead of the
+                        // failure dialog when the video has a usable id.
+                        if (officialYouTubeWatchUrl(issue.videoId) != null) {
+                            browserVideoId = issue.videoId
+                        } else {
+                            youTubeIssue = issue
+                        }
+                    }
                 },
                 onYouTubeControl = { action ->
                     scope.launch {
@@ -874,6 +899,11 @@ private fun AgiApp() {
                     )
                     youTubeIssue?.let { issue ->
                         YouTubePlaybackFailureDialog(issue, onDismiss = { youTubeIssue = null })
+                    }
+                    // 0.2.35: the browser player, opened when the own player
+                    // could not play the video.
+                    browserVideoId?.let { id ->
+                        YouTubeBrowserPlayer(videoId = id, onClose = { browserVideoId = null })
                     }
                 }
             }

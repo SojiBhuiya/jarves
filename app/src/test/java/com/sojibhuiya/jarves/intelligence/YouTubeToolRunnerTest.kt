@@ -201,7 +201,8 @@ class YouTubeToolRunnerTest {
             throw IllegalStateException("https://example.test/a?sig=secret")
         }).handlePlay(YouTubePlayCall("c1", "abc123", "Song"))
         val (_, _, result) = awaitResult()
-        assertEquals("The player could not start (Media3 [visionOS]: IllegalStateException).", result)
+        assertEquals("The player could not start (Media3 [visionOS]: IllegalStateException). " +
+            "The video is opening in Jarves' in-app browser instead.", result)
         assertEquals(YouTubePlaybackIssue.Kind.PLAYER, failedPlays.poll(5, TimeUnit.SECONDS)?.kind)
         assertNull(playedSources.poll(200, TimeUnit.MILLISECONDS))
     }
@@ -232,7 +233,8 @@ class YouTubeToolRunnerTest {
         runner(resolver = FakeResolver(streams)).handlePlay(YouTubePlayCall("c1", "abc123", "Song"))
         val (_, _, result) = awaitResult()
         val expected = "resolve [resolver]: INTERNAL"
-        assertEquals("The video could not be resolved ($expected).", result)
+        assertEquals("The video could not be resolved ($expected). " +
+            "It is opening in Jarves' in-app browser instead.", result)
         assertEquals(expected, failedPlays.poll(5, TimeUnit.SECONDS)?.diagnostic)
     }
 
