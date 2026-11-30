@@ -1,11 +1,16 @@
 package com.sojibhuiya.jarves.intelligence
 
+import com.sojibhuiya.jarves.youtube.YOUTUBE_REFUSAL_BENGALI
 import com.sojibhuiya.jarves.youtube.YouTubeFailure
+import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
 import com.sojibhuiya.jarves.youtube.YouTubeSearchResult
 import com.sojibhuiya.jarves.youtube.YouTubeStreamResolver
 import com.sojibhuiya.jarves.youtube.YouTubeStreams
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
+import com.sojibhuiya.jarves.youtube.requestYouTubePlayback
+import com.sojibhuiya.jarves.youtube.safePlaybackSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -13,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -43,14 +50,16 @@ class YouTubeToolRunner(
     private val onResult: (String, String, String, String) -> Unit,
     /** Short, secret-free status lines for the UI. */
     private val onEvent: (String) -> Unit = {},
-    /** A video was picked and its streams resolved: start playback (UI + player). */
-    private val onPlayVideo: (YouTubeVideo, YouTubeStreams) -> Unit = { _, _ -> },
+    /** Submit resolved media on the UI thread. Null means accepted, not yet playing. */
+    private val onPlayVideo: suspend (YouTubeVideo, YouTubeStreams) -> YouTubePlaybackIssue? = { video, _ ->
+        YouTubePlaybackIssue(video.videoId, YouTubePlaybackIssue.Kind.PLAYER, "Media3: no player attached")
+    },
     /** A playback control was requested: pause, resume, next, previous or stop. */
     private val onControl: (String) -> Unit = {},
     /** A search succeeded: the video list, so the UI can show tappable version cards. */
     private val onSearchResults: (List<YouTubeVideo>) -> Unit = {},
-    /** A play failed: the short technical cause, e.g. "INTERNAL (ExtractionException)". */
-    private val onPlayFailure: (String) -> Unit = {},
+    /** A play failed: a sanitized reason and the ID of the selected video. */
+    private val onPlayFailure: suspend (YouTubePlaybackIssue) -> Unit = {},
     /** A play succeeded: which client resolved it ("visionOS", "visionOS-retry", "android"). */
     private val onPlaySource: (String) -> Unit = {}
 ) {
@@ -86,26 +95,32 @@ class YouTubeToolRunner(
         functionName = LiveSessionConfig.FUNCTION_PLAY_VIDEO,
         busyText = "Too many video actions are running. Please wait a moment and ask again."
     ) {
-        onEvent("ভিডিও চালানো হচ্ছে")
-        val streams = withTimeoutOrNull(timeoutMillis) { resolver.resolve(call.videoId) }
-            ?: YouTubeStreams(videoId = call.videoId, failure = YouTubeFailure.NETWORK, detail = "timeout")
-        if (streams.failure != null || (streams.videoUrl == null && streams.audioUrl == null)) {
-            // 0.2.23: the spoken reason gets paraphrased away by the model, so the exact
-            // cause is also reported here, for the diagnostics.
-            val cause = streams.failure?.let { "$it (${streams.detail})" }
-                ?: "EMPTY (no playable streams)"
-            runCatching { onPlayFailure(cause) }
-            deliver(call.callId, LiveSessionConfig.FUNCTION_PLAY_VIDEO, playFailureText(streams))
-            return@enqueue
+        onEvent("ভিডিওর স্ট্রিম খোঁজা হচ্ছে")
+        var title = call.title
+        var source = "resolver"
+        val issue = requestYouTubePlayback(call.videoId, resolve = {
+            withTimeoutOrNull(timeoutMillis) { resolver.resolve(call.videoId) }
+                ?: YouTubeStreams(call.videoId.trim(), failure = YouTubeFailure.NETWORK,
+                    detail = "timeout", source = "resolver")
+        }) { streams ->
+            title = title.ifBlank { streams.title }
+            source = safePlaybackSource(streams.source)
+            onPlayVideo(YouTubeVideo(call.videoId, title, channelTitle = ""), streams)
         }
-        val video = YouTubeVideo(
-            videoId = call.videoId,
-            title = call.title.ifBlank { streams.title },
-            channelTitle = ""
-        )
-        runCatching { onPlaySource(streams.source) }
-        runCatching { onPlayVideo(video, streams) }
-        deliver(call.callId, LiveSessionConfig.FUNCTION_PLAY_VIDEO, "Playing ${video.title}.")
+        if (issue != null) {
+            try {
+                onPlayFailure(issue)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A UI callback must not keep the tool from returning the actual failure.
+            }
+            currentCoroutineContext().ensureActive()
+            deliver(call.callId, LiveSessionConfig.FUNCTION_PLAY_VIDEO, playFailureText(issue))
+        } else {
+            runCatching { onPlaySource(source) }
+            deliver(call.callId, LiveSessionConfig.FUNCTION_PLAY_VIDEO, "Starting playback for $title.")
+        }
     }
 
     fun handleControl(call: YouTubeControlCall) = enqueue(
@@ -210,7 +225,7 @@ class YouTubeToolRunner(
                 YouTubeFailure.NETWORK -> "The video search failed: no connection."
                 YouTubeFailure.AUTH -> "The YouTube API key was not accepted."
                 YouTubeFailure.HTTP -> "The video search failed (HTTP ${result.statusCode})."
-                YouTubeFailure.INTERNAL -> "The video search failed inside the app."
+                YouTubeFailure.INTERNAL, YouTubeFailure.REFUSED -> "The video search failed inside the app."
             }
             val lines = result.videos.mapIndexed { index, video ->
                 val duration = video.durationSeconds?.let { " (${formatDuration(it)})" }.orEmpty()
@@ -222,17 +237,14 @@ class YouTubeToolRunner(
                 "When they pick one, call play_video with its videoId at once — do not ask again."
         }
 
-        // 0.2.22: the failure text now names the cause. On the phone every load failure
-        // sounded the same ("লোড করতে ব্যর্থ হয়েছে") and the Wi-Fi test ruled the network
-        // out, so without the cause the next fix would be a guess. The model speaks this
-        // text, so the reason reaches the user in his own language. The EMPTY wording is
-        // kept verbatim: a test asserts the result contains "no playable streams".
-        internal fun playFailureText(streams: YouTubeStreams): String = when (streams.failure) {
-            YouTubeFailure.NETWORK -> "The video could not be loaded: no connection (${streams.detail})."
-            YouTubeFailure.EMPTY -> "That video has no playable streams."
-            YouTubeFailure.HTTP -> "The video could not be loaded (HTTP ${streams.detail})."
-            YouTubeFailure.INTERNAL -> "The video failed to load inside the app (${streams.detail})."
-            else -> "The video could not be played."
+        internal fun playFailureText(issue: YouTubePlaybackIssue): String = when (issue.kind) {
+            YouTubePlaybackIssue.Kind.REFUSED ->
+                "Say exactly once, calmly: \"$YOUTUBE_REFUSAL_BENGALI\". " +
+                    "Offer the YouTube app button for this same video. Do not retry, suggest another video, " +
+                    "or claim playback started."
+            YouTubePlaybackIssue.Kind.RESOLUTION -> "The video could not be resolved (${issue.diagnostic})."
+            YouTubePlaybackIssue.Kind.NO_MEDIA -> "That video has no playable streams."
+            YouTubePlaybackIssue.Kind.PLAYER -> "The player could not start (${issue.diagnostic})."
         }
     }
 }

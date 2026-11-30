@@ -251,13 +251,15 @@ private fun PlayingContent(
     var sliderValue by remember(video?.videoId) { mutableStateOf<Float?>(null) }
     val duration = playerState.durationMs.coerceAtLeast(1L)
 
-    PlayerSurface(
-        player = player,
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(if (expanded) 4f / 3f else 16f / 9f)
-            .background(Color.Black)
-    )
+    if (!playerState.audioOnly) {
+        PlayerSurface(
+            player = player,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(if (expanded) 4f / 3f else 16f / 9f)
+                .background(Color.Black)
+        )
+    }
     // Red progress bar, like YouTube's.
     Slider(
         value = sliderValue ?: playerState.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
@@ -326,12 +328,14 @@ private fun PlayingContent(
         IconButton(onClick = onNext) {
             Icon(Icons.Default.SkipNext, contentDescription = "পরেরটা", tint = Color.White)
         }
-        IconButton(onClick = onToggleAudioOnly) {
-            Text(
-                if (playerState.audioOnly) "ভিডিও" else "শুধু অডিও",
-                color = if (playerState.audioOnly) YouTubeRed else Color.White,
-                fontSize = 12.sp
-            )
+        if (playerState.canToggleAudioOnly) {
+            IconButton(onClick = onToggleAudioOnly) {
+                Text(
+                    if (playerState.audioOnly) "ভিডিও" else "শুধু অডিও",
+                    color = if (playerState.audioOnly) YouTubeRed else Color.White,
+                    fontSize = 12.sp
+                )
+            }
         }
         IconButton(onClick = onExpand) {
             Icon(

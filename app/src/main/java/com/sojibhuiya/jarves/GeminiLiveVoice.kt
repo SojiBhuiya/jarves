@@ -76,6 +76,7 @@ import com.sojibhuiya.jarves.intelligence.YouTubeControlCall
 import com.sojibhuiya.jarves.intelligence.YouTubePlayCall
 import com.sojibhuiya.jarves.intelligence.YouTubeSearchCall
 import com.sojibhuiya.jarves.intelligence.YouTubeToolRunner
+import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
 import com.sojibhuiya.jarves.youtube.YouTubeStreamResolver
 import com.sojibhuiya.jarves.youtube.YouTubeStreams
@@ -123,7 +124,8 @@ internal class GeminiLiveVoice(
     private val youtubeSearchClient: YouTubeSearchClient? = null,
     private val youtubeKeyProvider: (suspend () -> String?)? = null,
     private val youtubeResolver: YouTubeStreamResolver? = null,
-    private val onYouTubePlay: ((YouTubeVideo, YouTubeStreams) -> Unit)? = null,
+    private val onYouTubePlay: (suspend (YouTubeVideo, YouTubeStreams) -> YouTubePlaybackIssue?)? = null,
+    private val onYouTubePlayFailure: (suspend (YouTubePlaybackIssue) -> Unit)? = null,
     private val onYouTubeControl: ((String) -> Unit)? = null,
     private val onYouTubeSearchResults: ((List<YouTubeVideo>) -> Unit)? = null,
     /**
@@ -1371,6 +1373,7 @@ internal class GeminiLiveVoice(
         val client = youtubeSearchClient ?: return
         val keyProvider = youtubeKeyProvider ?: return
         val resolver = youtubeResolver ?: return
+        val submit = onYouTubePlay ?: return
         youtubeRunner = YouTubeToolRunner(
             searchClient = client,
             keyProvider = keyProvider,
@@ -1381,10 +1384,13 @@ internal class GeminiLiveVoice(
                 )
             },
             onEvent = { line -> liveStatus(line.substringBefore(':')) },
-            onPlayVideo = { video, streams -> onYouTubePlay?.invoke(video, streams) },
+            onPlayVideo = submit,
             onControl = { action -> onYouTubeControl?.invoke(action) },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
-            onPlayFailure = { cause -> lastVideoFailure = cause },
+            onPlayFailure = { issue ->
+                lastVideoFailure = issue.diagnostic
+                onYouTubePlayFailure?.invoke(issue)
+            },
             onPlaySource = { source -> lastVideoSource = source }
         )
     }

@@ -2,6 +2,8 @@ package com.sojibhuiya.jarves.youtube
 
 import com.sojibhuiya.jarves.apiproviders.MiniJson
 import java.io.IOException
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import org.schabi.newpipe.extractor.localization.Localization
 
 /**
@@ -34,8 +36,8 @@ import org.schabi.newpipe.extractor.localization.Localization
  * A failed visitor_id no longer blocks the player attempt either: the GAPIS player
  * answers without visitorData, so the attempt goes ahead with none.
  *
- * Blocking; call on Dispatchers.IO (the resolver does). [fetch] never throws: every
- * failure comes back as a [YouTubeStreams] with `failure` set and `source` "android".
+ * Blocking; call on Dispatchers.IO (the resolver does). Playback failures come back as
+ * [YouTubeStreams] with `failure` set and `source` "android"; cancellation propagates.
  */
 open class AndroidPlayerClient(
     private val downloader: OkHttpNewPipeDownloader,
@@ -67,21 +69,22 @@ open class AndroidPlayerClient(
     open fun fetch(videoId: String): YouTubeStreams {
         val anon = fetchWith(anonDownloader, videoId)
         if (anon.failure == null) return anon
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
         val signedIn = fetchWith(downloader, videoId)
         if (signedIn.failure == null) return signedIn
         return anon.copy(
-            detail = "anonymous ${anon.failure} (${anon.detail}); " +
-                "signed-in ${signedIn.failure} (${signedIn.detail})"
-        )
+            failure = if (signedIn.failure == YouTubeFailure.REFUSED) signedIn.failure else anon.failure
+        ).withFailureTrace(listOf("anonymous" to anon, "signed-in" to signedIn))
     }
 
-    /** One visitor_id → player attempt with the given downloader. Never throws. */
+    /** One visitor_id → player attempt with the given downloader. */
     private fun fetchWith(downloader: OkHttpNewPipeDownloader, videoId: String): YouTubeStreams {
         return try {
             // 0.2.28: a failed visitor_id must not block the player attempt — the
             // GAPIS player answers 200 without visitorData (verified live
             // 2026-11-28 for dQw4w9WgXcQ), so the attempt goes ahead with none.
             val visitorData = visitorData(downloader)
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val body = MiniJson.encode(playerBody(videoId, visitorData))
                 .toByteArray(Charsets.UTF_8)
             val response = downloader.postWithContentTypeJson(
@@ -103,18 +106,22 @@ open class AndroidPlayerClient(
                     source = "android"
                 )
             parsePlayerResponse(videoId, text)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InterruptedException) {
+            throw e
         } catch (e: IOException) {
             YouTubeStreams(
                 videoId = videoId,
                 failure = YouTubeFailure.NETWORK,
-                detail = e.javaClass.simpleName,
+                detail = failureClass(e),
                 source = "android"
             )
         } catch (e: Exception) {
             YouTubeStreams(
                 videoId = videoId,
                 failure = YouTubeFailure.INTERNAL,
-                detail = e.javaClass.simpleName,
+                detail = failureClass(e),
                 source = "android"
             )
         }
@@ -219,18 +226,18 @@ open class AndroidPlayerClient(
                 source = "android"
             )
             val playability = obj(root, "playabilityStatus")
-            val status = playability?.let { str(it, "status") }
+            val status = playability?.let { str(it, "status") }?.uppercase(Locale.ROOT)
             if (status != "OK") {
-                val reason = playability?.let { str(it, "reason") }.orEmpty()
-                val detail =
-                    if (status == "login_required" && reason.contains("a bot", ignoreCase = true)) {
-                        "SignInConfirmNotBotException"
-                    } else {
-                        "playability:$status"
-                    }
+                // The server's reason/status can contain arbitrary text. Only use known codes.
+                val detail = when (status) {
+                    "LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "CONTENT_CHECK_REQUIRED",
+                    "UNPLAYABLE", "ERROR", "LIVE_STREAM_OFFLINE" -> "playability:$status"
+                    null -> "missing playability status"
+                    else -> "unrecognized playability status"
+                }
                 return YouTubeStreams(
                     videoId = videoId,
-                    failure = YouTubeFailure.INTERNAL,
+                    failure = if (status == "LOGIN_REQUIRED") YouTubeFailure.REFUSED else YouTubeFailure.INTERNAL,
                     detail = detail,
                     source = "android"
                 )
@@ -265,7 +272,7 @@ open class AndroidPlayerClient(
                 val entries = arr(streaming, key) ?: continue
                 for (entry in entries) {
                     val format = entry as? Map<*, *> ?: continue
-                    val url = str(format, "url") ?: continue
+                    val url = playableHttpUrl(str(format, "url")) ?: continue
                     val mime = str(format, "mimeType").orEmpty()
                     val isAudio = mime.startsWith("audio/")
                     val candidate = StreamCandidate(
@@ -274,7 +281,8 @@ open class AndroidPlayerClient(
                         bitrate = (num(format, "bitrate") as? Number)?.toInt() ?: 0,
                         hasAudio = muxed || isAudio
                     )
-                    if (isAudio) audios += candidate else videos += candidate
+                    if (isAudio) audios += candidate
+                    else if (mime.startsWith("video/")) videos += candidate
                 }
             }
             val (videoUrl, audioUrl) = pickPlaybackStreams(videos, audios)
@@ -293,7 +301,8 @@ open class AndroidPlayerClient(
                 videoUrl = videoUrl,
                 audioUrl = audioUrl,
                 videoOptions = videos.filter { it.hasAudio }.sortedByDescending { it.height },
-                source = "android"
+                source = "android",
+                videoHasAudio = videos.any { it.url == videoUrl && it.hasAudio }
             )
         }
 
