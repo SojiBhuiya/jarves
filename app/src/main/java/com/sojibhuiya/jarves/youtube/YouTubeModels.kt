@@ -21,7 +21,10 @@ enum class YouTubeFailure {
     HTTP,
 
     /** The app failed to read a response it should have understood. */
-    INTERNAL
+    INTERNAL,
+
+    /** The player endpoint explicitly requires sign-in or returned a bot check. */
+    REFUSED
 }
 
 /** One video from a search. Durations come from `videos.list` (or the stream resolver). */
@@ -48,16 +51,21 @@ data class YouTubeStreams(
     val videoId: String,
     val title: String = "",
     val durationSeconds: Long? = null,
-    /** Best video stream that carries audio: plays as-is in ExoPlayer. Null when none found. */
+    /** Best video stream; it can be muxed or video-only. */
     val videoUrl: String? = null,
-    /** Best audio-only stream: used for lock-screen / audio-only playback. */
+    /** Best audio-only stream, also used with a separate video track. */
     val audioUrl: String? = null,
     /** Every muxed (audio included) video option, best first — used for quality stepping. */
     val videoOptions: List<StreamCandidate> = emptyList(),
     val failure: YouTubeFailure? = null,
+    /** Candidate diagnostic code; never display this string without checking the allowlist. */
     val detail: String = "",
-    /** 0.2.24: which client resolved these streams ("visionOS", "visionOS-retry", "android"). */
-    val source: String = "visionOS"
+    /** Which attempt produced this result (e.g. "visionOS", "visionOS-retry", "android"). */
+    val source: String = "visionOS",
+    /** Whether the selected [videoUrl] already contains an audio track. */
+    val videoHasAudio: Boolean = true,
+    /** Combined attempt summary built by the diagnostic allowlist, not supplied as raw text. */
+    internal val failureTrace: YouTubeFailureTrace? = null
 )
 
 /**

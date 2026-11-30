@@ -6,7 +6,13 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,7 +32,9 @@ data class YouTubePlayerState(
     val durationMs: Long = 0L,
     val audioOnly: Boolean = false,
     val qualityHeight: Int = 0,
-    val statusLine: String = ""
+    val statusLine: String = "",
+    val canToggleAudioOnly: Boolean = false,
+    val issue: YouTubePlaybackIssue? = null
 )
 
 /**
@@ -68,9 +76,13 @@ internal fun nextLowerOption(
  * so the audio keeps playing when the phone is locked, with controls on the lock screen.
  * [toggleAudioOnly] switches to the audio-only stream to save data.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 class YouTubePlayerController(
     private val context: Context,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+    private val player: ExoPlayer = YouTubePlayerHolder.player(context),
+    private val mediaSourceFactory: MediaSource.Factory = DefaultMediaSourceFactory(context),
+    private val usePlaybackService: Boolean = true
 ) {
 
     companion object {
@@ -78,16 +90,17 @@ class YouTubePlayerController(
         const val BUFFERING_STEP_DOWN_MS = 5_000L
     }
 
-    private val player: ExoPlayer get() = YouTubePlayerHolder.player(context)
-
     private val _state = MutableStateFlow(YouTubePlayerState())
     val state: StateFlow<YouTubePlayerState> = _state.asStateFlow()
 
     private var options: List<StreamCandidate> = emptyList()
-    private var currentOptionIndex: Int = 0
-    private var audioUrl: String? = null
+    private var currentOptionIndex: Int = -1
+    private var activeStreams: YouTubeStreams? = null
     private var bufferingJob: Job? = null
     private var positionJob: Job? = null
+    private val controllerJob = SupervisorJob(scope.coroutineContext[Job])
+    private val controllerScope = CoroutineScope(scope.coroutineContext + controllerJob)
+    private var disposed = false
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -99,7 +112,7 @@ class YouTubePlayerController(
             bufferingJob?.cancel()
             bufferingJob = null
             if (buffering && _state.value.video != null) {
-                bufferingJob = scope.launch {
+                bufferingJob = controllerScope.launch {
                     delay(BUFFERING_STEP_DOWN_MS)
                     stepDown()
                 }
@@ -111,32 +124,40 @@ class YouTubePlayerController(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.value = _state.value.copy(
-                isBuffering = false,
-                statusLine = "ভিডিও চালানো যায়নি"
-            )
+            val video = _state.value.video ?: return
+            val source = activeStreams?.source ?: return
+            reportPlayerIssue(media3PlaybackIssue(video.videoId, source, error))
         }
     }
 
     init {
         player.addListener(listener)
-        startPositionPolling()
     }
 
-    /** Starts playing a resolved video. */
-    fun play(video: YouTubeVideo, streams: YouTubeStreams) {
-        options = streams.videoOptions.filter { it.hasAudio }.sortedByDescending { it.height }
-        currentOptionIndex = options.indexOfFirst { it.url == streams.videoUrl }.takeIf { it >= 0 } ?: 0
-        audioUrl = streams.audioUrl
-        val startUrl = options.getOrNull(currentOptionIndex)?.url ?: streams.videoUrl ?: return
-        _state.value = YouTubePlayerState(
-            video = video,
-            isPlaying = false,
-            isBuffering = true,
-            qualityHeight = options.getOrNull(currentOptionIndex)?.height ?: 0
-        )
-        startService()
-        setItem(startUrl, 0L)
+    /** Null means an item was submitted and prepared; rendering is reported by Media3. */
+    fun play(video: YouTubeVideo, streams: YouTubeStreams): YouTubePlaybackIssue? {
+        streams.playbackIssue(video.videoId)?.let { return it }
+        val source = checkNotNull(streams.playbackSource())
+        val nextOptions = streams.videoOptions.filter { it.hasAudio && playableHttpUrl(it.url) != null }
+            .sortedByDescending { it.height }
+        val nextIndex = nextOptions.indexOfFirst { it.url == source.url }
+        val issue = submit(source, video.videoId, streams.source, 0L, playWhenReady = true) {
+            activeStreams = streams
+            options = nextOptions
+            currentOptionIndex = nextIndex
+            _state.value = YouTubePlayerState(
+                video = video,
+                isBuffering = true,
+                audioOnly = source.audioOnly,
+                qualityHeight = nextOptions.getOrNull(nextIndex)?.height ?: 0,
+                canToggleAudioOnly = !source.audioOnly && streams.playbackSource(audioOnly = true) != null
+            )
+        }
+        if (issue == null) {
+            startPositionPolling()
+            if (usePlaybackService) startService()
+        }
+        return issue
     }
 
     fun pause() {
@@ -151,48 +172,107 @@ class YouTubePlayerController(
         player.seekTo(positionMs.coerceAtLeast(0L))
     }
 
-    /** Switches between the video stream and the audio-only stream, keeping the position. */
+    /** Switches between video (muxed or merged) and audio, keeping position and play intent. */
     fun toggleAudioOnly() {
         val current = _state.value
-        if (current.video == null) return
-        if (current.audioOnly) {
-            val url = options.getOrNull(currentOptionIndex)?.url ?: return
-            _state.value = current.copy(audioOnly = false)
-            setItem(url, player.currentPosition)
-        } else {
-            val url = audioUrl ?: return
-            _state.value = current.copy(audioOnly = true)
-            setItem(url, player.currentPosition)
-        }
+        val video = current.video ?: return
+        val streams = activeStreams ?: return
+        if (!current.canToggleAudioOnly) return
+        val source = streams.playbackSource(audioOnly = !current.audioOnly) ?: return
+        submit(source, video.videoId, streams.source, player.currentPosition, player.playWhenReady) {
+            _state.value = _state.value.copy(audioOnly = source.audioOnly, issue = null, statusLine = "")
+        }?.let(::reportPlayerIssue)
     }
 
     /** Stops playback and hides the player. */
     fun stop() {
         bufferingJob?.cancel()
         bufferingJob = null
+        positionJob?.cancel()
+        positionJob = null
         player.stop()
+        activeStreams = null
         _state.value = YouTubePlayerState()
-        runCatching {
+        if (usePlaybackService) runCatching {
             context.stopService(Intent(context, YouTubePlaybackService::class.java))
         }
     }
 
-    private fun stepDown() {
-        val current = options.getOrNull(currentOptionIndex) ?: return
-        val lower = nextLowerOption(options, current.height) ?: return
-        currentOptionIndex = options.indexOf(lower)
-        _state.value = _state.value.copy(
-            statusLine = "নেট slow — কোয়ালিটি কমানো হচ্ছে",
-            qualityHeight = lower.height
-        )
-        setItem(lower.url, player.currentPosition)
+    /** Detaches controller jobs and its listener without stopping shared playback. */
+    fun dispose() {
+        if (disposed) return
+        disposed = true
+        bufferingJob?.cancel()
+        bufferingJob = null
+        positionJob?.cancel()
+        positionJob = null
+        controllerJob.cancel()
+        player.removeListener(listener)
     }
 
-    private fun setItem(url: String, positionMs: Long) {
-        player.setMediaItem(MediaItem.fromUri(url))
-        player.prepare()
-        if (positionMs > 0) player.seekTo(positionMs)
-        player.play()
+    private fun stepDown() {
+        val video = _state.value.video ?: return
+        val streams = activeStreams ?: return
+        if (_state.value.audioOnly || !_state.value.isBuffering) return
+        val current = options.getOrNull(currentOptionIndex) ?: return
+        val lower = nextLowerOption(options, current.height) ?: return
+        val nextStreams = streams.copy(videoUrl = lower.url, videoHasAudio = true)
+        val source = nextStreams.playbackSource() ?: return
+        submit(source, video.videoId, streams.source, player.currentPosition, player.playWhenReady) {
+            activeStreams = nextStreams
+            currentOptionIndex = options.indexOf(lower)
+            _state.value = _state.value.copy(
+                statusLine = "নেট slow — কোয়ালিটি কমানো হচ্ছে",
+                qualityHeight = lower.height
+            )
+        }?.let(::reportPlayerIssue)
+    }
+
+    private inline fun submit(
+        source: YouTubePlaybackSource,
+        videoId: String,
+        resolverSource: String,
+        positionMs: Long,
+        playWhenReady: Boolean,
+        onSubmitted: () -> Unit
+    ): YouTubePlaybackIssue? {
+        var submitted = false
+        try {
+            val item = MediaItem.Builder().setUri(source.url).setMediaId(videoId).build()
+            if (source.companionAudioUrl == null) {
+                player.setMediaItem(item, positionMs)
+            } else {
+                // Two sources in one timeline item, not two sequential playlist items.
+                player.setMediaSource(MergingMediaSource(
+                    true,
+                    true,
+                    mediaSourceFactory.createMediaSource(item),
+                    mediaSourceFactory.createMediaSource(MediaItem.fromUri(source.companionAudioUrl))
+                ), positionMs)
+            }
+            submitted = true
+            onSubmitted()
+            player.playWhenReady = playWhenReady
+            player.prepare()
+            return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val issue = media3PlaybackIssue(videoId, resolverSource, e)
+            if (submitted) reportPlayerIssue(issue)
+            return issue
+        }
+    }
+
+    private fun reportPlayerIssue(issue: YouTubePlaybackIssue) {
+        bufferingJob?.cancel()
+        bufferingJob = null
+        _state.value = _state.value.copy(
+            isPlaying = false,
+            isBuffering = false,
+            issue = issue,
+            statusLine = ""
+        )
     }
 
     private fun startService() {
@@ -205,8 +285,8 @@ class YouTubePlayerController(
     }
 
     private fun startPositionPolling() {
-        positionJob?.cancel()
-        positionJob = scope.launch {
+        if (disposed || positionJob?.isActive == true) return
+        positionJob = controllerScope.launch {
             while (true) {
                 delay(500)
                 val current = _state.value
@@ -220,4 +300,23 @@ class YouTubePlayerController(
             }
         }
     }
+}
+
+/** Media3 supplies a stable code and (for HTTP rejection) a numeric status. No raw messages. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun media3PlaybackIssue(videoId: String, source: String, error: Throwable): YouTubePlaybackIssue {
+    val playback = error as? PlaybackException
+    val cause = playback?.cause ?: error
+    val http = generateSequence(cause) { it.cause }.take(8)
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+    // Media3's fixed error-code table uses ERROR_CODE_* only for recognized codes.
+    // Do not echo custom or invalid numbers, exception messages, or response content.
+    val code = playback?.let {
+        val name = it.errorCodeName
+        if (name.startsWith("ERROR_CODE_")) "$name (${it.errorCode})" else "unknown playback error"
+    } ?: "submission"
+    val status = http?.responseCode?.let(::safeHttpStatus)
+    val diagnostic = "Media3 [${safePlaybackSource(source)}]: $code / ${failureClass(cause)}" +
+        (status?.let { " / HTTP $it" } ?: "")
+    return YouTubePlaybackIssue(videoId, YouTubePlaybackIssue.Kind.PLAYER, diagnostic)
 }

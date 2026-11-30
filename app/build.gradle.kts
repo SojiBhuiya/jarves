@@ -12,8 +12,9 @@ android {
         applicationId = "com.sojibhuiya.jarves"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.2.29"
+        versionCode = 32
+        versionName = "0.2.30"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // ---- 0.2.7: ONE fixed signing key for every installed APK.
@@ -92,12 +93,62 @@ dependencies {
     // runtime must not be left to a transitive version.
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
     // Host-JVM implementation for exercising the real Android org.json frame-handling path.
     testImplementation("org.json:json:20240303")
     // Exercises the REAL OkHttp transport (incl. gzip/chunked decoding) instead of a fake —
     // the gap that let the 0.2.2 "no internet connection" bug through.
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
+}
+
+// CI emulator runs: on software-emulated (TCG) runners the package manager
+// service can vanish after boot_completed, and installing the test APK then
+// fails with "cmd: Can't find service: package". A single `service check`
+// is not enough: it once reported "found" 45s before the install failed.
+// So probe the exact command the installer uses (`cmd package`), and probe
+// it again right before the install runs. Only affects
+// connectedDebugAndroidTest; unit tests and assemble are untouched.
+tasks.register<Exec>("waitForEmulatorPackageService") {
+    group = "verification"
+    description = "Waits until the connected emulator's package service answers cmd calls."
+    commandLine(
+        "sh", "-c",
+        "for i in \$(seq 1 60); do " +
+            "if adb shell cmd package list packages >/dev/null 2>&1; then " +
+            "echo 'Package service answers cmd calls.'; break; fi; " +
+            "if [ \"\$i\" -eq 60 ]; then echo 'Package service did not answer in 10 minutes.'; exit 1; fi; " +
+            "sleep 10; done; " +
+            "sleep 60"
+    )
+}
+
+tasks.register<Exec>("dumpEmulatorLogcat") {
+    group = "verification"
+    description = "Prints the emulator logcat errors after connected tests, for crash diagnosis."
+    isIgnoreExitValue = true
+    commandLine(
+        "sh", "-c",
+        "adb logcat -d -b main -b system -b crash -v threadtime '*:E' 2>/dev/null | tail -n 400 || true"
+    )
+}
+
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
+    dependsOn("waitForEmulatorPackageService")
+    finalizedBy("dumpEmulatorLogcat")
+    doFirst {
+        project.exec {
+            commandLine(
+                "sh", "-c",
+                "for i in \$(seq 1 30); do " +
+                    "if adb shell cmd package list packages >/dev/null 2>&1; then " +
+                    "echo 'Package service answers right before install.'; exit 0; fi; " +
+                    "sleep 10; done; " +
+                    "echo 'Package service did not answer before install.'; exit 1"
+            )
+        }
+    }
 }
 
 

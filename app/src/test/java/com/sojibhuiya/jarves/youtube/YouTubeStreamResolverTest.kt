@@ -1,9 +1,19 @@
 package com.sojibhuiya.jarves.youtube
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamType
+import org.schabi.newpipe.extractor.stream.VideoStream
 
 /**
  * 0.2.24: the visionOS retry + Android fallback in [NewPipeStreamResolver]. The
@@ -14,7 +24,7 @@ class YouTubeStreamResolverTest {
 
     private fun botFailure(videoId: String = "abc123") = YouTubeStreams(
         videoId = videoId,
-        failure = YouTubeFailure.INTERNAL,
+        failure = YouTubeFailure.REFUSED,
         detail = "SignInConfirmNotBotException"
     )
 
@@ -88,9 +98,11 @@ class YouTubeStreamResolverTest {
             androidClient = android
         )
         val streams = resolver.resolve("abc123")
-        assertEquals(YouTubeFailure.INTERNAL, streams.failure)
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
         assertEquals(
-            "SignInConfirmNotBotException; android INTERNAL (SignInConfirmNotBotException)",
+            "visionOS REFUSED (SignInConfirmNotBotException); " +
+                "visionOS-retry REFUSED (SignInConfirmNotBotException); " +
+                "android REFUSED (SignInConfirmNotBotException)",
             streams.detail
         )
         assertEquals(2, resolver.calls)
@@ -139,9 +151,9 @@ class YouTubeStreamResolverTest {
             androidClient = android
         )
         val streams = resolver.resolve("abc123")
-        assertEquals(YouTubeFailure.INTERNAL, streams.failure)
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
         assertEquals(
-            "ExtractionException; android INTERNAL (SignInConfirmNotBotException)",
+            "visionOS INTERNAL (ExtractionException); android REFUSED (SignInConfirmNotBotException)",
             streams.detail
         )
         assertEquals(1, resolver.calls)
@@ -149,27 +161,153 @@ class YouTubeStreamResolverTest {
     }
 
     @Test
-    fun `failure detail includes the exception message`() {
-        assertEquals(
-            "ExtractionException: could not parse player response",
-            describeFailure(
-                org.schabi.newpipe.extractor.exceptions.ExtractionException(
-                    "could not parse player response"
-                )
-            )
+    fun `exception messages are not exposed but their classes are reported`() = runBlocking {
+        val android = FakeAndroid(YouTubeStreams("abc123", failure = YouTubeFailure.NETWORK, detail = "timeout"))
+        val resolver = object : NewPipeStreamResolver(OkHttpNewPipeDownloader(), androidClient = android) {
+            override fun tryVisionOs(videoId: String): YouTubeStreams =
+                throw IllegalStateException("Cookie: SID=secret; https://example.test/v?sig=secret")
+        }
+        val streams = resolver.resolve("abc123")
+        assertEquals(YouTubeFailure.INTERNAL, streams.failure)
+        assertEquals("visionOS INTERNAL (IllegalStateException); android NETWORK (timeout)", streams.detail)
+    }
+
+    @Test
+    fun `cancelling active extraction does not fall back`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val android = FakeAndroid(okStreams(source = "android"))
+        val resolver = object : NewPipeStreamResolver(OkHttpNewPipeDownloader(), androidClient = android) {
+            override fun tryVisionOs(videoId: String): YouTubeStreams {
+                entered.complete(Unit)
+                Thread.sleep(30_000)
+                return okStreams()
+            }
+        }
+        val job = launch { resolver.resolve("abc123") }
+        withTimeout(5_000) {
+            entered.await()
+            job.cancelAndJoin()
+        }
+        assertTrue(job.isCancelled)
+        assertEquals(0, android.calls)
+    }
+
+    @Test
+    fun `named upstream refusal follows the existing retry and reports no raw text`() = runBlocking {
+        var attempts = 0
+        val android = FakeAndroid(YouTubeStreams("abc123", failure = YouTubeFailure.EMPTY))
+        val resolver = object : NewPipeStreamResolver(
+            OkHttpNewPipeDownloader(), androidClient = android, retryDelayMillis = 0
+        ) {
+            override fun tryVisionOs(videoId: String): YouTubeStreams {
+                attempts++
+                throw SignInConfirmNotBotException("test-secret")
+            }
+        }
+        val streams = resolver.resolve("abc123")
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
+        assertEquals(2, attempts)
+        assertEquals(1, android.calls)
+        assertTrue(!streams.detail.contains("test-secret"))
+    }
+
+    @Test
+    fun `resolver's own timeout is a network failure rather than a player error`() = runBlocking {
+        val android = FakeAndroid(okStreams(source = "android"))
+        val resolver = object : NewPipeStreamResolver(
+            OkHttpNewPipeDownloader(), androidClient = android, timeoutMillis = 100
+        ) {
+            override fun tryVisionOs(videoId: String): YouTubeStreams {
+                Thread.sleep(30_000)
+                return okStreams()
+            }
+        }
+        val streams = resolver.resolve("abc123")
+        assertEquals(YouTubeFailure.NETWORK, streams.failure)
+        assertEquals("timeout", streams.detail)
+        assertEquals(0, android.calls)
+    }
+
+    @Test
+    fun `direct video-only plus DASH manifest falls back to Android muxed media`() = runBlocking {
+        val id = "A_BcDeF12xY"
+        val watchUrl = "https://www.youtube.com/watch?v=$id"
+        // Validation fixture: the manifest allows NewPipe's StreamInfo to exist even
+        // when its only direct URL is video-only. Jarves does not play the manifest.
+        val videoOnly = VideoStream.Builder()
+            .setId("136")
+            .setContent("https://example.test/video-only.mp4", true)
+            .setIsVideoOnly(true)
+            .setResolution("720p")
+            .setItagItem(ItagItem.getItag(136).apply { bitrate = 1_000 })
+            .build()
+        val primary = StreamInfo(0, watchUrl, watchUrl, StreamType.VIDEO_STREAM, id, "fixture", 0).apply {
+            duration = 2L
+            dashMpdUrl = "https://example.test/manifest.mpd"
+            videoStreams = emptyList()
+            audioStreams = emptyList()
+            videoOnlyStreams = listOf(videoOnly)
+        }
+        val muxedUrl = "https://example.test/muxed.mp4"
+        val fallback = YouTubeStreams(
+            id, videoUrl = muxedUrl, audioUrl = "https://example.test/audio.m4a", source = "android"
         )
-        assertEquals(
-            "IllegalStateException",
-            describeFailure(IllegalStateException())
+        val android = FakeAndroid(fallback)
+        val resolver = object : NewPipeStreamResolver(
+            OkHttpNewPipeDownloader(), androidClient = android, retryDelayMillis = 0
+        ) {
+            override fun loadStreamInfo(videoId: String): StreamInfo {
+                assertEquals(id, videoId)
+                return primary
+            }
+        }
+        val streams = resolver.resolve(id)
+        assertEquals(1, android.calls)
+        assertEquals(fallback, streams)
+        assertEquals(YouTubePlaybackSource(muxedUrl), streams.playbackSource())
+    }
+
+    @Test
+    fun `neither resolver can return an unpaired video as playable`() = runBlocking {
+        val silent = YouTubeStreams("abc123", videoUrl = "https://example.test/video-only.mp4", videoHasAudio = false)
+        val android = FakeAndroid(silent)
+        val streams = ScriptedResolver(ArrayDeque(listOf(silent)), android).resolve("abc123")
+        assertEquals(1, android.calls)
+        assertEquals(YouTubeFailure.EMPTY, streams.failure)
+        assertNull(streams.playbackSource())
+        assertEquals(YouTubePlaybackIssue.Kind.NO_MEDIA, streams.playbackIssue("abc123")?.kind)
+    }
+
+    @Test
+    fun `attempt summaries keep known codes without embedding unchecked details`() = runBlocking {
+        val first = YouTubeStreams("abc123", failure = YouTubeFailure.INTERNAL,
+            detail = "ExtractionException: Cookie: SID=synthetic-token")
+        val fallback = YouTubeStreams("abc123", failure = YouTubeFailure.HTTP, detail = "403")
+        val streams = ScriptedResolver(ArrayDeque(listOf(first)), FakeAndroid(fallback)).resolve("abc123")
+        assertEquals("resolve [visionOS]: INTERNAL (visionOS INTERNAL; android HTTP (403))",
+            streams.playbackIssue("abc123")?.diagnostic)
+    }
+
+    @Test
+    fun `visionOS split and audio-only plans still succeed without fallback`() = runBlocking {
+        val audio = "https://example.test/audio.m4a"
+        val video = "https://example.test/video-only.mp4"
+        val id = "A_BcDeF12xY"
+        val cases = listOf(
+            YouTubeStreams(id, videoUrl = video, audioUrl = audio, videoHasAudio = false) to
+                YouTubePlaybackSource(video, companionAudioUrl = audio),
+            YouTubeStreams(id, audioUrl = audio, videoHasAudio = false) to
+                YouTubePlaybackSource(audio, audioOnly = true)
         )
-        assertEquals(
-            "IllegalStateException: first line second line",
-            describeFailure(IllegalStateException("first line\nsecond line"))
-        )
-        assertEquals(
-            "RuntimeException: " + "x".repeat(200),
-            describeFailure(RuntimeException("x".repeat(500)))
-        )
+        for ((streams, plan) in cases) {
+            val android = FakeAndroid(okStreams(id, source = "android"))
+            val resolver = ScriptedResolver(ArrayDeque(listOf(streams)), android)
+            val resolved = resolver.resolve(id)
+            assertNull(resolved.failure)
+            assertEquals(plan, resolved.playbackSource())
+            assertEquals(1, resolver.calls)
+            assertEquals(0, android.calls)
+        }
     }
 
     @Test
