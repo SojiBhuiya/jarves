@@ -14,6 +14,11 @@ import org.junit.Test
  * 0.2.38: pause is remembered too, mute/unmute go through YouTube's own
  * mute button so the player's mute icon stays in sync, the loop runs once
  * a second, and scroll / list-links scripts are here.
+ *
+ * 0.2.39: none of that worked on the phone — the scripts still drove the
+ * raw `<video>` element behind YouTube's back. Pause, resume, mute and
+ * unmute now go through the player API (`#movie_player`), scroll scrolls
+ * the real scrollable element, and the state is read back from the page.
  */
 class YouTubeBrowserControllerTest {
 
@@ -49,11 +54,29 @@ class YouTubeBrowserControllerTest {
     }
 
     @Test
-    fun muteScriptUsesYouTubesOwnMuteButton() {
-        // 0.2.38: clicking YouTube's button keeps the player's mute icon in
-        // sync; direct v.muted is only the fallback.
-        assertTrue(BROWSER_MUTE_SCRIPT.contains(".ytp-mute-button"))
-        assertTrue(BROWSER_MUTE_SCRIPT.contains("b.click()"))
+    fun pauseScriptUsesThePlayerApiWithVideoFallback() {
+        // 0.2.39: the raw element fought the player (it re-played a paused
+        // video); pauseVideo() is the real pause, the element is fallback.
+        assertTrue(BROWSER_PAUSE_SCRIPT.contains("movie_player"))
+        assertTrue(BROWSER_PAUSE_SCRIPT.contains("pauseVideo"))
+        assertTrue(BROWSER_PAUSE_SCRIPT.contains("v.pause()"))
+    }
+
+    @Test
+    fun resumeScriptUsesThePlayerApiWithVideoFallback() {
+        assertTrue(BROWSER_RESUME_SCRIPT.contains("movie_player"))
+        assertTrue(BROWSER_RESUME_SCRIPT.contains("playVideo"))
+        assertTrue(BROWSER_RESUME_SCRIPT.contains("v.play()"))
+    }
+
+    @Test
+    fun muteScriptUsesThePlayerApiWithVideoFallback() {
+        // 0.2.39: the 0.2.38 button click never landed on the phone's
+        // mobile player, so the icon stayed crossed; p.mute() is the
+        // player's own mute, and the icon follows it.
+        assertTrue(BROWSER_MUTE_SCRIPT.contains("movie_player"))
+        assertTrue(BROWSER_MUTE_SCRIPT.contains("p.mute()"))
+        assertTrue(BROWSER_MUTE_SCRIPT.contains("v.muted=true"))
     }
 
     @Test
@@ -64,9 +87,12 @@ class YouTubeBrowserControllerTest {
     }
 
     @Test
-    fun unmuteScriptUsesTheUnmuteOverlayAndTheMuteButton() {
-        assertTrue(BROWSER_UNMUTE_SCRIPT.contains(".ytp-unmute"))
-        assertTrue(BROWSER_UNMUTE_SCRIPT.contains(".ytp-mute-button"))
+    fun unmuteScriptUsesThePlayerApiWithVideoFallback() {
+        // 0.2.39: same as mute — the player API, not the button, so the
+        // icon follows the sound on the mobile player too.
+        assertTrue(BROWSER_UNMUTE_SCRIPT.contains("movie_player"))
+        assertTrue(BROWSER_UNMUTE_SCRIPT.contains("p.unMute()"))
+        assertTrue(BROWSER_UNMUTE_SCRIPT.contains("v.muted=false"))
     }
 
     @Test
@@ -107,11 +133,48 @@ class YouTubeBrowserControllerTest {
     }
 
     @Test
-    fun scrollScriptsScrollByMostOfOneScreen() {
-        assertTrue(BROWSER_SCROLL_DOWN_SCRIPT.contains("window.scrollBy"))
-        assertTrue(BROWSER_SCROLL_DOWN_SCRIPT.contains("window.innerHeight*0.8"))
-        assertTrue(BROWSER_SCROLL_UP_SCRIPT.contains("window.scrollBy"))
-        assertTrue(BROWSER_SCROLL_UP_SCRIPT.contains("-window.innerHeight*0.8"))
+    fun scrollScriptsScrollTheRealScrollableElement() {
+        // 0.2.39: the 0.2.38 phone test could not scroll at all —
+        // window.scrollBy is a no-op on YouTube's page, which scrolls
+        // inside a container. The scripts scroll the document's own
+        // scroller, or the element with the most content to scroll, by
+        // most of one screen — never the window.
+        assertFalse(BROWSER_SCROLL_DOWN_SCRIPT.contains("window.scrollBy"))
+        assertFalse(BROWSER_SCROLL_UP_SCRIPT.contains("window.scrollBy"))
+        assertTrue(BROWSER_SCROLL_DOWN_SCRIPT.contains("document.scrollingElement"))
+        assertTrue(BROWSER_SCROLL_DOWN_SCRIPT.contains("scrollHeight"))
+        assertTrue(BROWSER_SCROLL_DOWN_SCRIPT.contains("clientHeight*0.8"))
+        assertTrue(BROWSER_SCROLL_UP_SCRIPT.contains("document.scrollingElement"))
+        assertTrue(BROWSER_SCROLL_UP_SCRIPT.contains("scrollHeight"))
+        assertTrue(BROWSER_SCROLL_UP_SCRIPT.contains("-e.clientHeight*0.8"))
+    }
+
+    @Test
+    fun smallQualityScriptDropsQualityWhileSmall() {
+        // 0.2.39: the small window stuttered because it decoded full
+        // quality; the loop interval was never the bottleneck.
+        assertTrue(BROWSER_SMALL_QUALITY_SCRIPT.contains("movie_player"))
+        assertTrue(BROWSER_SMALL_QUALITY_SCRIPT.contains("setPlaybackQuality"))
+        assertTrue(BROWSER_SMALL_QUALITY_SCRIPT.contains("'small'"))
+    }
+
+    @Test
+    fun restoreQualityScriptLetsYouTubeChooseAgain() {
+        assertTrue(BROWSER_RESTORE_QUALITY_SCRIPT.contains("movie_player"))
+        assertTrue(BROWSER_RESTORE_QUALITY_SCRIPT.contains("setPlaybackQuality"))
+        assertTrue(BROWSER_RESTORE_QUALITY_SCRIPT.contains("'default'"))
+    }
+
+    @Test
+    fun playbackStateScriptReadsThePlayerFirst() {
+        // 0.2.39: the read-back behind the honest pause/resume result —
+        // the player API first, the video element as fallback.
+        assertTrue(BROWSER_PLAYBACK_STATE_SCRIPT.contains("movie_player"))
+        assertTrue(BROWSER_PLAYBACK_STATE_SCRIPT.contains("getPlayerState"))
+        assertTrue(BROWSER_PLAYBACK_STATE_SCRIPT.contains("JSON.stringify"))
+        assertTrue(BROWSER_PLAYBACK_STATE_SCRIPT.contains("paused"))
+        assertTrue(BROWSER_PLAYBACK_STATE_SCRIPT.contains("muted"))
+        assertTrue(BROWSER_PLAYBACK_STATE_SCRIPT.contains("querySelector('video')"))
     }
 
     @Test
@@ -137,6 +200,9 @@ class YouTubeBrowserControllerTest {
         controller.clickLink(0)
         controller.clickLink(-1)
         controller.listLinks {}
+        controller.playbackState {}
+        controller.setSmallQuality()
+        controller.restoreQuality()
         controller.startAdHandling()
     }
 }

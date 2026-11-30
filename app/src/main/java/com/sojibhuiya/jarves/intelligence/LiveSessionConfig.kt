@@ -220,8 +220,8 @@ object LiveSessionConfig {
                     "never chat about it first. Only AFTER the results, ask which version — " +
                     "never play the first result by itself. When they pick one, call " +
                     "`$FUNCTION_PLAY_VIDEO` AT ONCE with its videoId — never ask 'is this " +
-                    "the one?' again. For pause, resume, mute, unmute, next, previous, stop or close, call " +
-                    "`$FUNCTION_CONTROL_PLAYBACK`."
+                    "the one?' again. For pause, resume, mute, unmute, next, previous, stop, close, " +
+                    "minimize or maximize, call `$FUNCTION_CONTROL_PLAYBACK`."
             )
             // 0.2.38: the browser is a browser now, not just a video player — the
             // user can ask Jarves to scroll, open a page, search in the browser,
@@ -336,10 +336,10 @@ object LiveSessionConfig {
         if (nonBlocking) declaration["behavior"] = BEHAVIOR_NON_BLOCKING
     }
 
-    /** One `control_playback` declaration: pause, resume, mute, unmute, next, previous, stop or close. */
+    /** One `control_playback` declaration: pause, resume, mute, unmute, next, previous, stop, close, minimize or maximize. */
     fun controlPlaybackDeclaration(nonBlocking: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
         "name" to FUNCTION_CONTROL_PLAYBACK,
-        "description" to "Control the video that is playing now.",
+        "description" to "Control the video that is playing now, or the browser window (minimize, maximize).",
         "parameters" to linkedMapOf<String, Any?>(
             "type" to "OBJECT",
             "properties" to linkedMapOf<String, Any?>(
@@ -348,8 +348,11 @@ object LiveSessionConfig {
                     // 0.2.37: the model only calls actions the declaration names — mute,
                     // unmute and close were missing, so the 0.2.36 phone test could not
                     // mute or unmute the browser even though the runner accepts them.
-                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close.",
-                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close")
+                    // 0.2.39: minimize and maximize were missing the same way — the
+                    // 0.2.38 phone test could not minimize the browser by voice,
+                    // because no such action existed at all.
+                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close, minimize, maximize.",
+                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize")
                 )
             ),
             "required" to listOf("action")

@@ -254,6 +254,10 @@ private fun AgiApp() {
     // 0.2.38: the browser is a browser now, not just a video player — a
     // general page (a search, GitHub, any site) opens here too.
     var browserPageUrl by remember { mutableStateOf<String?>(null) }
+    // 0.2.39: the small-window state lives here now (it was a local
+    // `remember` in the player), so a voice command can minimize/maximize
+    // the browser exactly like the manual resize button.
+    var browserSmall by remember { mutableStateOf(false) }
     // 0.2.36: voice control for the browser player (pause, resume, mute,
     // unmute) — the page, not an own player, plays the video there.
     val youTubeBrowserController = remember { YouTubeBrowserController() }
@@ -272,6 +276,22 @@ private fun AgiApp() {
         youTubeIssue = null
         browserVideoId = null
         browserPageUrl = null
+        // The window opens full again next time — the old local player state
+        // reset the same way when the player left the tree.
+        browserSmall = false
+    }
+
+    /**
+     * 0.2.39: one place that changes the browser size — the manual resize
+     * button and the voice minimize/maximize commands both go through here.
+     * Going small also drops the playback quality (the small window
+     * stuttered because it decoded full quality); going full lets YouTube
+     * pick the quality again.
+     */
+    fun setBrowserSmall(small: Boolean) {
+        browserSmall = small
+        if (small) youTubeBrowserController.setSmallQuality()
+        else youTubeBrowserController.restoreQuality()
     }
 
     /** Plays a video picked from a card, from the queue (next / previous), or by voice. */
@@ -534,11 +554,15 @@ private fun AgiApp() {
                     scope.launch {
                         // 0.2.36: the controls drive the browser (JavaScript in
                         // the page) — there is no own player any more.
+                        // 0.2.39: minimize/maximize drive the same small-window
+                        // state the manual resize button does.
                         when (action) {
                             "pause" -> youTubeBrowserController.pause()
                             "resume" -> youTubeBrowserController.resume()
                             "mute" -> youTubeBrowserController.setMuted(true)
                             "unmute" -> youTubeBrowserController.setMuted(false)
+                            "minimize" -> setBrowserSmall(true)
+                            "maximize" -> setBrowserSmall(false)
                             "stop", "close" -> closeYouTubePlayer()
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
@@ -574,6 +598,16 @@ private fun AgiApp() {
                             // resumeWith is a member of Continuation itself, so it
                             // needs no import — the `resume` extension import failed
                             // to compile (it resolved to an internal declaration).
+                            if (continuation.isActive) continuation.resumeWith(Result.success(raw))
+                        }
+                    }
+                },
+                // 0.2.39: the real playback state read back from the page
+                // after a pause/resume, so the tool result reports what
+                // actually happened.
+                onYouTubePlaybackState = {
+                    suspendCancellableCoroutine { continuation ->
+                        youTubeBrowserController.playbackState { raw ->
                             if (continuation.isActive) continuation.resumeWith(Result.success(raw))
                         }
                     }
@@ -849,11 +883,15 @@ private fun AgiApp() {
                     }
                     // 0.2.35: the browser player, opened when the own player
                     // could not play the video. 0.2.38: a general page opens here too.
+                    // 0.2.39: the small-window state is owned by the activity
+                    // now, so voice minimize/maximize drive it too.
                     if (browserVideoId != null || browserPageUrl != null) {
                         YouTubeBrowserPlayer(
                             videoId = browserVideoId,
                             pageUrl = browserPageUrl,
                             controller = youTubeBrowserController,
+                            small = browserSmall,
+                            onToggleSmall = { setBrowserSmall(!browserSmall) },
                             onClose = { closeYouTubePlayer() }
                         )
                     }

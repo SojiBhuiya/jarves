@@ -89,8 +89,10 @@ class LiveSessionConfigTest {
         )
         // 0.2.37: the model only calls actions the declaration names — mute,
         // unmute and close were missing, so the phone test could not mute.
+        // 0.2.39: minimize and maximize were missing the same way — the
+        // 0.2.38 phone test could not minimize the browser by voice.
         assertEquals(
-            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close"),
+            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize"),
             (((control["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
         )
         // 0.2.38: the browser function — the model only calls actions the
@@ -357,8 +359,9 @@ class LiveSessionConfigTest {
         // ~3,220. 0.2.21 raised it from 3,300 to 3,400: the strengthened VIDEOS rule adds
         // ~120 more characters (search AT ONCE, play AT ONCE when they pick) and the
         // instruction is ~3,340. 0.2.38 raised it from 3,400 to 3,700: the BROWSER rule
-        // adds ~200 characters and the instruction is ~3,540. The guard still catches
-        // accidental growth.
+        // adds ~200 characters and the instruction is ~3,540. 0.2.39 keeps the ceiling
+        // at 3,700: minimize/maximize in the VIDEOS rule adds ~20 characters and the
+        // instruction is ~3,560. The guard still catches accidental growth.
         assertTrue("instruction length ${text.length}", text.length < 3_700)
     }
 

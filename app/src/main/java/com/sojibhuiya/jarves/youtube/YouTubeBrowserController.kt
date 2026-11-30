@@ -26,6 +26,19 @@ import android.webkit.WebView
  * Scroll, open-a-page and list/click links are here too, so Jarves can
  * use the browser the way Noor does.
  *
+ * 0.2.39: none of the 0.2.38 fixes worked on the phone — the scripts still
+ * drove the raw `<video>` element behind YouTube's back, and YouTube's own
+ * player fought them (it re-played a paused video, and the mute icon never
+ * updated). Pause, resume, mute and unmute now go through YouTube's own
+ * player API (`#movie_player`: pauseVideo/playVideo/mute/unMute); the raw
+ * element is only the fallback when the player object is absent. Scroll
+ * now scrolls the real scrollable element — `window.scrollBy` was a no-op
+ * on YouTube's page, which scrolls inside a container. [playbackState]
+ * reads the real state back from the page, so a pause that did not happen
+ * can no longer be reported as done. [setSmallQuality] drops the quality
+ * while the window is small — the small window stuttered because it
+ * decoded full quality, not because of the loop interval.
+ *
  * The scripts are plain strings so tests can check them without a WebView.
  */
 class YouTubeBrowserController {
@@ -54,6 +67,25 @@ class YouTubeBrowserController {
 
     /** Scrolls the page up by most of one screen. */
     fun scrollUp() = runScript(BROWSER_SCROLL_UP_SCRIPT)
+
+    /**
+     * Reads the real playback state from the page, as
+     * `{"paused":true,"muted":false}`. The result arrives through [callback]
+     * as the JSON string the WebView returns (or null).
+     */
+    fun playbackState(callback: (String?) -> Unit) = evaluate(BROWSER_PLAYBACK_STATE_SCRIPT, callback)
+
+    /**
+     * 0.2.39: drops the playback quality while the browser window is small,
+     * so the small floating window stops stuttering on a budget phone.
+     */
+    fun setSmallQuality() = runScript(BROWSER_SMALL_QUALITY_SCRIPT)
+
+    /**
+     * 0.2.39: stops forcing a quality when the window is full again —
+     * YouTube picks the quality.
+     */
+    fun restoreQuality() = runScript(BROWSER_RESTORE_QUALITY_SCRIPT)
 
     /** Opens a web page in the browser, if it is attached. */
     fun loadUrl(url: String) {
@@ -106,29 +138,48 @@ class YouTubeBrowserController {
 }
 
 /** JavaScript run in the browser page; pure strings so tests can check them. */
+// 0.2.39: pause, resume, mute and unmute go through YouTube's own player
+// API (#movie_player) — the 0.2.38 phone test showed the raw <video>
+// element fighting the player (it re-played a paused video, and the mute
+// icon never updated). The raw element is only the fallback when the
+// player object is absent.
 internal const val BROWSER_PAUSE_SCRIPT =
-    "var v=document.querySelector('video');if(v){window.__jarvesPaused=true;v.pause();}"
+    "var p=document.getElementById('movie_player');if(p&&p.pauseVideo){window.__jarvesPaused=true;p.pauseVideo();}else{var v=document.querySelector('video');if(v){window.__jarvesPaused=true;v.pause();}}"
 internal const val BROWSER_RESUME_SCRIPT =
-    "var v=document.querySelector('video');if(v){window.__jarvesPaused=false;var p=v.play();if(p&&p.catch){p.catch(function(){});}}"
-// 0.2.38: mute through YouTube's own mute button when it is there, so the
-// player's mute icon follows the sound; direct `v.muted` only as a fallback.
+    "var p=document.getElementById('movie_player');if(p&&p.playVideo){window.__jarvesPaused=false;p.playVideo();}else{var v=document.querySelector('video');if(v){window.__jarvesPaused=false;var r=v.play();if(r&&r.catch){r.catch(function(){});}}}"
 internal const val BROWSER_MUTE_SCRIPT =
-    "var v=document.querySelector('video');if(v){window.__jarvesMuted=true;var b=document.querySelector('.ytp-mute-button');if(b&&!v.muted){b.click();}else{v.muted=true;}}"
+    "var p=document.getElementById('movie_player');if(p&&p.mute){window.__jarvesMuted=true;p.mute();}else{var v=document.querySelector('video');if(v){window.__jarvesMuted=true;v.muted=true;}}"
 internal const val BROWSER_UNMUTE_SCRIPT =
-    "var v=document.querySelector('video');if(v){window.__jarvesMuted=false;var u=document.querySelector('.ytp-unmute');if(u){u.click();}else{var b=document.querySelector('.ytp-mute-button');if(b&&v.muted){b.click();}else{v.muted=false;}}if(!window.__jarvesPaused){var p=v.play();if(p&&p.catch){p.catch(function(){});}}}"
+    "var p=document.getElementById('movie_player');if(p&&p.unMute){window.__jarvesMuted=false;p.unMute();if(!window.__jarvesPaused){p.playVideo();}}else{var v=document.querySelector('video');if(v){window.__jarvesMuted=false;v.muted=false;if(!window.__jarvesPaused){var r=v.play();if(r&&r.catch){r.catch(function(){});}}}}"
+// 0.2.39: scroll the real scrollable element. The 0.2.38 phone test could
+// not scroll at all — window.scrollBy is a no-op on YouTube's page, which
+// scrolls inside a container. The document's own scroller comes first;
+// otherwise the element with the most content to scroll wins.
 internal const val BROWSER_SCROLL_DOWN_SCRIPT =
-    "window.scrollBy({top:window.innerHeight*0.8,behavior:'smooth'});"
+    "var e=document.scrollingElement;if(!e||e.scrollHeight<=e.clientHeight){var all=document.querySelectorAll('*');var best=null;for(var i=0;i<all.length;i++){var el=all[i];if(el.scrollHeight>el.clientHeight+4&&(!best||el.scrollHeight>best.scrollHeight)){best=el;}}e=best;}if(e){e.scrollBy({top:e.clientHeight*0.8,behavior:'smooth'});}"
 internal const val BROWSER_SCROLL_UP_SCRIPT =
-    "window.scrollBy({top:-window.innerHeight*0.8,behavior:'smooth'});"
+    "var e=document.scrollingElement;if(!e||e.scrollHeight<=e.clientHeight){var all=document.querySelectorAll('*');var best=null;for(var i=0;i<all.length;i++){var el=all[i];if(el.scrollHeight>el.clientHeight+4&&(!best||el.scrollHeight>best.scrollHeight)){best=el;}}e=best;}if(e){e.scrollBy({top:-e.clientHeight*0.8,behavior:'smooth'});}"
+// 0.2.39: the real playback state, from the player API when it is there
+// (getPlayerState: 1 playing, 3 buffering, 2 paused, 0 ended, 5 cued),
+// else the video element. Nulls when there is no player at all.
+internal const val BROWSER_PLAYBACK_STATE_SCRIPT =
+    "(function(){var p=document.getElementById('movie_player');if(p&&p.getPlayerState){var s=-1;try{s=p.getPlayerState();}catch(e){}var m=false;try{m=!!p.isMuted();}catch(e){}return JSON.stringify({paused:(s!==1&&s!==3),muted:m});}var v=document.querySelector('video');if(v){return JSON.stringify({paused:!!v.paused,muted:!!v.muted});}return JSON.stringify({paused:null,muted:null});})()"
+// 0.2.39: 'small' while the window is small, 'default' (YouTube's choice)
+// when it is full again.
+internal const val BROWSER_SMALL_QUALITY_SCRIPT =
+    "var p=document.getElementById('movie_player');if(p&&p.setPlaybackQuality){p.setPlaybackQuality('small');}"
+internal const val BROWSER_RESTORE_QUALITY_SCRIPT =
+    "var p=document.getElementById('movie_player');if(p&&p.setPlaybackQuality){p.setPlaybackQuality('default');}"
 internal const val BROWSER_LIST_LINKS_SCRIPT =
     "var els=[];var all=document.querySelectorAll('a,button');for(var i=0;i<all.length&&els.length<30;i++){var e=all[i];var t=(e.innerText||'').trim();if(!t)continue;var r=e.getBoundingClientRect();if(r.width<2||r.height<2)continue;els.push(e);}window.__jarvesLinks=els;JSON.stringify(els.map(function(e,i){return {i:i,t:(e.innerText||'').trim().slice(0,60),tag:e.tagName.toLowerCase()};}))"
 internal const val BROWSER_AD_LOOP_SCRIPT =
     "setInterval(function(){var v=document.querySelector('video');if(v){" +
+        "var p=document.getElementById('movie_player');" +
         "var s=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');" +
         "if(s){s.click();}" +
-        "var p=document.querySelector('#movie_player');" +
         "var ad=p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting'));" +
-        "var b=document.querySelector('.ytp-mute-button');" +
-        "if(ad){if(!v.muted){if(b){b.click();}else{v.muted=true;}}}" +
-        "else if(!window.__jarvesMuted){if(v.muted){var u=document.querySelector('.ytp-unmute');if(u){u.click();}else if(b){b.click();}else{v.muted=false;}}if(!window.__jarvesPaused){var r=v.play();if(r&&r.catch){r.catch(function(){});}}}" +
+        // 0.2.39: mute and unmute through the player API, so the player's
+        // mute icon stays in sync; the raw element is only the fallback.
+        "if(ad){if(p&&p.isMuted&&p.mute){if(!p.isMuted()){p.mute();}}else if(!v.muted){v.muted=true;}}" +
+        "else if(!window.__jarvesMuted){if(p&&p.isMuted&&p.unMute){if(p.isMuted()){var u=document.querySelector('.ytp-unmute');if(u){u.click();}else{p.unMute();}}}else if(v.muted){v.muted=false;}if(!window.__jarvesPaused){if(p&&p.playVideo){var st=-1;try{st=p.getPlayerState();}catch(e){}if(st!==1&&st!==3){p.playVideo();}}else{var r=v.play();if(r&&r.catch){r.catch(function(){});}}}}" +
         "}},1000);"

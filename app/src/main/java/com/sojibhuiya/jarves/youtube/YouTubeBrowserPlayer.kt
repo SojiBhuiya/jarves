@@ -31,10 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +70,10 @@ import java.io.ByteArrayInputStream
  * any site — so the browser is a browser, not just a video player. When a
  * page is open, [videoId] is null and nothing reloads on recomposition.
  *
+ * 0.2.39: the small-window state ([small]) is owned by the activity now —
+ * the manual resize button and the voice minimize/maximize commands drive
+ * the same state through [onToggleSmall].
+ *
  * Resizing only changes this composable's Modifier — the WebView itself is
  * never recreated, so the video keeps playing through the resize.
  */
@@ -82,11 +83,12 @@ fun YouTubeBrowserPlayer(
     videoId: String?,
     pageUrl: String? = null,
     controller: YouTubeBrowserController,
+    small: Boolean,
+    onToggleSmall: () -> Unit,
     onClose: () -> Unit
 ) {
     // Best-effort autoplay; if the page does not start it, the user taps play.
     val url = pageUrl ?: videoId?.let { officialYouTubeWatchUrl(it)?.let { "$it&autoplay=1" } } ?: return
-    var small by remember { mutableStateOf(false) }
     // Plain holders, not Compose state: the factory runs while composing, and
     // writing state there would ask for another recomposition.
     val webViewHolder = remember { arrayOfNulls<WebView>(1) }
@@ -133,7 +135,7 @@ fun YouTubeBrowserPlayer(
                     fontSize = 20.sp
                 )
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { small = !small }) {
+                IconButton(onClick = onToggleSmall) {
                     Icon(
                         if (small) Icons.Default.Fullscreen else Icons.Default.FullscreenExit,
                         contentDescription = if (small) "বড় করুন" else "ছোট করুন",

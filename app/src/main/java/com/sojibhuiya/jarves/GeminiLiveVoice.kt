@@ -138,6 +138,12 @@ internal class GeminiLiveVoice(
     private val onYouTubeBrowseClick: ((Int) -> Unit)? = null,
     private val onYouTubeListLinks: (suspend () -> String?)? = null,
     /**
+     * 0.2.39: the real playback state read back from the page after a
+     * pause/resume, so the tool result reports what actually happened
+     * instead of letting the model claim a pause that did not happen.
+     */
+    private val onYouTubePlaybackState: (suspend () -> String?)? = null,
+    /**
      * 0.2.6: which voice/search mode this session uses. The model ID and the setup tools both come
      * from the mode, so nothing at a call site can pick a model on its own.
      */
@@ -1397,6 +1403,7 @@ internal class GeminiLiveVoice(
             onBrowseScroll = { direction -> onYouTubeBrowseScroll?.invoke(direction) },
             onBrowseClick = { index -> onYouTubeBrowseClick?.invoke(index) },
             onListLinks = { onYouTubeListLinks?.invoke() },
+            onPlaybackState = { onYouTubePlaybackState?.invoke() },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic
