@@ -184,6 +184,10 @@ class AndroidPlayerClientTest {
             "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false",
             AndroidPlayerClient.VISITOR_ID_URL
         )
+        assertEquals(
+            "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
+            AndroidPlayerClient.VISITOR_ID_WWW_URL
+        )
     }
 
     @Test
@@ -328,34 +332,109 @@ class AndroidPlayerClientFetchTest {
         // 0.2.28 (Arena's minor gap): a failed visitor_id must not block the
         // player attempt — the GAPIS player answers 200 without visitorData
         // (verified live 2026-11-28 for dQw4w9WgXcQ).
+        // 0.2.31: that only holds for some videos, so a failed GAPIS visitor_id
+        // now falls back to www before the player is tried — both must fail
+        // before the attempt goes ahead with none.
+        server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setBody(playerJson))
         val client = AndroidPlayerClient(
             OkHttpNewPipeDownloader(),
             visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
             playerUrlBase = server.url("/player").toString()
         )
         val streams = client.fetch("abc123")
         assertNull(streams.failure)
         assertEquals("https://example.test/v18.mp4", streams.videoUrl)
         assertEquals("android", streams.source)
-        assertEquals(2, server.requestCount)
+        assertEquals(3, server.requestCount)
+        assertEquals("/visitor_id", server.takeRequest().path)
+        assertEquals("/visitor_id_www", server.takeRequest().path)
+    }
+
+    @Test
+    fun `gapis visitor_id fails, www fallback supplies visitorData`() {
+        // 0.2.31: visitorData is not optional for most videos (verified live
+        // 2026-11-30: "Tum Hi Ho" needs it), so when GAPIS gives none the
+        // www endpoint is tried with the same Android client body.
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody(playerJson))
+        val client = AndroidPlayerClient(
+            OkHttpNewPipeDownloader(),
+            visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
+            playerUrlBase = server.url("/player").toString()
+        )
+        val streams = client.fetch("abc123")
+        assertNull(streams.failure)
+        assertEquals("https://example.test/v18.mp4", streams.videoUrl)
+        assertEquals("www", streams.visitorDataSource)
+        assertEquals(3, server.requestCount)
+        assertEquals("/visitor_id", server.takeRequest().path)
+        assertEquals("/visitor_id_www", server.takeRequest().path)
+    }
+
+    @Test
+    fun `trace names the www visitorData source when both attempts fail`() {
+        // 0.2.31: the failure trace must say which visitor_id step worked, so
+        // the next phone test is not blind about it.
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        val signedIn = OkHttpNewPipeDownloader(
+            authCookiesProvider = { "SID=dummySid; SAPISID=AbC123xYz" }
+        )
+        val client = AndroidPlayerClient(
+            signedIn,
+            visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
+            playerUrlBase = server.url("/player").toString(),
+            anonymousDownloader = OkHttpNewPipeDownloader()
+        )
+        val streams = client.fetch("abc123")
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
+        assertEquals(
+            "anonymous REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]; " +
+                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]",
+            streams.detail
+        )
+        assertEquals(6, server.requestCount)
     }
 
     @Test
     fun `signed-in login required is not buried by an anonymous HTTP failure`() {
+        // 0.2.31: both visitor_id steps fail for both attempts here, so the
+        // trace must say the visitorData was missing for each.
+        server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setResponseCode(400))
+        server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
         val streams = AndroidPlayerClient(
             OkHttpNewPipeDownloader(),
             visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
             playerUrlBase = server.url("/player").toString()
         ).fetch("abc123")
         assertEquals(YouTubeFailure.REFUSED, streams.failure)
-        assertEquals("anonymous HTTP (400); signed-in REFUSED (playability:LOGIN_REQUIRED)", streams.detail)
-        assertEquals(4, server.requestCount)
+        assertEquals(
+            "anonymous HTTP (400) [visitorData=missing]; " +
+                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=missing]",
+            streams.detail
+        )
+        assertEquals(6, server.requestCount)
     }
 
     @Test
@@ -383,7 +462,10 @@ class AndroidPlayerClientFetchTest {
         )
         val streams = client.fetch("abc123")
         assertEquals(YouTubeFailure.HTTP, streams.failure)
-        assertEquals("anonymous HTTP (400); signed-in HTTP (400)", streams.detail)
+        assertEquals(
+            "anonymous HTTP (400) [visitorData=gapis]; signed-in HTTP (400) [visitorData=gapis]",
+            streams.detail
+        )
         assertEquals("android", streams.source)
         assertEquals(4, server.requestCount)
     }

@@ -126,7 +126,14 @@ data class YouTubeFailureTrace private constructor(internal val text: String) {
                     else -> safePlaybackSource(source)
                 }
                 "$label ${streams.failure ?: YouTubeFailure.EMPTY}" +
-                    (streams.safeFailureReason()?.let { " ($it)" } ?: "")
+                    (streams.safeFailureReason()?.let { " ($it)" } ?: "") +
+                    // 0.2.31: a leaf attempt (no trace of its own) names where its
+                    // visitorData came from, so the phone test says which visitor_id
+                    // step worked. Composite attempts already carry it inside.
+                    (if (streams.failureTrace == null)
+                        streams.visitorDataSource.takeIf { it.isNotEmpty() }
+                            ?.let { " [visitorData=$it]" } ?: ""
+                    else "")
             })
     }
 }
