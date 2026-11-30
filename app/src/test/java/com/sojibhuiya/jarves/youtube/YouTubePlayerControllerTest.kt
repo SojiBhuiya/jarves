@@ -34,15 +34,18 @@ class YouTubePlayerControllerTest {
 
     @Test
     fun `playback exception names its stable error code`() {
+        // 0.2.34: ERROR_CODE_IO_NETWORK_UNAVAILABLE does not exist in this
+        // Media3 version (the 0.2.34 build failed on it) — the connection
+        // failure code is the one to use.
         val error = PlaybackException(
             "network",
             null,
-            PlaybackException.ERROR_CODE_IO_NETWORK_UNAVAILABLE
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
         )
         val issue = media3PlaybackIssue(
             "abc123", "android", error, positionMs = 5_000L
         )
-        assertTrue(issue.diagnostic.contains("ERROR_CODE_IO_NETWORK_UNAVAILABLE"))
+        assertTrue(issue.diagnostic.contains("ERROR_CODE_IO_NETWORK_CONNECTION_FAILED"))
         assertTrue(issue.diagnostic.endsWith("@ 5s"))
     }
 }
