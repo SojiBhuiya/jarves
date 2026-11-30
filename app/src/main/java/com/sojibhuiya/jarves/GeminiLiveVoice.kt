@@ -78,8 +78,6 @@ import com.sojibhuiya.jarves.intelligence.YouTubeSearchCall
 import com.sojibhuiya.jarves.intelligence.YouTubeToolRunner
 import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
-import com.sojibhuiya.jarves.youtube.YouTubeStreamResolver
-import com.sojibhuiya.jarves.youtube.YouTubeStreams
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
 import com.sojibhuiya.jarves.intelligence.GroundingAvailability
 import com.sojibhuiya.jarves.intelligence.GroundingPolicy
@@ -119,12 +117,14 @@ internal class GeminiLiveVoice(
     /**
      * 0.2.20: YouTube player. All null by default (voice-only): no video runner is created
      * and video tool calls are answered "not available". The activity supplies the client,
-     * the key, the resolver and the playback callbacks.
+     * the key, and the browser-play and control callbacks.
+     *
+     * 0.2.37: the own player is gone — the browser plays the video, so there is no
+     * resolver and no submit callback; [onYouTubeBrowserPlay] opens the picked video.
      */
     private val youtubeSearchClient: YouTubeSearchClient? = null,
     private val youtubeKeyProvider: (suspend () -> String?)? = null,
-    private val youtubeResolver: YouTubeStreamResolver? = null,
-    private val onYouTubePlay: (suspend (YouTubeVideo, YouTubeStreams) -> YouTubePlaybackIssue?)? = null,
+    private val onYouTubeBrowserPlay: (suspend (YouTubeVideo) -> Unit)? = null,
     private val onYouTubePlayFailure: (suspend (YouTubePlaybackIssue) -> Unit)? = null,
     private val onYouTubeControl: ((String) -> Unit)? = null,
     private val onYouTubeSearchResults: ((List<YouTubeVideo>) -> Unit)? = null,
@@ -271,12 +271,10 @@ internal class GeminiLiveVoice(
     @Volatile private var lastServerMessageKeys = "none"
     /** Design 4 telemetry: answers "did the model ever ask us to search?" on the device. */
     @Volatile private var toolCallCount = 0
-    /** 0.2.23: the last video play failure, e.g. "INTERNAL (ExtractionException)". The
+    /** 0.2.23: the last video play failure (now only an unusable video id — the
+     * browser plays the video, so there is no extraction failure to name). The
      * model paraphrases the spoken reason away, so the exact cause lives here instead. */
     @Volatile private var lastVideoFailure = "none"
-    /** 0.2.24: which client resolved the last played video ("visionOS", "visionOS-retry",
-     * "android") — so a phone test says which path worked, not just that it played. */
-    @Volatile private var lastVideoSource = "none"
     @Volatile private var lastToolQuery = "none"
     @Volatile private var lastSearchOutcome = "none"
     /** Which search model produced (or last tried for) the most recent search. */
@@ -1151,7 +1149,7 @@ internal class GeminiLiveVoice(
             "Echo: $closeEchoed | Search: ${if (groundingAvailable) "on" else "off"} " +
             "(tool=$searchToolMode, legacyFallback=$groundingFallbackUsed) | " +
             "Setup tools: $setupDeclaredTool | toolCalls: $toolCallCount | " +
-            "Last video failure: $lastVideoFailure | Last video source: $lastVideoSource | " +
+            "Last video failure: $lastVideoFailure | " +
             "Skipped frames: ${failureRouter.skippedFrames} (last: $lastSkippedFrame) | " +
             failureRouter.describe() + " | " +
             "Send failures: $sendFailureCount (last: $lastSendFailureEvidence) | " +
@@ -1372,26 +1370,23 @@ internal class GeminiLiveVoice(
         youtubeRunner = null
         val client = youtubeSearchClient ?: return
         val keyProvider = youtubeKeyProvider ?: return
-        val resolver = youtubeResolver ?: return
-        val submit = onYouTubePlay ?: return
+        val browserPlay = onYouTubeBrowserPlay ?: return
         youtubeRunner = YouTubeToolRunner(
             searchClient = client,
             keyProvider = keyProvider,
-            resolver = resolver,
             onResult = { callId, functionName, result, scheduling ->
                 sendToolResponse(
                     LiveToolProtocol.toolResponseJsonFor(callId, functionName, result, scheduling)
                 )
             },
             onEvent = { line -> liveStatus(line.substringBefore(':')) },
-            onPlayVideo = submit,
+            onBrowserPlay = browserPlay,
             onControl = { action -> onYouTubeControl?.invoke(action) },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic
                 onYouTubePlayFailure?.invoke(issue)
-            },
-            onPlaySource = { source -> lastVideoSource = source }
+            }
         )
     }
 

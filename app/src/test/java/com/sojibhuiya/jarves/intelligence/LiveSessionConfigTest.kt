@@ -85,6 +85,12 @@ class LiveSessionConfigTest {
             listOf("action"),
             ((control["parameters"] as Map<*, *>)["required"] as List<*>)
         )
+        // 0.2.37: the model only calls actions the declaration names — mute,
+        // unmute and close were missing, so the phone test could not mute.
+        assertEquals(
+            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close"),
+            (((control["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
+        )
     }
 
     @Test

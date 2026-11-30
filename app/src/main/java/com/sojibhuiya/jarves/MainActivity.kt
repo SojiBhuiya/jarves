@@ -98,24 +98,14 @@ import com.sojibhuiya.jarves.intelligence.VoiceSearchMode
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.storage.ApiProvidersModule
 import com.sojibhuiya.jarves.storage.ConversationModule
-import com.sojibhuiya.jarves.youtube.CronetNewPipeDownloader
-import com.sojibhuiya.jarves.youtube.NewPipeStreamResolver
-import com.sojibhuiya.jarves.youtube.OkHttpNewPipeDownloader
 import com.sojibhuiya.jarves.youtube.YouTubeApiKeyStore
-import com.sojibhuiya.jarves.youtube.YouTubeAuthHolder
 import com.sojibhuiya.jarves.youtube.YouTubeBrowserController
 import com.sojibhuiya.jarves.youtube.YouTubeBrowserPlayer
-import com.sojibhuiya.jarves.youtube.YouTubeCookieStore
 import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
-import com.sojibhuiya.jarves.youtube.YouTubePlayerController
-import com.sojibhuiya.jarves.youtube.YouTubePlayerHolder
-import com.sojibhuiya.jarves.youtube.YouTubePlayerOverlay
-import com.sojibhuiya.jarves.youtube.YouTubePlayerUiState
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
-import com.sojibhuiya.jarves.youtube.YouTubeStreams
+import com.sojibhuiya.jarves.youtube.YouTubeVersionPicker
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
 import com.sojibhuiya.jarves.youtube.officialYouTubeWatchUrl
-import com.sojibhuiya.jarves.youtube.requestYouTubePlayback
 import kotlinx.coroutines.flow.first
 import com.sojibhuiya.jarves.ui.chats.ChatsScreen
 import com.sojibhuiya.jarves.storage.AndroidMicSensitivityStore
@@ -131,8 +121,6 @@ import com.sojibhuiya.jarves.system.SessionEnvironmentReader
 import com.sojibhuiya.jarves.system.SystemChecks
 import com.sojibhuiya.jarves.system.installCrashHandler
 import com.sojibhuiya.jarves.system.readLastCrash
-import com.sojibhuiya.jarves.system.readLastPlaybackError
-import com.sojibhuiya.jarves.system.recordPlaybackError
 import com.sojibhuiya.jarves.storage.AndroidVoiceModeStore
 import com.sojibhuiya.jarves.storage.PrefKeys
 import com.sojibhuiya.jarves.storage.jarvesDataStore
@@ -242,8 +230,8 @@ private fun AgiApp() {
     var providers by remember { mutableStateOf<List<ApiProviderRecord>>(emptyList()) }
     var providersLoaded by remember { mutableStateOf(false) }
 
-    // ---- 0.2.20: YouTube player. Created once; the voice session reads them through the
-    // callbacks below, and the popup player drives the controller directly.
+    // ---- 0.2.20: YouTube search. Created once; the voice session searches
+    // through these, and the in-app browser plays the picked video.
     val youTubeSearchClient = remember { YouTubeSearchClient() }
     val youTubeKeyStore = remember {
         YouTubeApiKeyStore(
@@ -257,111 +245,39 @@ private fun AgiApp() {
             cipher = ApiProvidersModule.credentialCipher()
         )
     }
-    // ---- 0.2.25: the signed-in YouTube session. The holder is what the downloader
-    // reads on every player request; the store is the encrypted copy on disk. The
-    // holder is filled once at startup (below) and whenever sign-in/out changes it.
-    val youTubeAuthHolder = remember { YouTubeAuthHolder() }
-    val youTubeCookieStore = remember {
-        YouTubeCookieStore(
-            readEncrypted = { context.jarvesDataStore.data.first()[PrefKeys.YOUTUBE_COOKIES_ENCRYPTED] },
-            writeEncrypted = { value ->
-                context.jarvesDataStore.edit { prefs ->
-                    if (value == null) prefs.remove(PrefKeys.YOUTUBE_COOKIES_ENCRYPTED)
-                    else prefs[PrefKeys.YOUTUBE_COOKIES_ENCRYPTED] = value
-                }
-            },
-            cipher = ApiProvidersModule.credentialCipher()
-        )
-    }
-    LaunchedEffect(Unit) { youTubeAuthHolder.cookies = youTubeCookieStore.load() }
-    val youTubeResolver = remember {
-        NewPipeStreamResolver(
-            OkHttpNewPipeDownloader(authCookiesProvider = { youTubeAuthHolder.cookies }),
-            // 0.2.33: the Android player client runs on Cronet (Chrome's network
-            // stack, the same one the real YouTube app uses) — the 0.2.32 phone
-            // test proved the request content is not the problem, and the
-            // remaining difference is the connection's TLS fingerprint. The
-            // visionOS extractor path keeps OkHttp. The Cronet engine builds
-            // lazily on the first video request, not at startup.
-            androidDownloader = CronetNewPipeDownloader(
-                context.applicationContext,
-                authCookiesProvider = { youTubeAuthHolder.cookies }
-            ),
-            androidAnonymousDownloader = CronetNewPipeDownloader(context.applicationContext)
-        )
-    }
-    val youTubeController = remember { YouTubePlayerController(context.applicationContext) }
-    val youTubePlayerState by youTubeController.state.collectAsState()
-    var youTubeUiState by remember { mutableStateOf<YouTubePlayerUiState>(YouTubePlayerUiState.Hidden) }
     var youTubeIssue by remember { mutableStateOf<YouTubePlaybackIssue?>(null) }
-    // 0.2.35: the in-app browser player — opened when the own player cannot
-    // play the video (extraction refused). The old player stays for now; the
-    // browser is the fallback until the phone test proves it.
+    // 0.2.37: the own player is gone — the browser IS the player now. A
+    // picked video opens it at once (no extraction attempts first, so no
+    // 10–20 s wait); the page itself still takes a few seconds on mobile data.
     var browserVideoId by remember { mutableStateOf<String?>(null) }
     // 0.2.36: voice control for the browser player (pause, resume, mute,
-    // unmute) — the page, not the own player, plays the video there.
+    // unmute) — the page, not an own player, plays the video there.
     val youTubeBrowserController = remember { YouTubeBrowserController() }
-    var youTubeRequest by remember { mutableStateOf<Job?>(null) }
-    // 0.2.34: the last crash / mid-playback error, read once at startup from
-    // the files CrashLog keeps — the 0.2.33 phone test played 12 s then the
-    // app closed, and the diagnostics said nothing about why. The playback
-    // problem is state (a new error in this session replaces it); the crash
-    // is read-only here (a new crash overwrites the file, read next start).
+    // 0.2.34: the last crash, read once at startup from the file CrashLog
+    // keeps — the 0.2.33 phone test played 12 s then the app closed, and the
+    // diagnostics said nothing about why. Read-only here (a new crash
+    // overwrites the file, read next start).
     val lastCrash = remember { readLastCrash(context.applicationContext) ?: "none" }
-    var lastPlaybackProblem by remember {
-        mutableStateOf(readLastPlaybackError(context.applicationContext) ?: "none")
-    }
-    LaunchedEffect(youTubePlayerState.issue) {
-        if (youTubeUiState == YouTubePlayerUiState.Playing) {
-            youTubePlayerState.issue?.let {
-                youTubeIssue = it
-                // 0.2.34: keep the playback error where the diagnostics can
-                // see it — and in a file, so it survives the app closing.
-                lastPlaybackProblem =
-                    recordPlaybackError(context.applicationContext, it.diagnostic)
-            }
-        }
-    }
     var videoQueue by remember { mutableStateOf<List<YouTubeVideo>>(emptyList()) }
     var queueIndex by remember { mutableStateOf(-1) }
-
-    fun submitYouTubeVideo(video: YouTubeVideo, streams: YouTubeStreams): YouTubePlaybackIssue? {
-        val issue = youTubeController.play(video, streams)
-        if (issue == null) {
-            queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
-            youTubeUiState = YouTubePlayerUiState.Playing
-            browserVideoId = null
-        }
-        return issue
-    }
+    // The version list a search returns ("কোনটা শুনবেন?") — tap one, or
+    // answer by voice; the pick opens the browser.
+    var versionChoices by remember { mutableStateOf<List<YouTubeVideo>?>(null) }
 
     fun closeYouTubePlayer() {
-        youTubeRequest?.cancel()
         youTubeIssue = null
         browserVideoId = null
-        youTubeController.stop()
-        youTubeUiState = YouTubePlayerUiState.Hidden
     }
 
-    /** Plays a video picked from a card or from the queue (next / previous). */
+    /** Plays a video picked from a card, from the queue (next / previous), or by voice. */
     fun playYouTubeVideo(video: YouTubeVideo) {
-        youTubeRequest?.cancel()
         youTubeIssue = null
-        youTubeRequest = scope.launch {
-            val issue = requestYouTubePlayback(
-                video.videoId,
-                resolve = { youTubeResolver.resolve(video.videoId) }
-            ) { submitYouTubeVideo(video, it) }
-            // 0.2.35: the own player is still tried first; when it cannot
-            // play the video, open Jarves' in-app browser instead of the
-            // failure dialog.
-            if (issue != null) {
-                if (officialYouTubeWatchUrl(video.videoId) != null) {
-                    browserVideoId = video.videoId
-                } else {
-                    youTubeIssue = issue
-                }
-            }
+        versionChoices = null
+        if (officialYouTubeWatchUrl(video.videoId) != null) {
+            queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
+            browserVideoId = video.videoId
+        } else {
+            youTubeIssue = YouTubePlaybackIssue(video.videoId, "invalid videoId")
         }
     }
 
@@ -579,41 +495,33 @@ private fun AgiApp() {
                 } else {
                     null
                 },
-                // 0.2.20: YouTube player — the session searches and plays through these; the
-                // callbacks below run on the runner's background scope, so they hand UI work
-                // back to the main scope.
+                // 0.2.20: YouTube — the session searches through these; a picked
+                // video opens in the in-app browser (0.2.37: no own player any
+                // more). The callbacks below run on the runner's background
+                // scope, so they hand UI work back to the main scope.
                 youtubeSearchClient = youTubeSearchClient,
                 youtubeKeyProvider = { youTubeKeyStore.load() },
-                youtubeResolver = youTubeResolver,
-                onYouTubePlay = { video, streams ->
+                onYouTubeBrowserPlay = { video ->
                     withContext(Dispatchers.Main.immediate) {
-                        youTubeRequest?.cancel()
-                        youTubeIssue = null
-                        submitYouTubeVideo(video, streams)
+                        playYouTubeVideo(video)
                     }
                 },
                 onYouTubePlayFailure = { issue ->
                     withContext(Dispatchers.Main.immediate) {
-                        // 0.2.35: open the in-app browser instead of the
-                        // failure dialog when the video has a usable id.
-                        if (officialYouTubeWatchUrl(issue.videoId) != null) {
-                            browserVideoId = issue.videoId
-                        } else {
-                            youTubeIssue = issue
-                        }
+                        // 0.2.37: the only failure left is an unusable video id,
+                        // which the browser cannot open — show the dialog.
+                        youTubeIssue = issue
                     }
                 },
                 onYouTubeControl = { action ->
                     scope.launch {
-                        // 0.2.36: when the browser is open, the controls drive
-                        // it (JavaScript in the page); otherwise they drive
-                        // the own player.
-                        val browserOpen = browserVideoId != null
+                        // 0.2.36: the controls drive the browser (JavaScript in
+                        // the page) — there is no own player any more.
                         when (action) {
-                            "pause" -> if (browserOpen) youTubeBrowserController.pause() else youTubeController.pause()
-                            "resume" -> if (browserOpen) youTubeBrowserController.resume() else youTubeController.resume()
-                            "mute" -> if (browserOpen) youTubeBrowserController.setMuted(true) else youTubeController.setMuted(true)
-                            "unmute" -> if (browserOpen) youTubeBrowserController.setMuted(false) else youTubeController.setMuted(false)
+                            "pause" -> youTubeBrowserController.pause()
+                            "resume" -> youTubeBrowserController.resume()
+                            "mute" -> youTubeBrowserController.setMuted(true)
+                            "unmute" -> youTubeBrowserController.setMuted(false)
                             "stop", "close" -> closeYouTubePlayer()
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
@@ -622,11 +530,10 @@ private fun AgiApp() {
                 },
                 onYouTubeSearchResults = { videos ->
                     scope.launch {
-                        youTubeRequest?.cancel()
                         youTubeIssue = null
                         videoQueue = videos
                         queueIndex = -1
-                        youTubeUiState = YouTubePlayerUiState.Choose(videos)
+                        versionChoices = videos
                     }
                 },
                 mode = voiceMode,
@@ -710,8 +617,6 @@ private fun AgiApp() {
             latestEngine.value?.stop(CloseInitiator.LIFECYCLE)
             LiveSessionService.stop(context.applicationContext)
             networkMonitor.close()
-            // Detach UI observation but leave the foreground media service playing.
-            youTubeController.dispose()
         }
     }
 
@@ -748,10 +653,6 @@ private fun AgiApp() {
                             repository = repository,
                             onBack = { screen = JarvesNavigation.SETTINGS },
                             youTubeKeyStore = youTubeKeyStore,
-                            youTubeCookieStore = youTubeCookieStore,
-                            onYouTubeAuthChanged = { cookies ->
-                                youTubeAuthHolder.cookies = cookies
-                            },
                             onRecordsChanged = { updated ->
                                 providers = updated
                                 providersLoaded = true
@@ -854,7 +755,6 @@ private fun AgiApp() {
                             },
                             lastAutoTrace = engine?.lastAutoSearchTrace() ?: "none",
                             lastEndDiagnostics = engine?.endDiagnostics() ?: lastEndDiagnostics,
-                            lastPlaybackProblem = lastPlaybackProblem,
                             lastCrash = lastCrash,
                             onSelectMode = { chosen ->
                                 voiceMode = chosen
@@ -893,20 +793,15 @@ private fun AgiApp() {
                             }
                         )
                     }
-                    // ---- 0.2.20: the YouTube player floats above every screen.
-                    YouTubePlayerOverlay(
-                        uiState = youTubeUiState,
-                        playerState = youTubePlayerState,
-                        player = YouTubePlayerHolder.player(context.applicationContext),
-                        onPick = { video -> playYouTubeVideo(video) },
-                        onClose = { closeYouTubePlayer() },
-                        onPause = { youTubeController.pause() },
-                        onResume = { youTubeController.resume() },
-                        onSeek = { youTubeController.seekTo(it) },
-                        onToggleAudioOnly = { youTubeController.toggleAudioOnly() },
-                        onNext = { if (queueIndex >= 0) playQueueIndex(queueIndex + 1) },
-                        onPrevious = { if (queueIndex >= 0) playQueueIndex(queueIndex - 1) }
-                    )
+                    // ---- 0.2.20: the version list ("কোনটা শুনবেন?") floats
+                    // above every screen; a tap opens the browser player.
+                    versionChoices?.let { videos ->
+                        YouTubeVersionPicker(
+                            videos = videos,
+                            onPick = { video -> playYouTubeVideo(video) },
+                            onClose = { versionChoices = null }
+                        )
+                    }
                     youTubeIssue?.let { issue ->
                         YouTubePlaybackFailureDialog(issue, onDismiss = { youTubeIssue = null })
                     }
@@ -1085,8 +980,7 @@ private fun SettingsScreen(
     onSelectPingSeconds: (Int) -> Unit = {},
     lastAutoTrace: String = "none",
     lastEndDiagnostics: String = "none",
-    // 0.2.34: the last crash / mid-playback error (read at startup, "none" when absent).
-    lastPlaybackProblem: String = "none",
+    // 0.2.34: the last crash (read at startup, "none" when absent).
     lastCrash: String = "none"
 ) {
     var editingName by remember(assistantName) { mutableStateOf(assistantName.isBlank()) }
@@ -1101,9 +995,8 @@ private fun SettingsScreen(
         append(lastAutoTrace).append('\n')
         append("--- শেষ সেশন ---").append('\n')
         append(lastEndDiagnostics).append('\n')
-        // 0.2.34: the last crash / mid-playback error live outside the session
-        // block — a crash ends the session, so the engine never reports it.
-        if (lastPlaybackProblem != "none") append("Last playback problem: ").append(lastPlaybackProblem).append('\n')
+        // 0.2.34: the last crash lives outside the session block — a crash
+        // ends the session, so the engine never reports it.
         if (lastCrash != "none") append("Last crash: ").append(lastCrash).append('\n')
         if (status.isNotBlank()) append(status)
     }

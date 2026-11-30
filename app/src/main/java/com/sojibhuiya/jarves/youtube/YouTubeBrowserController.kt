@@ -8,6 +8,12 @@ import android.webkit.WebView
  * closes; every method is safe with nothing attached (the runner calls from
  * a background thread, so the script is posted to the WebView's thread).
  *
+ * 0.2.37: the page loop also handles ads and the muted start — YouTube
+ * starts autoplay muted, and video ads play before the song. The loop clicks
+ * the skip button when it appears and mutes while an ad is showing; when no
+ * ad is showing it unmutes, unless the user muted by voice (`window.__jarvesMuted`,
+ * set by the mute/unmute scripts, so a deliberate mute is never undone).
+ *
  * The scripts are plain strings so tests can check them without a WebView.
  */
 class YouTubeBrowserController {
@@ -32,11 +38,13 @@ class YouTubeBrowserController {
         runScript(if (muted) BROWSER_MUTE_SCRIPT else BROWSER_UNMUTE_SCRIPT)
 
     /**
-     * Unmutes the video once the page has loaded — YouTube starts autoplay
-     * muted, and the user asked for sound as soon as it plays. Polls for the
-     * video element because the player appears after the page does.
+     * Starts the page loop once the page has loaded: unmute when the video
+     * plays, mute while an ad plays, and click the skip button when it
+     * appears. The video element appears after the page does, so the loop
+     * polls; it runs for the life of the page (the WebView is destroyed when
+     * the browser closes), so mid-video ads are handled too.
      */
-    internal fun unmuteOnLoad() = runScript(BROWSER_UNMUTE_ON_LOAD_SCRIPT)
+    internal fun startAdHandling() = runScript(BROWSER_AD_LOOP_SCRIPT)
 
     private fun runScript(script: String) {
         val view = webView ?: return
@@ -54,10 +62,15 @@ internal const val BROWSER_PAUSE_SCRIPT =
 internal const val BROWSER_RESUME_SCRIPT =
     "var v=document.querySelector('video');if(v){var p=v.play();if(p&&p.catch){p.catch(function(){});}}"
 internal const val BROWSER_MUTE_SCRIPT =
-    "var v=document.querySelector('video');if(v){v.muted=true;}"
+    "var v=document.querySelector('video');if(v){window.__jarvesMuted=true;v.muted=true;}"
 internal const val BROWSER_UNMUTE_SCRIPT =
-    "var v=document.querySelector('video');if(v){v.muted=false;var p=v.play();if(p&&p.catch){p.catch(function(){});}}"
-internal const val BROWSER_UNMUTE_ON_LOAD_SCRIPT =
-    "(function(){var t=setInterval(function(){var v=document.querySelector('video');" +
-        "if(v){v.muted=false;var p=v.play();if(p&&p.catch){p.catch(function(){});}" +
-        "clearInterval(t);}},500);setTimeout(function(){clearInterval(t);},10000);})();"
+    "var v=document.querySelector('video');if(v){window.__jarvesMuted=false;v.muted=false;var p=v.play();if(p&&p.catch){p.catch(function(){});}}"
+internal const val BROWSER_AD_LOOP_SCRIPT =
+    "setInterval(function(){var v=document.querySelector('video');if(v){" +
+        "var s=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');" +
+        "if(s){s.click();}" +
+        "var p=document.querySelector('#movie_player');" +
+        "var ad=p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting'));" +
+        "if(ad){v.muted=true;}" +
+        "else if(!window.__jarvesMuted){v.muted=false;var r=v.play();if(r&&r.catch){r.catch(function(){});}}" +
+        "}},500);"

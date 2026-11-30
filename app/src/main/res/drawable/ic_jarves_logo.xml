@@ -1,0 +1,17 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- 0.2.37: Jarves logo — a blue circle with a white "J". Drawn by hand as a
+         vector so it stays sharp at any size; the app had no logo asset before. -->
+    <path
+        android:fillColor="#1E88E5"
+        android:pathData="M24,24m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:pathData="M31,12 L31,29 A9,9 0,0 1,13 29" />
+</vector>

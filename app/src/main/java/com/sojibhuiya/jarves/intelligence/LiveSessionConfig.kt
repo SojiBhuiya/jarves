@@ -217,7 +217,7 @@ object LiveSessionConfig {
                     "never chat about it first. Only AFTER the results, ask which version — " +
                     "never play the first result by itself. When they pick one, call " +
                     "`$FUNCTION_PLAY_VIDEO` AT ONCE with its videoId — never ask 'is this " +
-                    "the one?' again. For pause, resume, next or previous, call " +
+                    "the one?' again. For pause, resume, mute, unmute, next, previous, stop or close, call " +
                     "`$FUNCTION_CONTROL_PLAYBACK`."
             )
         } else {
@@ -325,7 +325,7 @@ object LiveSessionConfig {
         if (nonBlocking) declaration["behavior"] = BEHAVIOR_NON_BLOCKING
     }
 
-    /** One `control_playback` declaration: pause, resume, next, previous or stop. */
+    /** One `control_playback` declaration: pause, resume, mute, unmute, next, previous, stop or close. */
     fun controlPlaybackDeclaration(nonBlocking: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
         "name" to FUNCTION_CONTROL_PLAYBACK,
         "description" to "Control the video that is playing now.",
@@ -334,7 +334,11 @@ object LiveSessionConfig {
             "properties" to linkedMapOf<String, Any?>(
                 "action" to linkedMapOf<String, Any?>(
                     "type" to "STRING",
-                    "description" to "One of: pause, resume, next, previous, stop."
+                    // 0.2.37: the model only calls actions the declaration names — mute,
+                    // unmute and close were missing, so the 0.2.36 phone test could not
+                    // mute or unmute the browser even though the runner accepts them.
+                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close.",
+                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close")
                 )
             ),
             "required" to listOf("action")

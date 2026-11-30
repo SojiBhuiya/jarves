@@ -4,11 +4,8 @@ import com.sojibhuiya.jarves.youtube.YouTubeFailure
 import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
 import com.sojibhuiya.jarves.youtube.YouTubeSearchResult
-import com.sojibhuiya.jarves.youtube.YouTubeStreamResolver
-import com.sojibhuiya.jarves.youtube.YouTubeStreams
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
-import com.sojibhuiya.jarves.youtube.requestYouTubePlayback
-import com.sojibhuiya.jarves.youtube.safePlaybackSource
+import com.sojibhuiya.jarves.youtube.officialYouTubeWatchUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -30,37 +27,34 @@ import kotlinx.coroutines.withTimeoutOrNull
  * "too many" answer); every call gets a reply inside [timeoutMillis]; a cancelled call is
  * dropped; a callId is answered at most once.
  *
- * The runner never touches the player itself: [onPlayVideo] starts playback (UI + ExoPlayer)
- * and [onControl] drives the player that is already running. Both are supplied by the
- * activity that owns the player.
+ * 0.2.37: the own player is gone — videos play in Jarves' in-app browser.
+ * [handlePlay] no longer resolves anything: a picked video opens the browser at once
+ * (the extraction attempts it used to run first wasted 10–20 s and never played on
+ * the phone), so [onBrowserPlay] is the only play callback. The runner never touches
+ * the browser itself: [onBrowserPlay] opens it and [onControl] drives the browser
+ * that is already open. Both are supplied by the activity that owns the browser.
  */
 class YouTubeToolRunner(
     private val searchClient: YouTubeSearchClient,
     /** Suspended because the store reads DataStore; the runner calls it from its own scope. */
     private val keyProvider: suspend () -> String?,
-    private val resolver: YouTubeStreamResolver,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val maxConcurrent: Int = 2,
     // 0.2.22: raised from 30 s — the phone's connection is slow even on Wi-Fi (the voice
-    // socket took ~5 s to open), and resolving a video fetches a large YouTube page. The
-    // resolver has the same cap; both must move together or the shorter one wins.
+    // socket took ~5 s to open), and a search fetches two YouTube API pages.
     private val timeoutMillis: Long = 60_000L,
     /** Delivered on a background thread: (callId, functionName, resultText, scheduling). */
     private val onResult: (String, String, String, String) -> Unit,
     /** Short, secret-free status lines for the UI. */
     private val onEvent: (String) -> Unit = {},
-    /** Submit resolved media on the UI thread. Null means accepted, not yet playing. */
-    private val onPlayVideo: suspend (YouTubeVideo, YouTubeStreams) -> YouTubePlaybackIssue? = { video, _ ->
-        YouTubePlaybackIssue(video.videoId, YouTubePlaybackIssue.Kind.PLAYER, "Media3: no player attached")
-    },
-    /** A playback control was requested: pause, resume, next, previous or stop. */
+    /** Open the picked video in the in-app browser, on the UI thread. */
+    private val onBrowserPlay: suspend (YouTubeVideo) -> Unit = {},
+    /** A playback control was requested: pause, resume, mute, unmute, next, previous, stop or close. */
     private val onControl: (String) -> Unit = {},
     /** A search succeeded: the video list, so the UI can show tappable version cards. */
     private val onSearchResults: (List<YouTubeVideo>) -> Unit = {},
-    /** A play failed: a sanitized reason and the ID of the selected video. */
-    private val onPlayFailure: suspend (YouTubePlaybackIssue) -> Unit = {},
-    /** A play succeeded: which client resolved it ("visionOS", "visionOS-retry", "android"). */
-    private val onPlaySource: (String) -> Unit = {}
+    /** A play failed: the issue, so the UI can show the failure dialog. */
+    private val onPlayFailure: suspend (YouTubePlaybackIssue) -> Unit = {}
 ) {
 
     private val lock = Any()
@@ -94,19 +88,12 @@ class YouTubeToolRunner(
         functionName = LiveSessionConfig.FUNCTION_PLAY_VIDEO,
         busyText = "Too many video actions are running. Please wait a moment and ask again."
     ) {
-        onEvent("ভিডিওর স্ট্রিম খোঁজা হচ্ছে")
-        var title = call.title
-        var source = "resolver"
-        val issue = requestYouTubePlayback(call.videoId, resolve = {
-            withTimeoutOrNull(timeoutMillis) { resolver.resolve(call.videoId) }
-                ?: YouTubeStreams(call.videoId.trim(), failure = YouTubeFailure.NETWORK,
-                    detail = "timeout", source = "resolver")
-        }) { streams ->
-            title = title.ifBlank { streams.title }
-            source = safePlaybackSource(streams.source)
-            onPlayVideo(YouTubeVideo(call.videoId, title, channelTitle = ""), streams)
-        }
-        if (issue != null) {
+        onEvent("ভিডিও খোলা হচ্ছে")
+        // 0.2.37: browser-first — no extraction, no waiting. The browser is
+        // what plays the video, so a valid id opens it at once; only an
+        // unusable id can still fail, and that shows the failure dialog.
+        if (officialYouTubeWatchUrl(call.videoId) == null) {
+            val issue = YouTubePlaybackIssue(call.videoId, "invalid videoId")
             try {
                 onPlayFailure(issue)
             } catch (e: CancellationException) {
@@ -116,10 +103,15 @@ class YouTubeToolRunner(
             }
             currentCoroutineContext().ensureActive()
             deliver(call.callId, LiveSessionConfig.FUNCTION_PLAY_VIDEO, playFailureText(issue))
-        } else {
-            runCatching { onPlaySource(source) }
-            deliver(call.callId, LiveSessionConfig.FUNCTION_PLAY_VIDEO, "Starting playback for $title.")
+            return@enqueue
         }
+        runCatching { onBrowserPlay(YouTubeVideo(call.videoId, call.title, channelTitle = "")) }
+        deliver(
+            call.callId,
+            LiveSessionConfig.FUNCTION_PLAY_VIDEO,
+            "The video is opening in Jarves' in-app browser — tell the user it is playing there now. " +
+                "Do not say YouTube refused it, do not retry, suggest another video, or claim the own player started."
+        )
     }
 
     fun handleControl(call: YouTubeControlCall) = enqueue(
@@ -224,7 +216,7 @@ class YouTubeToolRunner(
                 YouTubeFailure.NETWORK -> "The video search failed: no connection."
                 YouTubeFailure.AUTH -> "The YouTube API key was not accepted."
                 YouTubeFailure.HTTP -> "The video search failed (HTTP ${result.statusCode})."
-                YouTubeFailure.INTERNAL, YouTubeFailure.REFUSED -> "The video search failed inside the app."
+                YouTubeFailure.INTERNAL -> "The video search failed inside the app."
             }
             val lines = result.videos.mapIndexed { index, video ->
                 val duration = video.durationSeconds?.let { " (${formatDuration(it)})" }.orEmpty()
@@ -236,20 +228,7 @@ class YouTubeToolRunner(
                 "When they pick one, call play_video with its videoId at once — do not ask again."
         }
 
-        internal fun playFailureText(issue: YouTubePlaybackIssue): String = when (issue.kind) {
-            // 0.2.36: the video plays in Jarves' in-app browser now, so the
-            // model says that instead of the refusal line — the 0.2.35 phone
-            // test showed the old line while the video was already playing.
-            YouTubePlaybackIssue.Kind.REFUSED ->
-                "The own player could not play this video, so it is opening in Jarves' own in-app browser — " +
-                    "tell the user it is playing there now. Do not say YouTube refused it, do not retry, " +
-                    "suggest another video, or claim the own player started."
-            YouTubePlaybackIssue.Kind.RESOLUTION -> "The video could not be resolved (${issue.diagnostic}). " +
-                "It is opening in Jarves' in-app browser instead."
-            YouTubePlaybackIssue.Kind.NO_MEDIA -> "That video has no playable streams in the own player. " +
-                "It is opening in Jarves' in-app browser instead."
-            YouTubePlaybackIssue.Kind.PLAYER -> "The player could not start (${issue.diagnostic}). " +
-                "The video is opening in Jarves' in-app browser instead."
-        }
+        internal fun playFailureText(issue: YouTubePlaybackIssue): String =
+            "That video could not be opened (${issue.diagnostic}). Ask the user for another one."
     }
 }
