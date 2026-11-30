@@ -7,6 +7,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.stream.StreamInfo
 
@@ -55,7 +56,14 @@ open class NewPipeStreamResolver(
     /** Injectable for tests: the Android fallback (a fake can stand in for the network). */
     private val androidClient: AndroidPlayerClient? = null,
     /** Injectable for tests, so the retry pause costs nothing there. */
-    private val retryDelayMillis: Long = 3_000L
+    private val retryDelayMillis: Long = 3_000L,
+    /**
+     * 0.2.33: the Android player client's transport. When set, the Android attempt
+     * uses it (Cronet) instead of the OkHttp [downloader]; the visionOS extractor
+     * path always keeps OkHttp. Null keeps the old behaviour (OkHttp for both).
+     */
+    private val androidDownloader: Downloader? = null,
+    private val androidAnonymousDownloader: Downloader? = null
 ) : YouTubeStreamResolver {
 
     override suspend fun resolve(videoId: String): YouTubeStreams {
@@ -81,7 +89,10 @@ open class NewPipeStreamResolver(
         } else null
         if (retry != null && retry.failure == null) return retry
         val android = attempt(videoId, "android") {
-            (androidClient ?: AndroidPlayerClient(downloader)).fetch(videoId)
+            (androidClient ?: AndroidPlayerClient(
+                androidDownloader ?: downloader,
+                anonymousDownloader = androidAnonymousDownloader
+            )).fetch(videoId)
         }
         if (android.failure == null) return android
         val failures = listOfNotNull(first, retry, android)

@@ -4,6 +4,7 @@ import com.sojibhuiya.jarves.apiproviders.MiniJson
 import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.localization.Localization
 
 /**
@@ -47,11 +48,16 @@ import org.schabi.newpipe.extractor.localization.Localization
  * (visitorData=gapis) yet the player still answers LOGIN_REQUIRED with it, so a
  * refused GAPIS visitorData is retried once with a www-issued one.
  *
+ * 0.2.33: the downloader is now any NewPipe [Downloader], not only OkHttp — the
+ * Android player client runs on Cronet (see CronetNewPipeDownloader), because the
+ * 0.2.32 phone test proved the request content is not the problem and the
+ * remaining difference is the connection's TLS fingerprint.
+ *
  * Blocking; call on Dispatchers.IO (the resolver does). Playback failures come back as
  * [YouTubeStreams] with `failure` set and `source` "android"; cancellation propagates.
  */
 open class AndroidPlayerClient(
-    private val downloader: OkHttpNewPipeDownloader,
+    private val downloader: Downloader,
     /** Injectable for tests: a MockWebServer URL replaces the real endpoint. */
     private val visitorIdUrl: String = VISITOR_ID_URL,
     /**
@@ -66,10 +72,10 @@ open class AndroidPlayerClient(
      * a plain [OkHttpNewPipeDownloader] is created on first use. Injectable for
      * tests so the retry can be pointed at the same MockWebServer.
      */
-    private val anonymousDownloader: OkHttpNewPipeDownloader? = null
+    private val anonymousDownloader: Downloader? = null
 ) {
     /** Created once, on first use — a plain downloader with no auth provider. */
-    private val anonDownloader: OkHttpNewPipeDownloader by lazy {
+    private val anonDownloader: Downloader by lazy {
         anonymousDownloader ?: OkHttpNewPipeDownloader()
     }
 
@@ -94,7 +100,7 @@ open class AndroidPlayerClient(
     }
 
     /** One visitor_id → player attempt with the given downloader. */
-    private fun fetchWith(downloader: OkHttpNewPipeDownloader, videoId: String): YouTubeStreams {
+    private fun fetchWith(downloader: Downloader, videoId: String): YouTubeStreams {
         // 0.2.31: the visitorData source rides on every result, so the failure
         // trace can name it (see YouTubePlayback.YouTubeFailureTrace).
         var vdSource = "missing"
@@ -169,7 +175,7 @@ open class AndroidPlayerClient(
      * retry after a GAPIS visitorData was refused.
      */
     private fun retryWithWwwVisitorData(
-        downloader: OkHttpNewPipeDownloader,
+        downloader: Downloader,
         videoId: String
     ): YouTubeStreams? {
         val wwwData = visitorDataFrom(downloader, visitorIdWwwUrl) ?: return null
@@ -204,14 +210,14 @@ open class AndroidPlayerClient(
      * from ("gapis", "www", or "missing"); the attempt still goes ahead with
      * none when both fail.
      */
-    private fun visitorData(downloader: OkHttpNewPipeDownloader): Pair<String?, String> {
+    private fun visitorData(downloader: Downloader): Pair<String?, String> {
         visitorDataFrom(downloader, visitorIdUrl)?.let { return it to "gapis" }
         visitorDataFrom(downloader, visitorIdWwwUrl)?.let { return it to "www" }
         return null to "missing"
     }
 
     /** One visitor_id POST; null when it fails or carries no visitorData. */
-    private fun visitorDataFrom(downloader: OkHttpNewPipeDownloader, url: String): String? {
+    private fun visitorDataFrom(downloader: Downloader, url: String): String? {
         val body = MiniJson.encode(contextJson(null)).toByteArray(Charsets.UTF_8)
         val response = try {
             downloader.postWithContentTypeJson(
