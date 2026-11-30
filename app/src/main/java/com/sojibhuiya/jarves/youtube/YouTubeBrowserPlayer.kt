@@ -69,18 +69,23 @@ import java.io.ByteArrayInputStream
  * around it), and the page loop ([YouTubeBrowserController.startAdHandling])
  * unmutes the video, mutes during ads and clicks the skip button.
  *
+ * 0.2.38: a general web page can open here too ([pageUrl]) — a search, GitHub,
+ * any site — so the browser is a browser, not just a video player. When a
+ * page is open, [videoId] is null and nothing reloads on recomposition.
+ *
  * Resizing only changes this composable's Modifier — the WebView itself is
  * never recreated, so the video keeps playing through the resize.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun YouTubeBrowserPlayer(
-    videoId: String,
+    videoId: String?,
+    pageUrl: String? = null,
     controller: YouTubeBrowserController,
     onClose: () -> Unit
 ) {
     // Best-effort autoplay; if the page does not start it, the user taps play.
-    val url = officialYouTubeWatchUrl(videoId)?.let { "$it&autoplay=1" } ?: return
+    val url = pageUrl ?: videoId?.let { officialYouTubeWatchUrl(it)?.let { "$it&autoplay=1" } } ?: return
     var small by remember { mutableStateOf(false) }
     // Plain holders, not Compose state: the factory runs while composing, and
     // writing state there would ask for another recomposition.
@@ -211,7 +216,8 @@ fun YouTubeBrowserPlayer(
                 },
                 update = {
                     // Next / previous picks a new video while the browser is open.
-                    if (loadedIdHolder[0] != videoId) {
+                    // A general page (videoId null) never reloads from here.
+                    if (videoId != null && loadedIdHolder[0] != videoId) {
                         webViewHolder[0]?.loadUrl(url)
                         loadedIdHolder[0] = videoId
                     }

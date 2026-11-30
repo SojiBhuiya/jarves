@@ -34,6 +34,17 @@ data class YouTubeControlCall(
     val action: String
 )
 
+/** One `browse` call requested by the model (0.2.38). */
+data class BrowseCall(
+    val callId: String,
+    /** scroll_up, scroll_down, open_url, search, list_links or click_link. */
+    val action: String,
+    val url: String = "",
+    val query: String = "",
+    /** The link number from list_links, for click_link; -1 when not given. */
+    val linkIndex: Int = -1
+)
+
 /**
  * Wire format for Design 4: parsing the model's `toolCall` and building the `toolResponse`.
  *
@@ -102,6 +113,21 @@ object LiveToolProtocol {
             val action = (args?.get("action") as? String)?.trim().orEmpty()
             if (action.isEmpty()) return@parseCalls null
             YouTubeControlCall(callId = callId, action = action)
+        }
+
+    /** Extracts every `browse` call from a server message. Unknown actions are kept — the runner refuses them with a plain answer. */
+    fun parseBrowseCalls(message: String?): List<BrowseCall> =
+        parseCalls(message, LiveSessionConfig.FUNCTION_BROWSE) { callId, args ->
+            val action = (args?.get("action") as? String)?.trim().orEmpty()
+            if (action.isEmpty()) return@parseCalls null
+            val url = (args?.get("url") as? String)?.trim().orEmpty()
+            val query = (args?.get("query") as? String)?.trim().orEmpty()
+            val linkIndex = when (val raw = args?.get("link_index")) {
+                is Number -> raw.toInt()
+                is String -> raw.trim().toIntOrNull() ?: -1
+                else -> -1
+            }
+            BrowseCall(callId = callId, action = action, url = url, query = query, linkIndex = linkIndex)
         }
 
     /**

@@ -1,11 +1,13 @@
 package com.sojibhuiya.jarves.intelligence
 
+import com.sojibhuiya.jarves.apiproviders.MiniJson
 import com.sojibhuiya.jarves.youtube.YouTubeFailure
 import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
 import com.sojibhuiya.jarves.youtube.YouTubeSearchResult
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
 import com.sojibhuiya.jarves.youtube.officialYouTubeWatchUrl
+import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +53,14 @@ class YouTubeToolRunner(
     private val onBrowserPlay: suspend (YouTubeVideo) -> Unit = {},
     /** A playback control was requested: pause, resume, mute, unmute, next, previous, stop or close. */
     private val onControl: (String) -> Unit = {},
+    /** 0.2.38: open a web page in the in-app browser. */
+    private val onBrowseOpen: (String) -> Unit = {},
+    /** 0.2.38: scroll the browser page: "up" or "down". */
+    private val onBrowseScroll: (String) -> Unit = {},
+    /** 0.2.38: click the link or button list_links found at this index. */
+    private val onBrowseClick: (Int) -> Unit = {},
+    /** 0.2.38: the page's links as the WebView's raw JSON string, or null. */
+    private val onListLinks: suspend () -> String? = { null },
     /** A search succeeded: the video list, so the UI can show tappable version cards. */
     private val onSearchResults: (List<YouTubeVideo>) -> Unit = {},
     /** A play failed: the issue, so the UI can show the failure dialog. */
@@ -130,6 +140,76 @@ class YouTubeToolRunner(
         }
         runCatching { onControl(action) }
         deliver(call.callId, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, "Playback: $action.")
+    }
+
+    /**
+     * 0.2.38: answers every `browse` call — scroll the page, open a web
+     * page, search in the browser, list the page's links, or click one.
+     * Same enqueue guarantees as the video calls: at most [maxConcurrent]
+     * run at once and every call gets a reply inside [timeoutMillis].
+     * `list_links` waits up to 10 s for the page to answer; the other
+     * actions only drive the browser and answer at once.
+     */
+    fun handleBrowse(call: BrowseCall) = enqueue(
+        callId = call.callId,
+        functionName = LiveSessionConfig.FUNCTION_BROWSE,
+        busyText = "Too many browser actions are running. Please wait a moment and ask again."
+    ) {
+        when (val action = call.action.trim().lowercase()) {
+            "scroll_up", "scroll_down" -> {
+                val direction = if (action == "scroll_up") "up" else "down"
+                runCatching { onBrowseScroll(direction) }
+                deliver(call.callId, LiveSessionConfig.FUNCTION_BROWSE, "Scrolled $direction in the browser.")
+            }
+            "open_url" -> {
+                val url = normalizeBrowseUrl(call.url)
+                if (url == null) {
+                    deliver(
+                        call.callId, LiveSessionConfig.FUNCTION_BROWSE,
+                        "No web page was given to open. Ask the user which page they want."
+                    )
+                } else {
+                    runCatching { onBrowseOpen(url) }
+                    deliver(call.callId, LiveSessionConfig.FUNCTION_BROWSE, "Opened $url in the browser.")
+                }
+            }
+            "search" -> {
+                val query = call.query.trim()
+                if (query.isEmpty()) {
+                    deliver(
+                        call.callId, LiveSessionConfig.FUNCTION_BROWSE,
+                        "No search was given. Ask the user what to search for."
+                    )
+                } else {
+                    val url = "https://www.google.com/search?q=" + URLEncoder.encode(query, "UTF-8")
+                    runCatching { onBrowseOpen(url) }
+                    deliver(call.callId, LiveSessionConfig.FUNCTION_BROWSE, "Searching the browser for \"$query\".")
+                }
+            }
+            "list_links" -> {
+                val raw = withTimeoutOrNull(10_000L) { onListLinks() }
+                deliver(call.callId, LiveSessionConfig.FUNCTION_BROWSE, formatLinksResult(raw))
+            }
+            "click_link" -> {
+                if (call.linkIndex < 0) {
+                    deliver(
+                        call.callId, LiveSessionConfig.FUNCTION_BROWSE,
+                        "No link number was given. List the links first, then click one by its number."
+                    )
+                } else {
+                    runCatching { onBrowseClick(call.linkIndex) }
+                    deliver(
+                        call.callId, LiveSessionConfig.FUNCTION_BROWSE,
+                        "Clicked link ${call.linkIndex + 1} on the page."
+                    )
+                }
+            }
+            else -> deliver(
+                call.callId,
+                LiveSessionConfig.FUNCTION_BROWSE,
+                "Unknown browser action \"$action\". Use scroll_up, scroll_down, open_url, search, list_links or click_link."
+            )
+        }
     }
 
     /**
@@ -230,5 +310,42 @@ class YouTubeToolRunner(
 
         internal fun playFailureText(issue: YouTubePlaybackIssue): String =
             "That video could not be opened (${issue.diagnostic}). Ask the user for another one."
+
+        /**
+         * 0.2.38: a bare host ("github.com") opens as https; a word with no
+         * dot, or a phrase with spaces, is a search, not a page. Returns
+         * null when nothing was given.
+         */
+        internal fun normalizeBrowseUrl(raw: String): String? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            if (trimmed.contains(' ')) {
+                return "https://www.google.com/search?q=" + URLEncoder.encode(trimmed, "UTF-8")
+            }
+            val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+            if (!withScheme.substringAfter("://").contains('.')) {
+                return "https://www.google.com/search?q=" + URLEncoder.encode(trimmed, "UTF-8")
+            }
+            return withScheme
+        }
+
+        /** The numbered link list the model picks a click from. */
+        internal fun formatLinksResult(raw: String?): String {
+            // The WebView returns a JSON-encoded string; decode it once to
+            // reach the JSON array, then parse the array itself.
+            val decoded = raw?.let { runCatching { MiniJson.parse(it) }.getOrNull() as? String } ?: raw
+            val parsed = decoded?.let { runCatching { MiniJson.parse(it) }.getOrNull() as? List<*> }
+            val links = parsed.orEmpty().mapNotNull { entry ->
+                val map = entry as? Map<*, *> ?: return@mapNotNull null
+                val index = (map["i"] as? Number)?.toInt() ?: return@mapNotNull null
+                val text = (map["t"] as? String)?.trim().orEmpty()
+                val tag = (map["tag"] as? String)?.trim().orEmpty()
+                if (text.isEmpty()) null else Triple(index, text, tag)
+            }
+            if (links.isEmpty()) return "No clickable links were found on this page."
+            val lines = links.map { (index, text, tag) -> "${index + 1}. $text ($tag)" }
+            return "Links on this page:\n" + lines.joinToString("\n") +
+                "\nCall browse with action click_link and the number of the one to click."
+        }
     }
 }

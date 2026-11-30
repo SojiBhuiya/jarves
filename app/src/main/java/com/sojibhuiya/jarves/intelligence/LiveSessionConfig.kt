@@ -67,6 +67,9 @@ object LiveSessionConfig {
     const val FUNCTION_PLAY_VIDEO = "play_video"
     const val FUNCTION_CONTROL_PLAYBACK = "control_playback"
 
+    /** 0.2.38: the browser tools — scroll, open, search and click in the in-app browser. */
+    const val FUNCTION_BROWSE = "browse"
+
     /** Marker the tests use to prove the video rule is present in function modes. */
     const val MARK_VIDEO_RULE = "VIDEOS:"
 
@@ -220,6 +223,14 @@ object LiveSessionConfig {
                     "the one?' again. For pause, resume, mute, unmute, next, previous, stop or close, call " +
                     "`$FUNCTION_CONTROL_PLAYBACK`."
             )
+            // 0.2.38: the browser is a browser now, not just a video player — the
+            // user can ask Jarves to scroll, open a page, search in the browser,
+            // and click a link on the page, the way Noor uses a browser.
+            appendLine(
+                "BROWSER RULE: to scroll the page, open a web page, search in the " +
+                    "browser or click a link on the page, call `$FUNCTION_BROWSE`. To click, " +
+                    "call list_links first, then click_link with the link's number."
+            )
         } else {
             appendLine(
                 "Web search is NOT available in this session. For any question about current affairs, " +
@@ -347,11 +358,49 @@ object LiveSessionConfig {
         if (nonBlocking) declaration["behavior"] = BEHAVIOR_NON_BLOCKING
     }
 
-    /** The three video declarations, in the order the model should learn them. */
+    /** One `browse` declaration: use the in-app browser like a browser — scroll, open, search, click. */
+    fun browseDeclaration(nonBlocking: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
+        "name" to FUNCTION_BROWSE,
+        "description" to (
+            "Use the in-app browser: scroll the page, open a web page, search the web " +
+                "in the browser, list the links and buttons on the page, or click one of them. " +
+                "To click something, first call list_links, then click_link with its number."
+            ),
+        "parameters" to linkedMapOf<String, Any?>(
+            "type" to "OBJECT",
+            "properties" to linkedMapOf<String, Any?>(
+                "action" to linkedMapOf<String, Any?>(
+                    "type" to "STRING",
+                    // 0.2.38: the model only calls actions the declaration names — the
+                    // 0.2.37 phone test could not scroll, because no scroll action existed.
+                    "description" to "One of: scroll_up, scroll_down, open_url, search, list_links, click_link.",
+                    "enum" to listOf("scroll_up", "scroll_down", "open_url", "search", "list_links", "click_link")
+                ),
+                "url" to linkedMapOf<String, Any?>(
+                    "type" to "STRING",
+                    "description" to "The web page to open, for action open_url (a bare host like github.com works)."
+                ),
+                "query" to linkedMapOf<String, Any?>(
+                    "type" to "STRING",
+                    "description" to "What to search for in the browser, for action search."
+                ),
+                "link_index" to linkedMapOf<String, Any?>(
+                    "type" to "INTEGER",
+                    "description" to "The number of the link from the list_links result, for action click_link."
+                )
+            ),
+            "required" to listOf("action")
+        )
+    ).also { declaration ->
+        if (nonBlocking) declaration["behavior"] = BEHAVIOR_NON_BLOCKING
+    }
+
+    /** The video declarations, plus the browser one (0.2.38), in the order the model should learn them. */
     fun youtubeDeclarations(nonBlocking: Boolean): List<Map<String, Any?>> = listOf(
         searchVideosDeclaration(nonBlocking),
         playVideoDeclaration(nonBlocking),
-        controlPlaybackDeclaration(nonBlocking)
+        controlPlaybackDeclaration(nonBlocking),
+        browseDeclaration(nonBlocking)
     )
 
     /** The `tools` array for a given mode; empty for [LiveSearchTool.NONE]. */
@@ -364,7 +413,7 @@ object LiveSessionConfig {
         )
         LiveSearchTool.FUNCTION_NON_BLOCKING -> listOf(
             linkedMapOf<String, Any?>(
-                // 0.2.20: one tool entry, four declarations — search_web plus the video tools.
+                // 0.2.20: one tool entry, five declarations — search_web plus the video and browser tools.
                 "functionDeclarations" to listOf(searchFunctionDeclaration(nonBlocking = true)) +
                     youtubeDeclarations(nonBlocking = true)
             )

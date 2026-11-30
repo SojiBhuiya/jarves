@@ -68,6 +68,7 @@ import com.sojibhuiya.jarves.intelligence.SessionDiagnostics
 import com.sojibhuiya.jarves.intelligence.SessionEnvironment
 import com.sojibhuiya.jarves.intelligence.SessionEnvironmentProvider
 import com.sojibhuiya.jarves.intelligence.SessionResumptionState
+import com.sojibhuiya.jarves.intelligence.BrowseCall
 import com.sojibhuiya.jarves.intelligence.SearchFunctionCall
 import com.sojibhuiya.jarves.intelligence.SearchBackend
 import com.sojibhuiya.jarves.intelligence.SearchBudget
@@ -128,6 +129,14 @@ internal class GeminiLiveVoice(
     private val onYouTubePlayFailure: (suspend (YouTubePlaybackIssue) -> Unit)? = null,
     private val onYouTubeControl: ((String) -> Unit)? = null,
     private val onYouTubeSearchResults: ((List<YouTubeVideo>) -> Unit)? = null,
+    /**
+     * 0.2.38: the browser tools — scroll, open a page, search in the browser,
+     * list the links and click one. Same shape as the video callbacks above.
+     */
+    private val onYouTubeBrowseOpen: ((String) -> Unit)? = null,
+    private val onYouTubeBrowseScroll: ((String) -> Unit)? = null,
+    private val onYouTubeBrowseClick: ((Int) -> Unit)? = null,
+    private val onYouTubeListLinks: (suspend () -> String?)? = null,
     /**
      * 0.2.6: which voice/search mode this session uses. The model ID and the setup tools both come
      * from the mode, so nothing at a call site can pick a model on its own.
@@ -804,8 +813,10 @@ internal class GeminiLiveVoice(
                         val videoSearchCalls = LiveToolProtocol.parseYouTubeSearchCalls(text)
                         val playCalls = LiveToolProtocol.parseYouTubePlayCalls(text)
                         val controlCalls = LiveToolProtocol.parseYouTubeControlCalls(text)
-                        if (videoSearchCalls.isNotEmpty() || playCalls.isNotEmpty() || controlCalls.isNotEmpty()) {
-                            handleYouTubeCalls(videoSearchCalls, playCalls, controlCalls)
+                        // ---- 0.2.38: browser tools ---------------------------------------
+                        val browseCalls = LiveToolProtocol.parseBrowseCalls(text)
+                        if (videoSearchCalls.isNotEmpty() || playCalls.isNotEmpty() || controlCalls.isNotEmpty() || browseCalls.isNotEmpty()) {
+                            handleYouTubeCalls(videoSearchCalls, playCalls, controlCalls, browseCalls)
                         }
                     }
 
@@ -1382,6 +1393,10 @@ internal class GeminiLiveVoice(
             onEvent = { line -> liveStatus(line.substringBefore(':')) },
             onBrowserPlay = browserPlay,
             onControl = { action -> onYouTubeControl?.invoke(action) },
+            onBrowseOpen = { url -> onYouTubeBrowseOpen?.invoke(url) },
+            onBrowseScroll = { direction -> onYouTubeBrowseScroll?.invoke(direction) },
+            onBrowseClick = { index -> onYouTubeBrowseClick?.invoke(index) },
+            onListLinks = { onYouTubeListLinks?.invoke() },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic
@@ -1510,14 +1525,16 @@ internal class GeminiLiveVoice(
     }
 
     /**
-     * Answers every `search_videos`, `play_video` and `control_playback` call. Never blocks
-     * the WebSocket reader thread: the runner only schedules coroutines. With no YouTube
-     * client injected the model is answered immediately so it is never left waiting.
+     * Answers every `search_videos`, `play_video`, `control_playback` and
+     * `browse` call. Never blocks the WebSocket reader thread: the runner
+     * only schedules coroutines. With no YouTube client injected the model is
+     * answered immediately so it is never left waiting.
      */
     private fun handleYouTubeCalls(
         searches: List<YouTubeSearchCall>,
         plays: List<YouTubePlayCall>,
-        controls: List<YouTubeControlCall>
+        controls: List<YouTubeControlCall>,
+        browses: List<BrowseCall> = emptyList()
     ) {
         val runner = youtubeRunner
         if (runner == null) {
@@ -1544,12 +1561,20 @@ internal class GeminiLiveVoice(
                     )
                 )
             }
+            browses.forEach { call ->
+                sendToolResponse(
+                    LiveToolProtocol.toolResponseJsonFor(
+                        call.callId, LiveSessionConfig.FUNCTION_BROWSE, unavailable
+                    )
+                )
+            }
             return
         }
         liveStatus("ভিডিও খোঁজা হচ্ছে…")
         searches.forEach { runner.handleSearch(it) }
         plays.forEach { runner.handlePlay(it) }
         controls.forEach { runner.handleControl(it) }
+        browses.forEach { runner.handleBrowse(it) }
     }
 
     /**
