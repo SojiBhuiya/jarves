@@ -12,8 +12,8 @@ android {
         applicationId = "com.sojibhuiya.jarves"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.2.32"
+        versionCode = 35
+        versionName = "0.2.33"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -81,6 +81,11 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 0.2.33: Cronet (Chromium network stack, the same one the real YouTube app
+    // uses) for the Android player client — the 0.2.32 phone test proved the
+    // request content is not the problem; the remaining difference is the
+    // connection's TLS fingerprint, and Cronet's handshake is the app's.
+    implementation("org.chromium.net:cronet-embedded:500.1.0")
     // 0.2.20: YouTube player — ad-free playback through our own player (ExoPlayer).
     implementation("androidx.compose.material:material-icons-extended")
     implementation("io.coil-kt:coil-compose:2.7.0")

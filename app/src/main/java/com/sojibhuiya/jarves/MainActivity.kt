@@ -98,6 +98,7 @@ import com.sojibhuiya.jarves.intelligence.VoiceSearchMode
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.storage.ApiProvidersModule
 import com.sojibhuiya.jarves.storage.ConversationModule
+import com.sojibhuiya.jarves.youtube.CronetNewPipeDownloader
 import com.sojibhuiya.jarves.youtube.NewPipeStreamResolver
 import com.sojibhuiya.jarves.youtube.OkHttpNewPipeDownloader
 import com.sojibhuiya.jarves.youtube.YouTubeApiKeyStore
@@ -265,7 +266,18 @@ private fun AgiApp() {
     LaunchedEffect(Unit) { youTubeAuthHolder.cookies = youTubeCookieStore.load() }
     val youTubeResolver = remember {
         NewPipeStreamResolver(
-            OkHttpNewPipeDownloader(authCookiesProvider = { youTubeAuthHolder.cookies })
+            OkHttpNewPipeDownloader(authCookiesProvider = { youTubeAuthHolder.cookies }),
+            // 0.2.33: the Android player client runs on Cronet (Chrome's network
+            // stack, the same one the real YouTube app uses) — the 0.2.32 phone
+            // test proved the request content is not the problem, and the
+            // remaining difference is the connection's TLS fingerprint. The
+            // visionOS extractor path keeps OkHttp. The Cronet engine builds
+            // lazily on the first video request, not at startup.
+            androidDownloader = CronetNewPipeDownloader(
+                context.applicationContext,
+                authCookiesProvider = { youTubeAuthHolder.cookies }
+            ),
+            androidAnonymousDownloader = CronetNewPipeDownloader(context.applicationContext)
         )
     }
     val youTubeController = remember { YouTubePlayerController(context.applicationContext) }
