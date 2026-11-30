@@ -141,7 +141,6 @@ import com.sojibhuiya.jarves.ui.theme.JarvesDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
@@ -572,7 +571,10 @@ private fun AgiApp() {
                 onYouTubeListLinks = {
                     suspendCancellableCoroutine { continuation ->
                         youTubeBrowserController.listLinks { raw ->
-                            if (continuation.isActive) continuation.resume(raw)
+                            // resumeWith is a member of Continuation itself, so it
+                            // needs no import — the `resume` extension import failed
+                            // to compile (it resolved to an internal declaration).
+                            if (continuation.isActive) continuation.resumeWith(Result.success(raw))
                         }
                     }
                 },
