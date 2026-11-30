@@ -62,6 +62,12 @@ data class YouTubeStreams(
     val detail: String = "",
     /** Which attempt produced this result (e.g. "visionOS", "visionOS-retry", "android"). */
     val source: String = "visionOS",
+    /**
+     * 0.2.31: where the Android attempt's visitorData came from — "gapis",
+     * "www", or "missing". Empty for non-Android attempts. The failure trace
+     * names it, so the next phone test says exactly which visitor_id step worked.
+     */
+    val visitorDataSource: String = "",
     /** Whether the selected [videoUrl] already contains an audio track. */
     val videoHasAudio: Boolean = true,
     /** Combined attempt summary built by the diagnostic allowlist, not supplied as raw text. */

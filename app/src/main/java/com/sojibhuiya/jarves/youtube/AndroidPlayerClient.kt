@@ -36,6 +36,13 @@ import org.schabi.newpipe.extractor.localization.Localization
  * A failed visitor_id no longer blocks the player attempt either: the GAPIS player
  * answers without visitorData, so the attempt goes ahead with none.
  *
+ * 0.2.31: the "answers without visitorData" claim only holds for some videos —
+ * for most, the player answers LOGIN_REQUIRED without it (verified live
+ * 2026-11-30 for "Tum Hi Ho": with visitorData OK, without it LOGIN_REQUIRED
+ * "Sign in to confirm you're not a bot"). So the visitor_id now falls back to
+ * www.youtube.com when GAPIS gives none, and the failure trace names where the
+ * visitorData came from, so the next phone test says which step worked.
+ *
  * Blocking; call on Dispatchers.IO (the resolver does). Playback failures come back as
  * [YouTubeStreams] with `failure` set and `source` "android"; cancellation propagates.
  */
@@ -43,6 +50,11 @@ open class AndroidPlayerClient(
     private val downloader: OkHttpNewPipeDownloader,
     /** Injectable for tests: a MockWebServer URL replaces the real endpoint. */
     private val visitorIdUrl: String = VISITOR_ID_URL,
+    /**
+     * 0.2.31: the www visitor_id endpoint, tried when GAPIS gives no
+     * visitorData. Injectable for tests, like [visitorIdUrl].
+     */
+    private val visitorIdWwwUrl: String = VISITOR_ID_WWW_URL,
     /** Injectable for tests; `?prettyPrint=false&t=…&id=…` is appended. */
     private val playerUrlBase: String = PLAYER_URL_BASE,
     /**
@@ -79,11 +91,18 @@ open class AndroidPlayerClient(
 
     /** One visitor_id → player attempt with the given downloader. */
     private fun fetchWith(downloader: OkHttpNewPipeDownloader, videoId: String): YouTubeStreams {
+        // 0.2.31: the visitorData source rides on every result, so the failure
+        // trace can name it (see YouTubePlayback.YouTubeFailureTrace).
+        var vdSource = "missing"
         return try {
-            // 0.2.28: a failed visitor_id must not block the player attempt — the
-            // GAPIS player answers 200 without visitorData (verified live
+            // 0.2.28: a failed visitor_id must not block the player attempt —
+            // the GAPIS player answers 200 without visitorData (verified live
             // 2026-11-28 for dQw4w9WgXcQ), so the attempt goes ahead with none.
-            val visitorData = visitorData(downloader)
+            // 0.2.31: that only holds for some videos — for most, the player
+            // answers LOGIN_REQUIRED without visitorData (verified live
+            // 2026-11-30 for "Tum Hi Ho"), so visitorData() now falls back to www.
+            val (visitorData, source) = visitorData(downloader)
+            vdSource = source
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val body = MiniJson.encode(playerBody(videoId, visitorData))
                 .toByteArray(Charsets.UTF_8)
@@ -95,7 +114,8 @@ open class AndroidPlayerClient(
                     videoId = videoId,
                     failure = YouTubeFailure.HTTP,
                     detail = response.responseCode().toString(),
-                    source = "android"
+                    source = "android",
+                    visitorDataSource = vdSource
                 )
             }
             val text = response.responseBody()
@@ -103,9 +123,10 @@ open class AndroidPlayerClient(
                     videoId = videoId,
                     failure = YouTubeFailure.INTERNAL,
                     detail = "empty player response",
-                    source = "android"
+                    source = "android",
+                    visitorDataSource = vdSource
                 )
-            parsePlayerResponse(videoId, text)
+            parsePlayerResponse(videoId, text).copy(visitorDataSource = vdSource)
         } catch (e: CancellationException) {
             throw e
         } catch (e: InterruptedException) {
@@ -115,23 +136,52 @@ open class AndroidPlayerClient(
                 videoId = videoId,
                 failure = YouTubeFailure.NETWORK,
                 detail = failureClass(e),
-                source = "android"
+                source = "android",
+                visitorDataSource = vdSource
             )
         } catch (e: Exception) {
             YouTubeStreams(
                 videoId = videoId,
                 failure = YouTubeFailure.INTERNAL,
                 detail = failureClass(e),
-                source = "android"
+                source = "android",
+                visitorDataSource = vdSource
             )
         }
     }
 
-    private fun visitorData(downloader: OkHttpNewPipeDownloader): String? {
+    /**
+     * 0.2.31: visitorData is not optional — for most videos the GAPIS player
+     * answers LOGIN_REQUIRED without it (verified live 2026-11-30 for "Tum Hi Ho":
+     * with visitorData OK, without it LOGIN_REQUIRED "Sign in to confirm you're
+     * not a bot"). The 0.2.28 note that GAPIS answers without visitorData was
+     * based on dQw4w9WgXcQ only and does not generalize. So when the GAPIS
+     * visitor_id gives none, try the www endpoint with the same Android client
+     * body — www returns a visitorData for it and the GAPIS player accepts it
+     * (verified live 2026-11-30). Returns the visitorData and where it came
+     * from ("gapis", "www", or "missing"); the attempt still goes ahead with
+     * none when both fail.
+     */
+    private fun visitorData(downloader: OkHttpNewPipeDownloader): Pair<String?, String> {
+        visitorDataFrom(downloader, visitorIdUrl)?.let { return it to "gapis" }
+        visitorDataFrom(downloader, visitorIdWwwUrl)?.let { return it to "www" }
+        return null to "missing"
+    }
+
+    /** One visitor_id POST; null when it fails or carries no visitorData. */
+    private fun visitorDataFrom(downloader: OkHttpNewPipeDownloader, url: String): String? {
         val body = MiniJson.encode(contextJson(null)).toByteArray(Charsets.UTF_8)
-        val response = downloader.postWithContentTypeJson(
-            visitorIdUrl, headers(), body, Localization.DEFAULT
-        )
+        val response = try {
+            downloader.postWithContentTypeJson(
+                url, headers(), body, Localization.DEFAULT
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (e: Exception) {
+            return null
+        }
         if (response.responseCode() != 200) return null
         val text = response.responseBody() ?: return null
         return parseVisitorData(text)
@@ -152,6 +202,13 @@ open class AndroidPlayerClient(
         // and its anonymous retry with LOGIN_REQUIRED (0.2.27 phone test).
         internal const val VISITOR_ID_URL =
             "https://youtubei.googleapis.com/youtubei/v1/visitor_id?prettyPrint=false"
+        /**
+         * 0.2.31: the www visitor_id endpoint. www returns a visitorData for the
+         * Android client too, and the GAPIS player accepts it (verified live
+         * 2026-11-30 for IJq0yyWug1k) — so it is the fallback when GAPIS gives none.
+         */
+        internal const val VISITOR_ID_WWW_URL =
+            "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
         internal const val PLAYER_URL_BASE = "https://youtubei.googleapis.com/youtubei/v1/player"
 
         private const val TOKEN_ALPHABET =
