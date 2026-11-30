@@ -53,6 +53,10 @@ import org.schabi.newpipe.extractor.localization.Localization
  * 0.2.32 phone test proved the request content is not the problem and the
  * remaining difference is the connection's TLS fingerprint.
  *
+ * 0.2.34: a refused player round is retried ([fetchWith]) — the 0.2.33 phone
+ * test played 12 s once and then the next resolve was refused again, so the
+ * refusal is intermittent and a fresh visitorData sometimes gets through.
+ *
  * Blocking; call on Dispatchers.IO (the resolver does). Playback failures come back as
  * [YouTubeStreams] with `failure` set and `source` "android"; cancellation propagates.
  */
@@ -72,7 +76,13 @@ open class AndroidPlayerClient(
      * a plain [OkHttpNewPipeDownloader] is created on first use. Injectable for
      * tests so the retry can be pointed at the same MockWebServer.
      */
-    private val anonymousDownloader: Downloader? = null
+    private val anonymousDownloader: Downloader? = null,
+    /**
+     * 0.2.34: how many player rounds a refusal is retried (see [fetchWith]).
+     * Injectable for tests, so the retry pause costs nothing there.
+     */
+    private val playerAttempts: Int = 2,
+    private val playerRetryDelayMillis: Long = 2_000L
 ) {
     /** Created once, on first use — a plain downloader with no auth provider. */
     private val anonDownloader: Downloader by lazy {
@@ -99,8 +109,31 @@ open class AndroidPlayerClient(
         ).withFailureTrace(listOf("anonymous" to anon, "signed-in" to signedIn))
     }
 
-    /** One visitor_id → player attempt with the given downloader. */
+    /**
+     * 0.2.34: one visitor_id → player round with the given downloader, retried
+     * when the player refuses it — the 0.2.33 phone test played 12 s once and
+     * then the next resolve was refused again, so the refusal is intermittent
+     * and a fresh visitorData sometimes gets through. Only a refusal is
+     * retried (a network error or a 400 would fail the same way again), and
+     * the rounds are bounded by [playerAttempts] so a hopeless resolve still
+     * ends inside the resolver's 60 s cap. The returned result names how
+     * many rounds ran (see [YouTubeStreams.playerAttempts]).
+     */
     private fun fetchWith(downloader: Downloader, videoId: String): YouTubeStreams {
+        var last = singleAttempt(downloader, videoId)
+        var attempts = 1
+        while (last.failure == YouTubeFailure.REFUSED && attempts < playerAttempts) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            Thread.sleep(playerRetryDelayMillis)
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            attempts++
+            last = singleAttempt(downloader, videoId)
+        }
+        return last.copy(playerAttempts = attempts)
+    }
+
+    /** One visitor_id → player attempt with the given downloader. */
+    private fun singleAttempt(downloader: Downloader, videoId: String): YouTubeStreams {
         // 0.2.31: the visitorData source rides on every result, so the failure
         // trace can name it (see YouTubePlayback.YouTubeFailureTrace).
         var vdSource = "missing"

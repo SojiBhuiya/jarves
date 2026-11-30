@@ -126,7 +126,9 @@ class YouTubePlayerController(
         override fun onPlayerError(error: PlaybackException) {
             val video = _state.value.video ?: return
             val source = activeStreams?.source ?: return
-            reportPlayerIssue(media3PlaybackIssue(video.videoId, source, error))
+            // 0.2.34: pass where the video stopped — the 0.2.33 phone test
+            // played 12 s then stopped, and the diagnostics could not say where.
+            reportPlayerIssue(media3PlaybackIssue(video.videoId, source, error, player.currentPosition))
         }
     }
 
@@ -304,7 +306,12 @@ class YouTubePlayerController(
 
 /** Media3 supplies a stable code and (for HTTP rejection) a numeric status. No raw messages. */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun media3PlaybackIssue(videoId: String, source: String, error: Throwable): YouTubePlaybackIssue {
+internal fun media3PlaybackIssue(
+    videoId: String,
+    source: String,
+    error: Throwable,
+    positionMs: Long = 0L
+): YouTubePlaybackIssue {
     val playback = error as? PlaybackException
     val cause = playback?.cause ?: error
     val http = generateSequence(cause) { it.cause }.take(8)
@@ -317,6 +324,8 @@ internal fun media3PlaybackIssue(videoId: String, source: String, error: Throwab
     } ?: "submission"
     val status = http?.responseCode?.let(::safeHttpStatus)
     val diagnostic = "Media3 [${safePlaybackSource(source)}]: $code / ${failureClass(cause)}" +
-        (status?.let { " / HTTP $it" } ?: "")
+        (status?.let { " / HTTP $it" } ?: "") +
+        // 0.2.34: where the video stopped, when known.
+        (if (positionMs > 0) " @ ${positionMs / 1000}s" else "")
     return YouTubePlaybackIssue(videoId, YouTubePlaybackIssue.Kind.PLAYER, diagnostic)
 }
