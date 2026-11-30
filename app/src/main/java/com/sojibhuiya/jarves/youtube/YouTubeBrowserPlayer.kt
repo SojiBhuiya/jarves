@@ -16,8 +16,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -41,10 +44,19 @@ import java.io.ByteArrayInputStream
  * same container the WebView lives in, and removed when the user exits it.
  * The WebView is destroyed when this leaves the tree, so a closed browser
  * keeps no page running.
+ *
+ * 0.2.36: the title is English ("Jarves Browser") with a cross button, the
+ * video is unmuted once the page loads (YouTube starts autoplay muted), and
+ * voice controls reach the page through [controller] (pause, resume, mute,
+ * unmute).
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun YouTubeBrowserPlayer(videoId: String, onClose: () -> Unit) {
+fun YouTubeBrowserPlayer(
+    videoId: String,
+    controller: YouTubeBrowserController,
+    onClose: () -> Unit
+) {
     // Best-effort autoplay; if the page does not start it, the user taps play.
     val url = officialYouTubeWatchUrl(videoId)?.let { "$it&autoplay=1" } ?: return
     // Plain holders, not Compose state: the factory runs while composing, and
@@ -55,6 +67,7 @@ fun YouTubeBrowserPlayer(videoId: String, onClose: () -> Unit) {
 
     DisposableEffect(Unit) {
         onDispose {
+            controller.detach()
             webViewHolder[0]?.let {
                 (it.parent as? ViewGroup)?.removeView(it)
                 it.stopLoading()
@@ -72,9 +85,11 @@ fun YouTubeBrowserPlayer(videoId: String, onClose: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("জার্ভিস ব্রাউজার", color = Color.White)
+                Text("Jarves Browser", color = Color.White)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("বন্ধ করুন", color = Color.White) }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                }
             }
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -86,6 +101,12 @@ fun YouTubeBrowserPlayer(videoId: String, onClose: () -> Unit) {
                         // Let the video start without a tap.
                         settings.mediaPlaybackRequiresUserGesture = false
                         webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                // 0.2.36: YouTube starts autoplay muted — unmute
+                                // once the page loads so sound plays at once.
+                                controller.unmuteOnLoad()
+                            }
+
                             override fun shouldInterceptRequest(
                                 view: WebView,
                                 request: WebResourceRequest
@@ -123,6 +144,7 @@ fun YouTubeBrowserPlayer(videoId: String, onClose: () -> Unit) {
                         }
                         loadUrl(url)
                     }
+                    controller.attach(wv)
                     webViewHolder[0] = wv
                     loadedIdHolder[0] = videoId
                     container.addView(
