@@ -238,13 +238,18 @@ class YouTubeToolRunner(
         }
 
         internal fun playFailureText(issue: YouTubePlaybackIssue): String = when (issue.kind) {
+            // 0.2.35: the video opens in Jarves' own in-app browser instead,
+            // so the model says that — it no longer offers the YouTube app.
             YouTubePlaybackIssue.Kind.REFUSED ->
                 "Say exactly once, calmly: \"$YOUTUBE_REFUSAL_BENGALI\". " +
-                    "Offer the YouTube app button for this same video. Do not retry, suggest another video, " +
-                    "or claim playback started."
-            YouTubePlaybackIssue.Kind.RESOLUTION -> "The video could not be resolved (${issue.diagnostic})."
-            YouTubePlaybackIssue.Kind.NO_MEDIA -> "That video has no playable streams."
-            YouTubePlaybackIssue.Kind.PLAYER -> "The player could not start (${issue.diagnostic})."
+                    "The video is opening in Jarves' own in-app browser for this same video instead. " +
+                    "Do not retry, suggest another video, or claim the own player started."
+            YouTubePlaybackIssue.Kind.RESOLUTION -> "The video could not be resolved (${issue.diagnostic}). " +
+                "It is opening in Jarves' in-app browser instead."
+            YouTubePlaybackIssue.Kind.NO_MEDIA -> "That video has no playable streams in the own player. " +
+                "It is opening in Jarves' in-app browser instead."
+            YouTubePlaybackIssue.Kind.PLAYER -> "The player could not start (${issue.diagnostic}). " +
+                "The video is opening in Jarves' in-app browser instead."
         }
     }
 }
