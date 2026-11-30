@@ -141,6 +141,7 @@ import com.sojibhuiya.jarves.ui.theme.JarvesDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -250,6 +251,9 @@ private fun AgiApp() {
     // picked video opens it at once (no extraction attempts first, so no
     // 10–20 s wait); the page itself still takes a few seconds on mobile data.
     var browserVideoId by remember { mutableStateOf<String?>(null) }
+    // 0.2.38: the browser is a browser now, not just a video player — a
+    // general page (a search, GitHub, any site) opens here too.
+    var browserPageUrl by remember { mutableStateOf<String?>(null) }
     // 0.2.36: voice control for the browser player (pause, resume, mute,
     // unmute) — the page, not an own player, plays the video there.
     val youTubeBrowserController = remember { YouTubeBrowserController() }
@@ -267,18 +271,31 @@ private fun AgiApp() {
     fun closeYouTubePlayer() {
         youTubeIssue = null
         browserVideoId = null
+        browserPageUrl = null
     }
 
     /** Plays a video picked from a card, from the queue (next / previous), or by voice. */
     fun playYouTubeVideo(video: YouTubeVideo) {
         youTubeIssue = null
         versionChoices = null
+        browserPageUrl = null
         if (officialYouTubeWatchUrl(video.videoId) != null) {
             queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
             browserVideoId = video.videoId
         } else {
             youTubeIssue = YouTubePlaybackIssue(video.videoId, "invalid videoId")
         }
+    }
+
+    /** Opens a web page in the in-app browser (0.2.38: search, GitHub, any site). */
+    fun openBrowserPage(url: String) {
+        youTubeIssue = null
+        versionChoices = null
+        browserVideoId = null
+        browserPageUrl = url
+        // Already open: navigate in place instead of reopening. Closed: the
+        // player opens with this URL and the load does nothing.
+        youTubeBrowserController.loadUrl(url)
     }
 
     fun playQueueIndex(index: Int) {
@@ -534,6 +551,31 @@ private fun AgiApp() {
                         videoQueue = videos
                         queueIndex = -1
                         versionChoices = videos
+                    }
+                },
+                // 0.2.38: the browser tools — scroll, open a page, search in
+                // the browser, list the links and click one. The open/scroll/
+                // click callbacks run on the main scope, like the controls.
+                onYouTubeBrowseOpen = { url ->
+                    scope.launch { openBrowserPage(url) }
+                },
+                onYouTubeBrowseScroll = { direction ->
+                    scope.launch {
+                        if (direction == "up") youTubeBrowserController.scrollUp()
+                        else youTubeBrowserController.scrollDown()
+                    }
+                },
+                onYouTubeBrowseClick = { index ->
+                    scope.launch { youTubeBrowserController.clickLink(index) }
+                },
+                onYouTubeListLinks = {
+                    suspendCancellableCoroutine { continuation ->
+                        youTubeBrowserController.listLinks { raw ->
+                            // resumeWith is a member of Continuation itself, so it
+                            // needs no import — the `resume` extension import failed
+                            // to compile (it resolved to an internal declaration).
+                            if (continuation.isActive) continuation.resumeWith(Result.success(raw))
+                        }
                     }
                 },
                 mode = voiceMode,
@@ -806,12 +848,13 @@ private fun AgiApp() {
                         YouTubePlaybackFailureDialog(issue, onDismiss = { youTubeIssue = null })
                     }
                     // 0.2.35: the browser player, opened when the own player
-                    // could not play the video.
-                    browserVideoId?.let { id ->
+                    // could not play the video. 0.2.38: a general page opens here too.
+                    if (browserVideoId != null || browserPageUrl != null) {
                         YouTubeBrowserPlayer(
-                            videoId = id,
+                            videoId = browserVideoId,
+                            pageUrl = browserPageUrl,
                             controller = youTubeBrowserController,
-                            onClose = { browserVideoId = null }
+                            onClose = { closeYouTubePlayer() }
                         )
                     }
                 }

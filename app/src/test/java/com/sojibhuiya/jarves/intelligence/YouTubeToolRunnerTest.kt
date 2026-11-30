@@ -32,6 +32,11 @@ class YouTubeToolRunnerTest {
     private val controlled = LinkedBlockingQueue<String>()
     private val searched = LinkedBlockingQueue<List<YouTubeVideo>>()
     private val failedPlays = LinkedBlockingQueue<YouTubePlaybackIssue>()
+    // 0.2.38: the browser tools.
+    private val browsed = LinkedBlockingQueue<String>()
+    private val scrolled = LinkedBlockingQueue<String>()
+    private val clicked = LinkedBlockingQueue<Int>()
+    private var linksJson: String? = null
 
     private fun runner(
         key: String? = "test-key",
@@ -48,6 +53,10 @@ class YouTubeToolRunnerTest {
             },
             onBrowserPlay = { video -> browserPlayed.add(video) },
             onControl = { action -> controlled.add(action) },
+            onBrowseOpen = { url -> browsed.add(url) },
+            onBrowseScroll = { direction -> scrolled.add(direction) },
+            onBrowseClick = { index -> clicked.add(index) },
+            onListLinks = { linksJson },
             onSearchResults = { videos -> searched.add(videos) },
             onPlayFailure = { cause -> failedPlays.add(cause) }
         ).also { runner = it }
@@ -194,5 +203,98 @@ class YouTubeToolRunnerTest {
         assertEquals("4:12", YouTubeToolRunner.formatDuration(252))
         assertEquals("0:05", YouTubeToolRunner.formatDuration(5))
         assertEquals("62:03", YouTubeToolRunner.formatDuration(3723))
+    }
+
+    // ---- 0.2.38: the browser tools ------------------------------------------
+
+    @Test
+    fun browseScrollCallsTheScrollCallback() {
+        val r = runner()
+        r.handleBrowse(BrowseCall("c1", "scroll_down"))
+        assertEquals("down", scrolled.poll(5, TimeUnit.SECONDS))
+        val (_, name, down) = awaitResult()
+        assertEquals(LiveSessionConfig.FUNCTION_BROWSE, name)
+        assertTrue(down.contains("Scrolled down"))
+        r.handleBrowse(BrowseCall("c2", "scroll_up"))
+        assertEquals("up", scrolled.poll(5, TimeUnit.SECONDS))
+        val (_, _, up) = awaitResult()
+        assertTrue(up.contains("Scrolled up"))
+    }
+
+    @Test
+    fun browseOpenUrlNormalizesABareHost() {
+        runner().handleBrowse(BrowseCall("c1", "open_url", url = "github.com"))
+        assertEquals("https://github.com", browsed.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("Opened https://github.com"))
+    }
+
+    @Test
+    fun browseOpenUrlWithNoDotSearchesInstead() {
+        runner().handleBrowse(BrowseCall("c1", "open_url", url = "something"))
+        assertEquals("https://www.google.com/search?q=something", browsed.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun browseSearchOpensAGoogleSearch() {
+        runner().handleBrowse(BrowseCall("c1", "search", query = "bengali songs"))
+        assertEquals("https://www.google.com/search?q=bengali+songs", browsed.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("Searching the browser for \"bengali songs\""))
+    }
+
+    @Test
+    fun browseSearchWithNoQueryAsksForOne() {
+        runner().handleBrowse(BrowseCall("c1", "search", query = "  "))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("No search was given"))
+        assertNull(browsed.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun browseListLinksFormatsThePageLinks() {
+        // The WebView returns the JSON array as a JSON-encoded string.
+        linksJson = "\"[{\\\"i\\\":0,\\\"t\\\":\\\"Subscribe\\\",\\\"tag\\\":\\\"button\\\"}," +
+            "{\\\"i\\\":1,\\\"t\\\":\\\"KING OVERVIEW\\\",\\\"tag\\\":\\\"a\\\"}]\""
+        runner().handleBrowse(BrowseCall("c1", "list_links"))
+        val (_, name, result) = awaitResult()
+        assertEquals(LiveSessionConfig.FUNCTION_BROWSE, name)
+        assertTrue(result.contains("1. Subscribe (button)"))
+        assertTrue(result.contains("2. KING OVERVIEW (a)"))
+        assertTrue(result.contains("click_link"))
+    }
+
+    @Test
+    fun browseListLinksWithNoLinksSaysSo() {
+        linksJson = null
+        runner().handleBrowse(BrowseCall("c1", "list_links"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("No clickable links"))
+    }
+
+    @Test
+    fun browseClickLinkClicksTheNumberedLink() {
+        runner().handleBrowse(BrowseCall("c1", "click_link", linkIndex = 1))
+        assertEquals(1, clicked.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        // The model sees 1-based numbers, so link 1 is "link 2" to it.
+        assertTrue(result.contains("Clicked link 2"))
+    }
+
+    @Test
+    fun browseClickLinkWithNoNumberAsksForTheList() {
+        runner().handleBrowse(BrowseCall("c1", "click_link", linkIndex = -1))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("No link number was given"))
+        assertNull(clicked.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun browseUnknownActionIsRefused() {
+        runner().handleBrowse(BrowseCall("c1", "dance"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("Unknown browser action"))
+        assertNull(browsed.poll(200, TimeUnit.MILLISECONDS))
+        assertNull(scrolled.poll(200, TimeUnit.MILLISECONDS))
     }
 }

@@ -47,13 +47,15 @@ class LiveSessionConfigTest {
         assertNull(tool["functionCalling"])
 
         // 0.2.20: search_web plus the three video functions, in one declarations list.
+        // 0.2.38: plus the browse function.
         val declarations = (tool["functionDeclarations"] as List<*>).map { it as Map<*, *> }
         assertEquals(
             listOf(
                 LiveSessionConfig.FUNCTION_SEARCH_WEB,
                 LiveSessionConfig.FUNCTION_SEARCH_VIDEOS,
                 LiveSessionConfig.FUNCTION_PLAY_VIDEO,
-                LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK
+                LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK,
+                LiveSessionConfig.FUNCTION_BROWSE
             ),
             declarations.map { it["name"] }
         )
@@ -91,6 +93,17 @@ class LiveSessionConfigTest {
             listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close"),
             (((control["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
         )
+        // 0.2.38: the browser function — the model only calls actions the
+        // declaration names, so scroll, open, search and click are all listed.
+        val browse = declarations.single { it["name"] == LiveSessionConfig.FUNCTION_BROWSE }
+        assertEquals(
+            listOf("action"),
+            ((browse["parameters"] as Map<*, *>)["required"] as List<*>)
+        )
+        assertEquals(
+            listOf("scroll_up", "scroll_down", "open_url", "search", "list_links", "click_link"),
+            (((browse["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
+        )
     }
 
     @Test
@@ -99,7 +112,7 @@ class LiveSessionConfigTest {
         val tool = (blocking["tools"] as List<*>).single() as Map<*, *>
         assertFalse(tool.containsKey("googleSearch"))
         val declarations = (tool["functionDeclarations"] as List<*>).map { it as Map<*, *> }
-        assertEquals(4, declarations.size)
+        assertEquals(5, declarations.size)
         val declaration = declarations.single { it["name"] == "search_web" }
         // No `behavior` key at all: the server then applies its blocking default.
         assertFalse("a blocking declaration must not carry behavior", declaration.containsKey("behavior"))
@@ -343,8 +356,10 @@ class LiveSessionConfigTest {
         // from 3,000 to 3,300: the VIDEOS rule adds ~280 characters and the instruction is
         // ~3,220. 0.2.21 raised it from 3,300 to 3,400: the strengthened VIDEOS rule adds
         // ~120 more characters (search AT ONCE, play AT ONCE when they pick) and the
-        // instruction is ~3,340. The guard still catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 3_400)
+        // instruction is ~3,340. 0.2.38 raised it from 3,400 to 3,700: the BROWSER rule
+        // adds ~200 characters and the instruction is ~3,540. The guard still catches
+        // accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 3_700)
     }
 
     @Test
