@@ -103,6 +103,7 @@ import com.sojibhuiya.jarves.youtube.NewPipeStreamResolver
 import com.sojibhuiya.jarves.youtube.OkHttpNewPipeDownloader
 import com.sojibhuiya.jarves.youtube.YouTubeApiKeyStore
 import com.sojibhuiya.jarves.youtube.YouTubeAuthHolder
+import com.sojibhuiya.jarves.youtube.YouTubeBrowserController
 import com.sojibhuiya.jarves.youtube.YouTubeBrowserPlayer
 import com.sojibhuiya.jarves.youtube.YouTubeCookieStore
 import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
@@ -297,6 +298,9 @@ private fun AgiApp() {
     // play the video (extraction refused). The old player stays for now; the
     // browser is the fallback until the phone test proves it.
     var browserVideoId by remember { mutableStateOf<String?>(null) }
+    // 0.2.36: voice control for the browser player (pause, resume, mute,
+    // unmute) — the page, not the own player, plays the video there.
+    val youTubeBrowserController = remember { YouTubeBrowserController() }
     var youTubeRequest by remember { mutableStateOf<Job?>(null) }
     // 0.2.34: the last crash / mid-playback error, read once at startup from
     // the files CrashLog keeps — the 0.2.33 phone test played 12 s then the
@@ -601,10 +605,16 @@ private fun AgiApp() {
                 },
                 onYouTubeControl = { action ->
                     scope.launch {
+                        // 0.2.36: when the browser is open, the controls drive
+                        // it (JavaScript in the page); otherwise they drive
+                        // the own player.
+                        val browserOpen = browserVideoId != null
                         when (action) {
-                            "pause" -> youTubeController.pause()
-                            "resume" -> youTubeController.resume()
-                            "stop" -> closeYouTubePlayer()
+                            "pause" -> if (browserOpen) youTubeBrowserController.pause() else youTubeController.pause()
+                            "resume" -> if (browserOpen) youTubeBrowserController.resume() else youTubeController.resume()
+                            "mute" -> if (browserOpen) youTubeBrowserController.setMuted(true) else youTubeController.setMuted(true)
+                            "unmute" -> if (browserOpen) youTubeBrowserController.setMuted(false) else youTubeController.setMuted(false)
+                            "stop", "close" -> closeYouTubePlayer()
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                         }
@@ -903,7 +913,11 @@ private fun AgiApp() {
                     // 0.2.35: the browser player, opened when the own player
                     // could not play the video.
                     browserVideoId?.let { id ->
-                        YouTubeBrowserPlayer(videoId = id, onClose = { browserVideoId = null })
+                        YouTubeBrowserPlayer(
+                            videoId = id,
+                            controller = youTubeBrowserController,
+                            onClose = { browserVideoId = null }
+                        )
                     }
                 }
             }

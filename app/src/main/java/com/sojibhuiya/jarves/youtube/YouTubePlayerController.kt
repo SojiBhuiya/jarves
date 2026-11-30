@@ -170,6 +170,11 @@ class YouTubePlayerController(
         player.play()
     }
 
+    /** Mutes or unmutes the own player's audio (0.2.36: voice mute/unmute). */
+    fun setMuted(muted: Boolean) {
+        player.volume = if (muted) 0f else 1f
+    }
+
     fun seekTo(positionMs: Long) {
         player.seekTo(positionMs.coerceAtLeast(0L))
     }

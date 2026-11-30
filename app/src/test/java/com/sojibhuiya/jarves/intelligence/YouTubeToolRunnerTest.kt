@@ -12,6 +12,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -180,14 +181,19 @@ class YouTubeToolRunnerTest {
     }
 
     @Test
-    fun refusalUsesTheBengaliLineAndOffersOnlyTheSelectedId() {
+    fun refusalSaysTheVideoIsPlayingInTheBrowser() {
+        // 0.2.36: the video plays in Jarves' in-app browser now, so the
+        // model must not repeat the refusal line while it is playing there
+        // (that is what the 0.2.35 phone test showed). The issue itself still
+        // carries the refusal line for the diagnostics.
         val id = "A_BcDeF12xY"
         val resolver = FakeResolver(YouTubeStreams(id, failure = YouTubeFailure.REFUSED,
             detail = "playability:LOGIN_REQUIRED", source = "android"))
         runner(resolver = resolver).handlePlay(YouTubePlayCall("c1", id, "Selected Song"))
         val (_, _, result) = awaitResult()
-        assertEquals(1, result.split(YOUTUBE_REFUSAL_BENGALI).size - 1)
-        assertTrue(result.contains("this same video"))
+        assertFalse(result.contains(YOUTUBE_REFUSAL_BENGALI))
+        assertTrue(result.contains("in-app browser"))
+        assertTrue(result.contains("playing there now"))
         val issue = requireNotNull(failedPlays.poll(5, TimeUnit.SECONDS))
         assertEquals(id, issue.videoId)
         assertEquals(YOUTUBE_REFUSAL_BENGALI, issue.message)
@@ -272,6 +278,19 @@ class YouTubeToolRunnerTest {
         val (_, _, refused) = awaitResult()
         assertTrue(refused.contains("Unknown playback action"))
         assertNull(controlled.poll(200, TimeUnit.MILLISECONDS))
+        // 0.2.36: browser voice controls — mute, unmute and close.
+        r.handleControl(YouTubeControlCall("c3", "mute"))
+        assertEquals("mute", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, muteOk) = awaitResult()
+        assertTrue(muteOk.contains("Playback: mute."))
+        r.handleControl(YouTubeControlCall("c4", "unmute"))
+        assertEquals("unmute", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, unmuteOk) = awaitResult()
+        assertTrue(unmuteOk.contains("Playback: unmute."))
+        r.handleControl(YouTubeControlCall("c5", "close"))
+        assertEquals("close", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, closeOk) = awaitResult()
+        assertTrue(closeOk.contains("Playback: close."))
     }
 
     @Test

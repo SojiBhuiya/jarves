@@ -1,6 +1,5 @@
 package com.sojibhuiya.jarves.intelligence
 
-import com.sojibhuiya.jarves.youtube.YOUTUBE_REFUSAL_BENGALI
 import com.sojibhuiya.jarves.youtube.YouTubeFailure
 import com.sojibhuiya.jarves.youtube.YouTubePlaybackIssue
 import com.sojibhuiya.jarves.youtube.YouTubeSearchClient
@@ -129,11 +128,11 @@ class YouTubeToolRunner(
         busyText = "Too many video actions are running. Please wait a moment and ask again."
     ) {
         val action = call.action.trim().lowercase()
-        if (action !in setOf("pause", "resume", "next", "previous", "stop")) {
+        if (action !in setOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close")) {
             deliver(
                 call.callId,
                 LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK,
-                "Unknown playback action \"$action\". Use pause, resume, next, previous or stop."
+                "Unknown playback action \"$action\". Use pause, resume, mute, unmute, next, previous, stop or close."
             )
             return@enqueue
         }
@@ -238,12 +237,13 @@ class YouTubeToolRunner(
         }
 
         internal fun playFailureText(issue: YouTubePlaybackIssue): String = when (issue.kind) {
-            // 0.2.35: the video opens in Jarves' own in-app browser instead,
-            // so the model says that — it no longer offers the YouTube app.
+            // 0.2.36: the video plays in Jarves' in-app browser now, so the
+            // model says that instead of the refusal line — the 0.2.35 phone
+            // test showed the old line while the video was already playing.
             YouTubePlaybackIssue.Kind.REFUSED ->
-                "Say exactly once, calmly: \"$YOUTUBE_REFUSAL_BENGALI\". " +
-                    "The video is opening in Jarves' own in-app browser for this same video instead. " +
-                    "Do not retry, suggest another video, or claim the own player started."
+                "The own player could not play this video, so it is opening in Jarves' own in-app browser — " +
+                    "tell the user it is playing there now. Do not say YouTube refused it, do not retry, " +
+                    "suggest another video, or claim the own player started."
             YouTubePlaybackIssue.Kind.RESOLUTION -> "The video could not be resolved (${issue.diagnostic}). " +
                 "It is opening in Jarves' in-app browser instead."
             YouTubePlaybackIssue.Kind.NO_MEDIA -> "That video has no playable streams in the own player. " +
