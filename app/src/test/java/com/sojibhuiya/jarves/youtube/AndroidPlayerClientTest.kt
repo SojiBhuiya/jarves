@@ -382,16 +382,15 @@ class AndroidPlayerClientFetchTest {
     fun `trace names the www visitorData source when both attempts fail`() {
         // 0.2.31: the failure trace must say which visitor_id step worked, so
         // the next phone test is not blind about it.
-        server.enqueue(MockResponse().setResponseCode(500))
-        server.enqueue(
-            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
-        )
-        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
-        server.enqueue(MockResponse().setResponseCode(500))
-        server.enqueue(
-            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
-        )
-        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        // 0.2.34: a refused round is retried once, so each downloader makes
+        // two rounds here (3 requests each) and the trace names that too.
+        repeat(4) {
+            server.enqueue(MockResponse().setResponseCode(500))
+            server.enqueue(
+                MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+            )
+            server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        }
         val signedIn = OkHttpNewPipeDownloader(
             authCookiesProvider = { "SID=dummySid; SAPISID=AbC123xYz" }
         )
@@ -400,16 +399,17 @@ class AndroidPlayerClientFetchTest {
             visitorIdUrl = server.url("/visitor_id").toString(),
             visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
             playerUrlBase = server.url("/player").toString(),
-            anonymousDownloader = OkHttpNewPipeDownloader()
+            anonymousDownloader = OkHttpNewPipeDownloader(),
+            playerRetryDelayMillis = 0L
         )
         val streams = client.fetch("abc123")
         assertEquals(YouTubeFailure.REFUSED, streams.failure)
         assertEquals(
-            "anonymous REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]; " +
-                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]",
+            "anonymous REFUSED (playability:LOGIN_REQUIRED) [visitorData=www] [tried 2x]; " +
+                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=www] [tried 2x]",
             streams.detail
         )
-        assertEquals(6, server.requestCount)
+        assertEquals(12, server.requestCount)
     }
 
     @Test
@@ -449,7 +449,9 @@ class AndroidPlayerClientFetchTest {
     fun `www retry also refused keeps the www source in the trace`() {
         // 0.2.32: when the www retry is also refused, the trace must name the
         // www source, so the phone test says the www visitorData was tried.
-        repeat(2) {
+        // 0.2.34: a refused round is retried once, so each downloader makes
+        // two rounds here (4 requests each) and the trace names that too.
+        repeat(4) {
             server.enqueue(
                 MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
             )
@@ -463,24 +465,31 @@ class AndroidPlayerClientFetchTest {
             OkHttpNewPipeDownloader(),
             visitorIdUrl = server.url("/visitor_id").toString(),
             visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
-            playerUrlBase = server.url("/player").toString()
+            playerUrlBase = server.url("/player").toString(),
+            playerRetryDelayMillis = 0L
         ).fetch("abc123")
         assertEquals(YouTubeFailure.REFUSED, streams.failure)
         assertEquals(
-            "anonymous REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]; " +
-                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]",
+            "anonymous REFUSED (playability:LOGIN_REQUIRED) [visitorData=www] [tried 2x]; " +
+                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=www] [tried 2x]",
             streams.detail
         )
-        assertEquals(8, server.requestCount)
+        assertEquals(16, server.requestCount)
     }
 
     @Test
     fun `signed-in login required is not buried by an anonymous HTTP failure`() {
         // 0.2.31: both visitor_id steps fail for both attempts here, so the
         // trace must say the visitorData was missing for each.
+        // 0.2.34: the anonymous HTTP 400 is not a refusal, so it is not
+        // retried — but the signed-in LOGIN_REQUIRED is, so its second round
+        // needs three more responses and the trace names the retry.
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setResponseCode(400))
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setResponseCode(500))
+        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setResponseCode(500))
         server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
@@ -488,15 +497,16 @@ class AndroidPlayerClientFetchTest {
             OkHttpNewPipeDownloader(),
             visitorIdUrl = server.url("/visitor_id").toString(),
             visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
-            playerUrlBase = server.url("/player").toString()
+            playerUrlBase = server.url("/player").toString(),
+            playerRetryDelayMillis = 0L
         ).fetch("abc123")
         assertEquals(YouTubeFailure.REFUSED, streams.failure)
         assertEquals(
             "anonymous HTTP (400) [visitorData=missing]; " +
-                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=missing]",
+                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=missing] [tried 2x]",
             streams.detail
         )
-        assertEquals(6, server.requestCount)
+        assertEquals(9, server.requestCount)
     }
 
     @Test
@@ -530,5 +540,68 @@ class AndroidPlayerClientFetchTest {
         )
         assertEquals("android", streams.source)
         assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun `refused first round, second round plays`() {
+        // 0.2.34: the 0.2.33 phone test played 12 s once and then the next
+        // resolve was refused again, so the refusal is intermittent — a
+        // refused round is retried once with a fresh visitorData.
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfWwwVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        server.enqueue(
+            MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+        )
+        server.enqueue(MockResponse().setBody(playerJson))
+        val client = AndroidPlayerClient(
+            OkHttpNewPipeDownloader(),
+            visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
+            playerUrlBase = server.url("/player").toString(),
+            playerRetryDelayMillis = 0L
+        )
+        val streams = client.fetch("abc123")
+        assertNull(streams.failure)
+        assertEquals("https://example.test/v18.mp4", streams.videoUrl)
+        assertEquals(2, streams.playerAttempts)
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test
+    fun `playerAttempts 1 disables the retry`() {
+        // 0.2.34: with one round the behaviour is exactly the old one — no
+        // "[tried 2x]" in the trace, one round per downloader.
+        repeat(2) {
+            server.enqueue(
+                MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfSmVjVmlnUEVTZg"}}""")
+            )
+            server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+            server.enqueue(
+                MockResponse().setBody("""{"responseContext": {"visitorData": "CgtfWwwVmlnUEVTZg"}}""")
+            )
+            server.enqueue(MockResponse().setBody("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}"""))
+        }
+        val client = AndroidPlayerClient(
+            OkHttpNewPipeDownloader(),
+            visitorIdUrl = server.url("/visitor_id").toString(),
+            visitorIdWwwUrl = server.url("/visitor_id_www").toString(),
+            playerUrlBase = server.url("/player").toString(),
+            playerAttempts = 1,
+            playerRetryDelayMillis = 0L
+        )
+        val streams = client.fetch("abc123")
+        assertEquals(YouTubeFailure.REFUSED, streams.failure)
+        assertEquals(
+            "anonymous REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]; " +
+                "signed-in REFUSED (playability:LOGIN_REQUIRED) [visitorData=www]",
+            streams.detail
+        )
+        assertEquals(8, server.requestCount)
     }
 }

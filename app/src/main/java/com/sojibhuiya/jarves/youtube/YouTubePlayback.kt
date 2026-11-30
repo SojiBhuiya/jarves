@@ -133,6 +133,11 @@ data class YouTubeFailureTrace private constructor(internal val text: String) {
                     (if (streams.failureTrace == null)
                         streams.visitorDataSource.takeIf { it.isNotEmpty() }
                             ?.let { " [visitorData=$it]" } ?: ""
+                    else "") +
+                    // 0.2.34: a retried Android attempt names how many rounds
+                    // ran, so the phone test says whether the retry fired.
+                    (if (streams.failureTrace == null && streams.playerAttempts > 1)
+                        " [tried ${streams.playerAttempts}x]"
                     else "")
             })
     }

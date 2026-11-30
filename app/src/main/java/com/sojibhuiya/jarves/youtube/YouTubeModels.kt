@@ -68,6 +68,13 @@ data class YouTubeStreams(
      * names it, so the next phone test says exactly which visitor_id step worked.
      */
     val visitorDataSource: String = "",
+    /**
+     * 0.2.34: how many player rounds the Android client tried for this
+     * result (1 when the first round played, or when the failure was not a
+     * refusal). The failure trace names it, so the phone test says whether
+     * the retry ran.
+     */
+    val playerAttempts: Int = 1,
     /** Whether the selected [videoUrl] already contains an audio track. */
     val videoHasAudio: Boolean = true,
     /** Combined attempt summary built by the diagnostic allowlist, not supplied as raw text. */

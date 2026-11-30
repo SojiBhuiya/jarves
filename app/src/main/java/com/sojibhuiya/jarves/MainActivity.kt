@@ -127,6 +127,10 @@ import com.sojibhuiya.jarves.system.AndroidLiveWakeLock
 import com.sojibhuiya.jarves.system.AndroidNetworkMonitor
 import com.sojibhuiya.jarves.system.SessionEnvironmentReader
 import com.sojibhuiya.jarves.system.SystemChecks
+import com.sojibhuiya.jarves.system.installCrashHandler
+import com.sojibhuiya.jarves.system.readLastCrash
+import com.sojibhuiya.jarves.system.readLastPlaybackError
+import com.sojibhuiya.jarves.system.recordPlaybackError
 import com.sojibhuiya.jarves.storage.AndroidVoiceModeStore
 import com.sojibhuiya.jarves.storage.PrefKeys
 import com.sojibhuiya.jarves.storage.jarvesDataStore
@@ -152,6 +156,10 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 0.2.34: keep the last crash in a file, so the diagnostics can say
+        // why the app closed — the 0.2.33 phone test played 12 s then the
+        // app closed, and nothing recorded why.
+        installCrashHandler(applicationContext)
         setContent { AgiApp() }
     }
 }
@@ -285,9 +293,24 @@ private fun AgiApp() {
     var youTubeUiState by remember { mutableStateOf<YouTubePlayerUiState>(YouTubePlayerUiState.Hidden) }
     var youTubeIssue by remember { mutableStateOf<YouTubePlaybackIssue?>(null) }
     var youTubeRequest by remember { mutableStateOf<Job?>(null) }
+    // 0.2.34: the last crash / mid-playback error, read once at startup from
+    // the files CrashLog keeps — the 0.2.33 phone test played 12 s then the
+    // app closed, and the diagnostics said nothing about why. The playback
+    // problem is state (a new error in this session replaces it); the crash
+    // is read-only here (a new crash overwrites the file, read next start).
+    val lastCrash = remember { readLastCrash(context.applicationContext) ?: "none" }
+    var lastPlaybackProblem by remember {
+        mutableStateOf(readLastPlaybackError(context.applicationContext) ?: "none")
+    }
     LaunchedEffect(youTubePlayerState.issue) {
         if (youTubeUiState == YouTubePlayerUiState.Playing) {
-            youTubePlayerState.issue?.let { youTubeIssue = it }
+            youTubePlayerState.issue?.let {
+                youTubeIssue = it
+                // 0.2.34: keep the playback error where the diagnostics can
+                // see it — and in a file, so it survives the app closing.
+                lastPlaybackProblem =
+                    recordPlaybackError(context.applicationContext, it.diagnostic)
+            }
         }
     }
     var videoQueue by remember { mutableStateOf<List<YouTubeVideo>>(emptyList()) }
@@ -796,6 +819,8 @@ private fun AgiApp() {
                             },
                             lastAutoTrace = engine?.lastAutoSearchTrace() ?: "none",
                             lastEndDiagnostics = engine?.endDiagnostics() ?: lastEndDiagnostics,
+                            lastPlaybackProblem = lastPlaybackProblem,
+                            lastCrash = lastCrash,
                             onSelectMode = { chosen ->
                                 voiceMode = chosen
                                 modeSettings.save(chosen)
@@ -1015,7 +1040,10 @@ private fun SettingsScreen(
     pingSeconds: Int = LivePingSetting.DEFAULT_SECONDS,
     onSelectPingSeconds: (Int) -> Unit = {},
     lastAutoTrace: String = "none",
-    lastEndDiagnostics: String = "none"
+    lastEndDiagnostics: String = "none",
+    // 0.2.34: the last crash / mid-playback error (read at startup, "none" when absent).
+    lastPlaybackProblem: String = "none",
+    lastCrash: String = "none"
 ) {
     var editingName by remember(assistantName) { mutableStateOf(assistantName.isBlank()) }
     var draftName by remember(assistantName) { mutableStateOf(assistantName) }
@@ -1029,6 +1057,10 @@ private fun SettingsScreen(
         append(lastAutoTrace).append('\n')
         append("--- শেষ সেশন ---").append('\n')
         append(lastEndDiagnostics).append('\n')
+        // 0.2.34: the last crash / mid-playback error live outside the session
+        // block — a crash ends the session, so the engine never reports it.
+        if (lastPlaybackProblem != "none") append("Last playback problem: ").append(lastPlaybackProblem).append('\n')
+        if (lastCrash != "none") append("Last crash: ").append(lastCrash).append('\n')
         if (status.isNotBlank()) append(status)
     }
 
