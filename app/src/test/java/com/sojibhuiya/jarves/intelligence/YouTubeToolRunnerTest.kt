@@ -37,6 +37,8 @@ class YouTubeToolRunnerTest {
     private val scrolled = LinkedBlockingQueue<String>()
     private val clicked = LinkedBlockingQueue<Int>()
     private var linksJson: String? = null
+    // 0.2.39: the playback state the page reads back after pause/resume.
+    private var playbackStateJson: String? = null
 
     private fun runner(
         key: String? = "test-key",
@@ -57,6 +59,7 @@ class YouTubeToolRunnerTest {
             onBrowseScroll = { direction -> scrolled.add(direction) },
             onBrowseClick = { index -> clicked.add(index) },
             onListLinks = { linksJson },
+            onPlaybackState = { playbackStateJson },
             onSearchResults = { videos -> searched.add(videos) },
             onPlayFailure = { cause -> failedPlays.add(cause) }
         ).also { runner = it }
@@ -88,6 +91,7 @@ class YouTubeToolRunnerTest {
     fun setUp() {
         server = MockWebServer()
         server.start()
+        playbackStateJson = null
     }
 
     @After
@@ -151,10 +155,12 @@ class YouTubeToolRunnerTest {
     @Test
     fun controlAcceptsKnownActionsAndRefusesUnknownOnes() {
         val r = runner()
+        // 0.2.39: pause now reports the state read back from the page.
+        playbackStateJson = "\"{\\\"paused\\\":true,\\\"muted\\\":false}\""
         r.handleControl(YouTubeControlCall("c1", "pause"))
         assertEquals("pause", controlled.poll(5, TimeUnit.SECONDS))
         val (_, _, ok) = awaitResult()
-        assertTrue(ok.contains("Playback: pause."))
+        assertTrue(ok.contains("Paused. Checked: the video is paused."))
         r.handleControl(YouTubeControlCall("c2", "dance"))
         val (_, _, refused) = awaitResult()
         assertTrue(refused.contains("Unknown playback action"))
@@ -296,5 +302,89 @@ class YouTubeToolRunnerTest {
         assertTrue(result.contains("Unknown browser action"))
         assertNull(browsed.poll(200, TimeUnit.MILLISECONDS))
         assertNull(scrolled.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    // ---- 0.2.39: pause/resume read back the real state ----------------------
+
+    @Test
+    fun pauseReadBackStillPlayingSaysSoHonestly() {
+        // The 0.2.38 phone test: Jarves said "I paused it" while the video
+        // kept playing. The result must now say the pause did not work.
+        playbackStateJson = "\"{\\\"paused\\\":false,\\\"muted\\\":false}\""
+        runner().handleControl(YouTubeControlCall("c1", "pause"))
+        assertEquals("pause", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("still playing"))
+        assertTrue(result.contains("did not work"))
+        assertTrue(result.contains("do not claim it paused"))
+    }
+
+    @Test
+    fun resumeReadBackPlayingConfirmsIt() {
+        playbackStateJson = "\"{\\\"paused\\\":false,\\\"muted\\\":false}\""
+        runner().handleControl(YouTubeControlCall("c1", "resume"))
+        assertEquals("resume", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("Resumed. Checked: the video is playing."))
+    }
+
+    @Test
+    fun resumeReadBackStillPausedSaysSoHonestly() {
+        playbackStateJson = "\"{\\\"paused\\\":true,\\\"muted\\\":false}\""
+        runner().handleControl(YouTubeControlCall("c1", "resume"))
+        assertEquals("resume", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("still paused"))
+        assertTrue(result.contains("did not work"))
+        assertTrue(result.contains("do not claim it resumed"))
+    }
+
+    @Test
+    fun pauseReadBackUnknownSaysItCouldNotConfirm() {
+        playbackStateJson = null
+        runner().handleControl(YouTubeControlCall("c1", "pause"))
+        assertEquals("pause", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("could not be checked"))
+        assertTrue(result.contains("could not confirm"))
+    }
+
+    @Test
+    fun controlAcceptsMinimizeAndMaximize() {
+        // 0.2.39: voice minimize/maximize — no such action existed in
+        // 0.2.38, so the phone test could not shrink the browser by voice.
+        val r = runner()
+        r.handleControl(YouTubeControlCall("c1", "minimize"))
+        assertEquals("minimize", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, min) = awaitResult()
+        assertTrue(min.contains("minimized"))
+        r.handleControl(YouTubeControlCall("c2", "maximize"))
+        assertEquals("maximize", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, max) = awaitResult()
+        assertTrue(max.contains("maximized"))
+    }
+
+    @Test
+    fun parsePlaybackStateDecodesTheWebViewJson() {
+        // The WebView returns the JSON object as a JSON-encoded string.
+        assertEquals(
+            true to false,
+            YouTubeToolRunner.parsePlaybackState("\"{\\\"paused\\\":true,\\\"muted\\\":false}\"")
+        )
+        assertEquals(
+            false to true,
+            YouTubeToolRunner.parsePlaybackState("\"{\\\"paused\\\":false,\\\"muted\\\":true}\"")
+        )
+        // A plain (not double-encoded) object parses too.
+        assertEquals(
+            false to false,
+            YouTubeToolRunner.parsePlaybackState("{\"paused\":false,\"muted\":false}")
+        )
+        // No answer, or nulls in the state, mean unknown.
+        assertEquals(null to null, YouTubeToolRunner.parsePlaybackState(null))
+        assertEquals(
+            null to null,
+            YouTubeToolRunner.parsePlaybackState("\"{\\\"paused\\\":null,\\\"muted\\\":null}\"")
+        )
     }
 }

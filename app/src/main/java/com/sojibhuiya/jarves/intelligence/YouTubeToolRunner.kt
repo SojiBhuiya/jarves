@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,8 +52,15 @@ class YouTubeToolRunner(
     private val onEvent: (String) -> Unit = {},
     /** Open the picked video in the in-app browser, on the UI thread. */
     private val onBrowserPlay: suspend (YouTubeVideo) -> Unit = {},
-    /** A playback control was requested: pause, resume, mute, unmute, next, previous, stop or close. */
+    /** A playback control was requested: pause, resume, mute, unmute, next, previous, stop, close, minimize or maximize. */
     private val onControl: (String) -> Unit = {},
+    /**
+     * 0.2.39: the real playback state read back from the page after a
+     * pause/resume, as the WebView's raw JSON string (or null when the page
+     * did not answer). The tool result reports that state, so the model
+     * cannot claim a pause or resume that did not happen.
+     */
+    private val onPlaybackState: suspend () -> String? = { null },
     /** 0.2.38: open a web page in the in-app browser. */
     private val onBrowseOpen: (String) -> Unit = {},
     /** 0.2.38: scroll the browser page: "up" or "down". */
@@ -130,16 +138,33 @@ class YouTubeToolRunner(
         busyText = "Too many video actions are running. Please wait a moment and ask again."
     ) {
         val action = call.action.trim().lowercase()
-        if (action !in setOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close")) {
+        if (action !in setOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize")) {
             deliver(
                 call.callId,
                 LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK,
-                "Unknown playback action \"$action\". Use pause, resume, mute, unmute, next, previous, stop or close."
+                "Unknown playback action \"$action\". Use pause, resume, mute, unmute, next, previous, stop, close, minimize or maximize."
             )
             return@enqueue
         }
         runCatching { onControl(action) }
-        deliver(call.callId, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, "Playback: $action.")
+        val result = when (action) {
+            "pause", "resume" -> {
+                // 0.2.39: the 0.2.38 phone test showed Jarves saying "I
+                // paused it" while the video kept playing. The result now
+                // reports the real state read back from the page, so the
+                // model cannot claim a pause or resume that did not happen.
+                // The half-second wait lets the player settle after the
+                // pause/resume script; the read-back itself times out in 5 s.
+                delay(500)
+                val state = withTimeoutOrNull(5_000L) { onPlaybackState() }
+                    ?.let { parsePlaybackState(it) }
+                controlCheckedResult(action, state)
+            }
+            "minimize" -> "Browser minimized to the small floating window."
+            "maximize" -> "Browser maximized to full screen."
+            else -> "Playback: $action."
+        }
+        deliver(call.callId, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, result)
     }
 
     /**
@@ -346,6 +371,48 @@ class YouTubeToolRunner(
             val lines = links.map { (index, text, tag) -> "${index + 1}. $text ($tag)" }
             return "Links on this page:\n" + lines.joinToString("\n") +
                 "\nCall browse with action click_link and the number of the one to click."
+        }
+
+        /**
+         * 0.2.39: parses the playback-state JSON the WebView returns for
+         * the state script: {"paused":true,"muted":false}. Returns
+         * (paused, muted); nulls when the page did not answer or the
+         * state is unknown.
+         */
+        internal fun parsePlaybackState(raw: String?): Pair<Boolean?, Boolean?> {
+            // The WebView returns a JSON-encoded string; decode it once to
+            // reach the JSON object, then parse the object itself.
+            val decoded = raw?.let { runCatching { MiniJson.parse(it) }.getOrNull() as? String } ?: raw
+            val map = decoded?.let { runCatching { MiniJson.parse(it) }.getOrNull() as? Map<*, *> }
+                ?: return null to null
+            return (map["paused"] as? Boolean) to (map["muted"] as? Boolean)
+        }
+
+        /**
+         * 0.2.39: the honest tool result for pause/resume — it reports the
+         * state read back from the page, never just the request. [state] is
+         * (paused, muted) from [parsePlaybackState], or null when the page
+         * did not answer.
+         */
+        internal fun controlCheckedResult(action: String, state: Pair<Boolean?, Boolean?>?): String {
+            val paused = state?.first
+            return when (action) {
+                "pause" -> when (paused) {
+                    true -> "Paused. Checked: the video is paused."
+                    false -> "Pause was requested but checked: the video is still playing. " +
+                        "Tell the user the pause did not work and do not claim it paused."
+                    null -> "Pause was requested but the video state could not be checked. " +
+                        "Do not claim it paused; tell the user you could not confirm it."
+                }
+                "resume" -> when (paused) {
+                    false -> "Resumed. Checked: the video is playing."
+                    true -> "Resume was requested but checked: the video is still paused. " +
+                        "Tell the user the resume did not work and do not claim it resumed."
+                    null -> "Resume was requested but the video state could not be checked. " +
+                        "Do not claim it resumed; tell the user you could not confirm it."
+                }
+                else -> "Playback: $action."
+            }
         }
     }
 }
