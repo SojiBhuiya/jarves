@@ -69,6 +69,9 @@ import com.sojibhuiya.jarves.intelligence.SessionEnvironment
 import com.sojibhuiya.jarves.intelligence.SessionEnvironmentProvider
 import com.sojibhuiya.jarves.intelligence.SessionResumptionState
 import com.sojibhuiya.jarves.intelligence.BrowseCall
+import com.sojibhuiya.jarves.intelligence.PluginCall
+import com.sojibhuiya.jarves.plugins.PluginRunners
+import com.sojibhuiya.jarves.plugins.PluginTool
 import com.sojibhuiya.jarves.intelligence.SearchFunctionCall
 import com.sojibhuiya.jarves.intelligence.SearchBackend
 import com.sojibhuiya.jarves.intelligence.SearchBudget
@@ -143,6 +146,20 @@ internal class GeminiLiveVoice(
      * instead of letting the model claim a pause that did not happen.
      */
     private val onYouTubePlaybackState: (suspend () -> String?)? = null,
+    /**
+     * 0.2.40: plugin tools for this session. MainActivity passes ONLY tools
+     * from PluginRegistry.enabledTools (enabled AND connected plugins), so a
+     * disabled or not-connected plugin can never be declared or called.
+     * Empty by default: with no plugin connected the session behaves
+     * exactly like 0.2.39.
+     */
+    private val enabledPluginTools: List<PluginTool> = emptyList(),
+    /** Bengali names of the enabled AND connected plugins, for the instruction. */
+    private val enabledPluginNamesBn: List<String> = emptyList(),
+    /** Instruction text of the enabled skills (SkillRegistry), empty when none. */
+    private val skillInstruction: String = "",
+    /** Enabled/connected ids + demo flag, for the plugin runners. */
+    private val pluginState: PluginRunners.PluginState = PluginRunners.PluginState(),
     /**
      * 0.2.6: which voice/search mode this session uses. The model ID and the setup tools both come
      * from the mode, so nothing at a call site can pick a model on its own.
@@ -658,13 +675,18 @@ internal class GeminiLiveVoice(
                 val instruction = LiveSessionConfig.systemInstruction(
                     assistantName = assistantName,
                     time = snapshot,
-                    searchTool = searchToolMode
+                    searchTool = searchToolMode,
+                    extraInstruction = listOf(
+                        LiveSessionConfig.pluginInstructionSection(enabledPluginNamesBn),
+                        skillInstruction
+                    ).filter { it.isNotBlank() }.joinToString("\n")
                 )
                 val setup = LiveSessionConfig.setupJson(
                     model = LiveModels.modelFor(activeMode),
                     voiceName = voice.voiceName,
                     systemInstruction = instruction,
                     searchTool = searchToolMode,
+                    enabledPluginTools = enabledPluginTools,
                     micSensitivity = micSensitivity,
                     // 0.2.9: resume the same conversation across a connection reset.
                     sessionResumptionHandle = useHandle
@@ -823,6 +845,17 @@ internal class GeminiLiveVoice(
                         val browseCalls = LiveToolProtocol.parseBrowseCalls(text)
                         if (videoSearchCalls.isNotEmpty() || playCalls.isNotEmpty() || controlCalls.isNotEmpty() || browseCalls.isNotEmpty()) {
                             handleYouTubeCalls(videoSearchCalls, playCalls, controlCalls, browseCalls)
+                        }
+
+                        // ---- 0.2.40: plugin tools ----------------------------------------
+                        // Only names from enabledPluginTools are parsed, so the model can
+                        // never call a plugin it was never told about.
+                        val pluginCalls = enabledPluginTools.flatMap { tool ->
+                            LiveToolProtocol.parsePluginCalls(text, tool.name)
+                        }
+                        if (pluginCalls.isNotEmpty()) {
+                            toolCallCount += pluginCalls.size
+                            handlePluginCalls(pluginCalls)
                         }
                     }
 
@@ -1582,6 +1615,26 @@ internal class GeminiLiveVoice(
         plays.forEach { runner.handlePlay(it) }
         controls.forEach { runner.handleControl(it) }
         browses.forEach { runner.handleBrowse(it) }
+    }
+
+    /**
+     * Answers every plugin tool call (0.2.40). The runner answers honestly
+     * in Bengali — "not connected yet" when nothing is connected — and never
+     * invents a post, message or order. Runs synchronously: plugin runners
+     * in 0.2.40 do no network yet.
+     */
+    private fun handlePluginCalls(calls: List<PluginCall>) {
+        calls.forEach { call ->
+            val result = PluginRunners.runPluginTool(call.functionName, pluginState)
+            sendToolResponse(
+                LiveToolProtocol.toolResponseJsonFor(
+                    call.callId,
+                    call.functionName,
+                    result,
+                    LiveToolProtocol.SCHEDULING_WHEN_IDLE
+                )
+            )
+        }
     }
 
     /**
