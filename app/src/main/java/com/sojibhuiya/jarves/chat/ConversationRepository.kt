@@ -30,14 +30,19 @@ class ConversationRepository(
     /** All conversations, newest activity first. */
     suspend fun load(): List<Conversation> = mutex.withLock { readAll() }
 
-    /** Creates and persists an empty conversation, then returns the full, ordered list. */
-    suspend fun newConversation(): List<Conversation> = mutex.withLock {
+    /**
+     * Creates and persists an empty conversation, then returns the full, ordered list.
+     * 0.2.45: [projectId] files it in a project at birth, so a chat started inside
+     * a project never appears in Recent Chats or the general Chats list.
+     */
+    suspend fun newConversation(projectId: String? = null): List<Conversation> = mutex.withLock {
         val now = clock()
         val conversation = Conversation(
             id = idGenerator(),
             title = ConversationTitles.FALLBACK_TITLE,
             createdAt = now,
-            updatedAt = now
+            updatedAt = now,
+            projectId = projectId
         )
         val all = readAll() + conversation
         write(all)
@@ -81,6 +86,56 @@ class ConversationRepository(
         write(next)
         ordered(next)
     }
+
+    /**
+     * 0.2.45: renames a chat. Only the title changes — messages, timestamps and
+     * list order are untouched. A renamed title is never overwritten by later
+     * messages: auto-naming only applies while the title is still "New Chat".
+     * Returns the ordered list, or `null` when the name is blank or the chat
+     * does not exist.
+     */
+    suspend fun renameConversation(conversationId: String, name: String): List<Conversation>? =
+        mutex.withLock {
+            val cleanName = name.replace(Regex("\\s+"), " ").trim()
+            if (cleanName.isEmpty()) return@withLock null
+            val all = readAll()
+            val index = all.indexOfFirst { it.id == conversationId }
+            if (index < 0) return@withLock null
+            val updated = all[index].copy(title = cleanName.take(ConversationTitles.MAX_LENGTH))
+            val next = all.toMutableList().also { it[index] = updated }
+            write(next)
+            ordered(next)
+        }
+
+    /**
+     * 0.2.45: deletes a chat and all its messages. Returns the remaining ordered
+     * list, or `null` when the chat does not exist.
+     */
+    suspend fun deleteConversation(conversationId: String): List<Conversation>? =
+        mutex.withLock {
+            val all = readAll()
+            if (all.none { it.id == conversationId }) return@withLock null
+            val next = all.filterNot { it.id == conversationId }
+            write(next)
+            ordered(next)
+        }
+
+    /**
+     * 0.2.45: files a chat in a project (or back to general chats with null).
+     * Used once at startup to repair chats that were filed in a project before
+     * [Conversation.projectId] existed, and to release chats whose project is
+     * gone. Returns the ordered list, or `null` when the chat does not exist.
+     */
+    suspend fun setProjectId(conversationId: String, projectId: String?): List<Conversation>? =
+        mutex.withLock {
+            val all = readAll()
+            val index = all.indexOfFirst { it.id == conversationId }
+            if (index < 0) return@withLock null
+            val updated = all[index].copy(projectId = projectId)
+            val next = all.toMutableList().also { it[index] = updated }
+            write(next)
+            ordered(next)
+        }
 
     suspend fun find(conversationId: String): Conversation? = mutex.withLock {
         readAll().firstOrNull { it.id == conversationId }
