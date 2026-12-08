@@ -128,7 +128,7 @@ class ProjectRepositoryTest {
     }
 
     @Test
-    fun deletingAProjectRemovesOnlyTheProject() = runBlocking {
+    fun deletingAProjectRemovesOnlyTheGroup() = runBlocking {
         val repository = repository(FakeProjectStorage())
 
         val project = repository.createProject("Shop")!!
@@ -231,6 +231,68 @@ class ProjectRepositoryTest {
         assertEquals(second.id, loaded.first().id)
 
         assertEquals("First", loaded.last().name)
+
+    }
+
+    @Test
+    fun renameProjectChangesNameAndKeepsChats() = runBlocking {
+        val repository = repository(FakeProjectStorage())
+
+        val project = repository.createProject("Old Name")!!
+
+        repository.addConversation(project.id, "chat-1")
+
+        val renamed = repository.renameProject(project.id, "  New   Name  ")
+
+        assertNotNull(renamed)
+
+        val found = repository.find(project.id)!!
+
+        assertEquals("New Name", found.name)
+
+        assertEquals(listOf("chat-1"), found.conversationIds)
+
+    }
+
+    @Test
+    fun blankProjectRenameIsRejected() = runBlocking {
+        val repository = repository(FakeProjectStorage())
+
+        val project = repository.createProject("Keep Me")!!
+
+        assertNull(repository.renameProject(project.id, "   "))
+
+        assertEquals("Keep Me", repository.find(project.id)!!.name)
+
+    }
+
+    @Test
+    fun renameUnknownProjectIsRejected() = runBlocking {
+        val repository = repository(FakeProjectStorage())
+
+        repository.createProject("Shop")
+
+        assertNull(repository.renameProject("does-not-exist", "Name"))
+
+    }
+
+    @Test
+    fun renameDoesNotChangeListOrder() = runBlocking {
+        val repository = repository(FakeProjectStorage())
+
+        val first = repository.createProject("First")!!
+
+        val second = repository.createProject("Second")!!
+
+        repository.renameProject(first.id, "Renamed First")
+
+        val loaded = repository.load()
+
+        assertEquals(second.id, loaded.first().id)
+
+        assertEquals(first.id, loaded.last().id)
+
+        assertEquals("Renamed First", loaded.last().name)
 
     }
 
