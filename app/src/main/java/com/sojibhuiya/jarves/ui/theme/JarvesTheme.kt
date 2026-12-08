@@ -91,10 +91,13 @@ object JarvesDimens {
     val NavRowHeight: Dp = 44.dp
 
     val DrawerWidth: Dp = 288.dp
-    /** Drawer rows and glyphs sit slightly larger than the rest of the app for comfortable taps. */
-    val DrawerRowHeight: Dp = 52.dp
+    /**
+     * 0.2.43: drawer rows and glyphs are big and bold, like Muse's sidebar — clearly visible
+     * at a glance instead of the small rows the drawer shipped with.
+     */
+    val DrawerRowHeight: Dp = 60.dp
     val DrawerRowGap: Dp = 4.dp
-    val DrawerIconSize: Dp = 20.dp
+    val DrawerIconSize: Dp = 26.dp
 
     /**
      * Consistent stroke width for every icon in the app — Lucide's medium weight (2.0),
@@ -108,7 +111,9 @@ object JarvesDimens {
 /** Typography scale — four sizes only, so hierarchy stays obvious and compact. */
 object JarvesTypography {
     val ScreenTitle = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, color = JarvesColors.TextPrimary)
-    val DrawerTitle = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = JarvesColors.TextPrimary)
+    val DrawerTitle = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, color = JarvesColors.TextPrimary)
+    /** 0.2.43: drawer item labels — large and bold, like Muse's sidebar. */
+    val DrawerLabel = TextStyle(fontSize = 18.sp, fontWeight = FontWeight.Bold, color = JarvesColors.TextPrimary)
     val ItemTitle = TextStyle(fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = JarvesColors.TextPrimary)
     val Body = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Normal, color = JarvesColors.TextSecondary)
     val Caption = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.Normal, color = JarvesColors.TextMuted)
