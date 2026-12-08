@@ -7,7 +7,7 @@ import com.sojibhuiya.jarves.apiproviders.MiniJson
  *
  * ```
  * {"version":1,"conversations":[
- *   {"id":"…","title":"…","createdAt":0,"updatedAt":0,
+ *   {"id":"…","title":"…","createdAt":0,"updatedAt":0,"projectId":"…" or null,
  *    "messages":[{"id":"…","text":"…","fromUser":true,"timestamp":0}]}
  * ]}
  * ```
@@ -29,6 +29,7 @@ object ConversationCodec {
     private const val KEY_TITLE = "title"
     private const val KEY_CREATED_AT = "createdAt"
     private const val KEY_UPDATED_AT = "updatedAt"
+    private const val KEY_PROJECT_ID = "projectId"
     private const val KEY_MESSAGES = "messages"
     private const val KEY_TEXT = "text"
     private const val KEY_FROM_USER = "fromUser"
@@ -44,6 +45,10 @@ object ConversationCodec {
                 KEY_TITLE to conversation.title,
                 KEY_CREATED_AT to conversation.createdAt,
                 KEY_UPDATED_AT to conversation.updatedAt,
+                // 0.2.45: null for a general chat; MiniJson writes it as `null`
+                // and decode reads it back as null, so old documents without
+                // the key decode exactly as before.
+                KEY_PROJECT_ID to conversation.projectId,
                 KEY_MESSAGES to conversation.messages.map { message ->
                     linkedMapOf<String, Any?>(
                         KEY_ID to message.id,
@@ -84,6 +89,9 @@ object ConversationCodec {
             createdAt = createdAt,
             // Survive documents written before `updatedAt` existed.
             updatedAt = if (updatedAt > 0L) updatedAt else createdAt,
+            // 0.2.45: older documents have no projectId key — they simply
+            // decode to a general chat.
+            projectId = (raw[KEY_PROJECT_ID] as? String)?.takeIf { it.isNotBlank() },
             messages = messages
         )
     }
