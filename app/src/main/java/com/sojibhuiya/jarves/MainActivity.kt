@@ -123,6 +123,10 @@ import com.sojibhuiya.jarves.system.installCrashHandler
 import com.sojibhuiya.jarves.system.readLastCrash
 import com.sojibhuiya.jarves.storage.AndroidVoiceModeStore
 import com.sojibhuiya.jarves.storage.PrefKeys
+import com.sojibhuiya.jarves.plugins.PluginRegistry
+import com.sojibhuiya.jarves.plugins.PluginRunners
+import com.sojibhuiya.jarves.plugins.SkillRegistry
+import com.sojibhuiya.jarves.ui.plugins.PluginsScreen
 import com.sojibhuiya.jarves.storage.jarvesDataStore
 import com.sojibhuiya.jarves.ui.apiproviders.ApiProvidersScreen
 import com.sojibhuiya.jarves.ui.components.JarvesBackRow
@@ -186,6 +190,25 @@ private fun AgiApp() {
     }
     var lastEndDiagnostics by remember { mutableStateOf("none") }
     var screen by remember { mutableStateOf(JarvesNavigation.HOME) }
+
+    // ---- 0.2.40: plugin + skill toggles, read from the same DataStore as the
+    // rest of the settings. Connected ids are always empty in 0.2.40 — no
+    // plugin is connected yet (Facebook/Messenger need a Page token, Shopify
+    // is BLOCKED) — so no plugin tool is ever declared until a real token
+    // exists. The toggles are still remembered, so the Plugins screen works.
+    val connectedPluginIds: Set<String> = emptySet()
+    var enabledPluginIds by remember(prefs) {
+        mutableStateOf(
+            prefs?.get(PrefKeys.PLUGIN_ENABLED_IDS).orEmpty()
+                .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        )
+    }
+    var enabledSkillIds by remember(prefs) {
+        mutableStateOf(
+            prefs?.get(PrefKeys.SKILL_ENABLED_IDS).orEmpty()
+                .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        )
+    }
 
     // ---- 0.2.7 in-app updater. The install itself is done by the system installer; this app only
     // checks GitHub Releases, downloads, verifies (SHA-256 + certificate) and hands the file over.
@@ -347,6 +370,7 @@ private fun AgiApp() {
             screen == JarvesNavigation.CHATS && selectedConversationId != null ->
                 selectedConversationId = null
             screen == JarvesNavigation.API_PROVIDERS -> screen = JarvesNavigation.SETTINGS
+            screen == JarvesNavigation.PLUGINS -> screen = JarvesNavigation.HOME
             else -> screen = JarvesNavigation.HOME
         }
     }
@@ -653,7 +677,23 @@ private fun AgiApp() {
                     pendingSources = sources.map { ChatSource(title = it.label, url = it.url) }
                 },
                 onSearchReport = { report -> scope.launch { appendSearchReport(report) } },
-                onError = { message -> scope.launch { if (engine === created) status = message } }
+                onError = { message -> scope.launch { if (engine === created) status = message } },
+                // 0.2.40: plugin tools + skills for this session. Connected ids
+                // are empty — nothing is connected yet — so enabledPluginTools
+                // is empty (built-in tools filtered out) and the session
+                // behaves exactly like 0.2.39 until a real token exists. The
+                // skill text is included only when a skill is switched on.
+                enabledPluginTools = PluginRegistry.enabledTools(enabledPluginIds, connectedPluginIds)
+                    .filter { tool -> tool.name !in PluginRegistry.builtInTools.map { it.name } },
+                enabledPluginNamesBn = PluginRegistry.allPlugins()
+                    .filter { it.id in enabledPluginIds && it.id in connectedPluginIds }
+                    .map { it.nameBn },
+                skillInstruction = SkillRegistry.skillInstructionSection(enabledSkillIds),
+                pluginState = PluginRunners.PluginState(
+                    enabledIds = enabledPluginIds,
+                    connectedIds = connectedPluginIds,
+                    shopifyDemoWanted = false
+                )
             )
             created = live
             engine = live
@@ -746,6 +786,27 @@ private fun AgiApp() {
                                 selectedConversationId = null
                                 screen = JarvesNavigation.HOME
                             }
+                        )
+                        screen == JarvesNavigation.PLUGINS -> PluginsScreen(
+                            plugins = PluginRegistry.allPlugins(),
+                            enabledIds = enabledPluginIds,
+                            onTogglePlugin = { id, checked ->
+                                val next = if (checked) enabledPluginIds + id else enabledPluginIds - id
+                                enabledPluginIds = next
+                                scope.launch {
+                                    context.jarvesDataStore.edit { it[PrefKeys.PLUGIN_ENABLED_IDS] = next.joinToString(",") }
+                                }
+                            },
+                            skills = SkillRegistry.allSkills(),
+                            enabledSkillIds = enabledSkillIds,
+                            onToggleSkill = { id, checked ->
+                                val next = if (checked) enabledSkillIds + id else enabledSkillIds - id
+                                enabledSkillIds = next
+                                scope.launch {
+                                    context.jarvesDataStore.edit { it[PrefKeys.SKILL_ENABLED_IDS] = next.joinToString(",") }
+                                }
+                            },
+                            onBack = { screen = JarvesNavigation.HOME }
                         )
                         screen == JarvesNavigation.SETTINGS -> SettingsScreen(
                             assistantName = assistantNameInput.ifBlank { assistantName },
