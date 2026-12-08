@@ -1,6 +1,7 @@
 package com.sojibhuiya.jarves.intelligence
 
 import com.sojibhuiya.jarves.apiproviders.MiniJson
+import com.sojibhuiya.jarves.plugins.PluginTool
 
 /**
  * Which search tool (if any) the Live session declares.
@@ -107,6 +108,7 @@ object LiveSessionConfig {
         append("speaks English. Quote foreign words only when they are part of a Bengali sentence. ")
         append("NEVER switch language because of background noise, a TV, music, a nearby voice, or ")
         append("any speech that is not clearly addressed to you — if the sound is unclear or is not ")
+        append("clearly addressed to you — if the sound is unclear or is not ")
         append("a request for you, stay silent. If you cannot understand the user's words, do not ")
         append("guess in another language: stay silent or ask once, in Bengali, \"একটু আবার বলবেন?\"")
     }
@@ -406,6 +408,35 @@ object LiveSessionConfig {
         browseDeclaration(nonBlocking)
     )
 
+    /**
+     * One declaration per enabled plugin tool (0.2.40). The caller must pass
+     * only tools from PluginRegistry.enabledTools — a tool no enabled and
+     * connected plugin offers must never be declared, or the model could call
+     * a plugin that is off. Parameter names come from the plugin manifest;
+     * every parameter is a string, described by its own name.
+     */
+    fun pluginDeclarations(nonBlocking: Boolean, tools: List<PluginTool>): List<Map<String, Any?>> =
+        tools.map { tool ->
+            linkedMapOf<String, Any?>(
+                "name" to tool.name,
+                "description" to tool.descriptionBn,
+                "parameters" to linkedMapOf<String, Any?>(
+                    "type" to "OBJECT",
+                    "properties" to linkedMapOf<String, Any?>(
+                        tool.parameters.associateWith { param ->
+                            linkedMapOf<String, Any?>(
+                                "type" to "STRING",
+                                "description" to param
+                            )
+                        }
+                    ),
+                    "required" to tool.parameters
+                )
+            ).also { declaration ->
+                if (nonBlocking) declaration["behavior"] = BEHAVIOR_NON_BLOCKING
+            }
+        }
+
     /** The `tools` array for a given mode; empty for [LiveSearchTool.NONE]. */
     fun toolsJson(searchTool: LiveSearchTool): List<Map<String, Any?>> = when (searchTool) {
         LiveSearchTool.NONE -> emptyList()
@@ -427,6 +458,56 @@ object LiveSessionConfig {
                     youtubeDeclarations(nonBlocking = false)
             )
         )
+    }
+
+    /**
+     * The `tools` array for a mode, plus the enabled plugin tools (0.2.40).
+     * With an empty plugin list this is exactly [toolsJson] — the 0.2.39
+     * behaviour is unchanged when no plugin is connected. In the built-in
+     * search mode plugins are never declared: that mode sends no function
+     * declarations at all, so a plugin tool could never be answered there.
+     * The caller (GeminiLiveVoice) passes PluginRegistry.enabledTools.
+     */
+    fun toolsJsonWithPlugins(
+        searchTool: LiveSearchTool,
+        enabledPluginTools: List<PluginTool>
+    ): List<Map<String, Any?>> {
+        if (enabledPluginTools.isEmpty()) return toolsJson(searchTool)
+        return when (searchTool) {
+            LiveSearchTool.NONE -> listOf(
+                linkedMapOf<String, Any?>(
+                    "functionDeclarations" to pluginDeclarations(nonBlocking = true, enabledPluginTools)
+                )
+            )
+            LiveSearchTool.GOOGLE_SEARCH_BUILT_IN -> toolsJson(searchTool)
+            LiveSearchTool.FUNCTION_NON_BLOCKING -> listOf(
+                linkedMapOf<String, Any?>(
+                    "functionDeclarations" to listOf(searchFunctionDeclaration(nonBlocking = true)) +
+                        youtubeDeclarations(nonBlocking = true) +
+                        pluginDeclarations(nonBlocking = true, enabledPluginTools)
+                )
+            )
+            LiveSearchTool.FUNCTION_BLOCKING -> listOf(
+                linkedMapOf<String, Any?>(
+                    "functionDeclarations" to listOf(searchFunctionDeclaration(nonBlocking = false)) +
+                        youtubeDeclarations(nonBlocking = false) +
+                        pluginDeclarations(nonBlocking = false, enabledPluginTools)
+                )
+            )
+        }
+    }
+
+    /**
+     * Bengali rules for the enabled plugins (0.2.40), appended to the system
+     * instruction by the caller. Empty when nothing is enabled — then the
+     * instruction is exactly the 0.2.39 one.
+     */
+    fun pluginInstructionSection(enabledPluginNamesBn: List<String>): String {
+        if (enabledPluginNamesBn.isEmpty()) return ""
+        return "PLUGINS: চালু প্লাগইন: " + enabledPluginNamesBn.joinToString(", ") +
+            "। শুধু এই প্লাগইনগুলোর টুল ডাকবে; বন্ধ বা সংযুক্ত নয় এমন প্লাগইনের টুল কখনো ডাকবে না। " +
+            "কিছু পাঠানো, পোস্ট করা বা অর্ডারের স্ট্যাটাস বদলানোর আগে ব্যবহারকারীকে জিজ্ঞেস করবে। " +
+            "কোনো প্লাগইন সংযুক্ত নয় বললে সেটা সত্যি বলবে, ভান করবে না।"
     }
 
     /**
@@ -549,9 +630,9 @@ object LiveSessionConfig {
      * the date/time refresh) **must** finish the turn, otherwise the server only accumulates it.
      *
      * API reference, BidiGenerateContentClientContent (https://ai.google.dev/api/live):
-     * "`turnComplete` — Optional. If true, indicates that the server content generation should
+     *   "`turnComplete` — Optional. If true, indicates that the server content generation should
      *  start with the currently accumulated prompt. Otherwise, the server awaits additional
-     *  messages before starting generation."
+     * messages before starting generation."
      *
      * 0.2.11 sent both of these with `turnComplete = false`, so they sat in the context and the
      * model was never prompted to speak — "the honest notice never reaches the user".
@@ -592,4 +673,3 @@ object LiveSessionConfig {
             )
         )
 }
-
