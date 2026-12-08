@@ -158,6 +158,13 @@ internal class GeminiLiveVoice(
     private val enabledPluginNamesBn: List<String> = emptyList(),
     /** Instruction text of the enabled skills (SkillRegistry), empty when none. */
     private val skillInstruction: String = "",
+    /**
+     * 0.2.45: project memory for this session — the project's earlier turns plus
+     * the talk-only-about-this-project rule, or recent shared memory for a
+     * general chat. Empty by default: sessions without history behave exactly
+     * as before.
+     */
+    private val projectContext: String = "",
     /** Enabled/connected ids + demo flag, for the plugin runners. */
     private val pluginState: PluginRunners.PluginState = PluginRunners.PluginState(),
     /**
@@ -678,7 +685,8 @@ internal class GeminiLiveVoice(
                     searchTool = searchToolMode,
                     extraInstruction = listOf(
                         LiveSessionConfig.pluginInstructionSection(enabledPluginNamesBn),
-                        skillInstruction
+                        skillInstruction,
+                        projectContext
                     ).filter { it.isNotBlank() }.joinToString("\n")
                 )
                 val setup = LiveSessionConfig.setupJson(
