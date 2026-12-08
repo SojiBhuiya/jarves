@@ -71,7 +71,10 @@ fun ChatsScreen(
     onBack: () -> Unit,
     // 0.2.45: long-press Edit / Delete on the list rows.
     onRenameConversation: ((String, String) -> Unit)? = null,
-    onDeleteConversation: ((String) -> Unit)? = null
+    onDeleteConversation: ((String) -> Unit)? = null,
+    // 0.2.46: keep talking in an old chat — from its history screen back to Home
+    // with that chat active, so the voice orb talks into the same chat.
+    onContinueChat: ((String) -> Unit)? = null
 ) {
     val selected = conversations.firstOrNull { it.id == selectedConversationId }
     Box(
@@ -93,7 +96,8 @@ fun ChatsScreen(
             ConversationDetail(
                 conversation = selected,
                 onNewChat = onNewChat,
-                onBack = onBack
+                onBack = onBack,
+                onContinueChat = onContinueChat
             )
         }
     }
@@ -284,7 +288,8 @@ private fun EmptyChats(onNewChat: () -> Unit) {
 private fun ConversationDetail(
     conversation: Conversation,
     onNewChat: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onContinueChat: ((String) -> Unit)? = null
 ) {
     val listState = rememberLazyListState()
     LaunchedEffect(conversation.id, conversation.messageCount) {
@@ -300,7 +305,7 @@ private fun ConversationDetail(
         )
         if (conversation.isEmpty) {
             Column(
-                Modifier.fillMaxSize().padding(JarvesDimens.ScreenPadding),
+                Modifier.weight(1f).fillMaxWidth().padding(JarvesDimens.ScreenPadding),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -317,7 +322,7 @@ private fun ConversationDetail(
         } else {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                     start = JarvesDimens.ScreenPadding,
                     end = JarvesDimens.ScreenPadding,
@@ -329,6 +334,24 @@ private fun ConversationDetail(
                 items(conversation.messages, key = { it.id }) { message ->
                     MessageBubble(message)
                 }
+            }
+        }
+        // 0.2.46: an old chat was history-only — there was no way to keep talking
+        // in it. This takes the chat to Home with it active, so the voice orb
+        // continues the same conversation and new turns are saved to this chat.
+        if (onContinueChat != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(
+                    horizontal = JarvesDimens.ScreenPadding,
+                    vertical = 12.dp
+                ),
+                horizontalArrangement = Arrangement.Center
+            ) {
+                CompactActionButton(
+                    icon = JarvesIcons.Mic,
+                    label = "Continue chatting",
+                    onClick = { onContinueChat(conversation.id) }
+                )
             }
         }
     }
