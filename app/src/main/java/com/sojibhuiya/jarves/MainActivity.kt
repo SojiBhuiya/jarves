@@ -97,6 +97,7 @@ import com.sojibhuiya.jarves.intelligence.MicSensitivitySettings
 import com.sojibhuiya.jarves.intelligence.VoiceSearchMode
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.chat.Project
+import com.sojibhuiya.jarves.chat.ProjectContext
 import com.sojibhuiya.jarves.storage.ApiProvidersModule
 import com.sojibhuiya.jarves.storage.ConversationModule
 import com.sojibhuiya.jarves.storage.ProjectModule
@@ -494,7 +495,7 @@ private fun AgiApp() {
         userBuffer.setLength(0)
         assistantBuffer.setLength(0)
         scope.launch {
-            val updated = conversationRepository.newConversation()
+            val updated = conversationRepository.newConversation(projectId)
             conversations = updated
             val newId = updated.firstOrNull { it.isEmpty }?.id ?: updated.firstOrNull()?.id
             activeConversationId = newId
@@ -504,6 +505,98 @@ private fun AgiApp() {
             }
             // 0.2.44: New Chat opens on Home itself, not on the Chats screen.
             screen = JarvesNavigation.HOME
+        }
+    }
+
+    /**
+     * 0.2.45: the memory this voice session starts with.
+     * Inside a project: only that project's history, plus the hard rule to talk
+     * only about this project (ask-first exception for other projects).
+     * In a general chat: recent history from everywhere — memory is one shared
+     * store, projects included. Empty when there is nothing earlier to recall.
+     */
+    fun sessionProjectContext(): String {
+        val activeId = activeConversationId ?: return ""
+        val active = conversations.firstOrNull { it.id == activeId } ?: return ""
+        val projectId = active.projectId
+        if (projectId != null) {
+            val project = projects.firstOrNull { it.id == projectId } ?: return ""
+            val projectChats = conversations.filter { it.projectId == projectId }
+            val otherNames = projects.filter { it.id != projectId }.map { it.name }
+            return ProjectContext.forProject(project.name, projectChats, activeId, otherNames)
+        }
+        return ProjectContext.forGeneral(conversations, activeId)
+    }
+
+    /**
+     * 0.2.45: rename a chat from the long-press menu. Only the title changes —
+     * the messages and the chat's place in the list are untouched, and a renamed
+     * title is never overwritten by the next message (auto-naming only applies
+     * while the title is still "New Chat").
+     */
+    fun renameConversation(conversationId: String, name: String) {
+        scope.launch {
+            conversationRepository.renameConversation(conversationId, name)?.let { conversations = it }
+        }
+    }
+
+    /** 0.2.45: delete a chat from the long-press menu (see [deleteConversationNow]). */
+    fun deleteConversation(conversationId: String) {
+        scope.launch { deleteConversationNow(conversationId) }
+    }
+
+    /**
+     * 0.2.45: the actual chat delete, shared by the single-chat menu and by
+     * project delete. The chat is removed from every project that filed it, so
+     * no project keeps a dead entry or a stale chat count. If it was the active
+     * chat, the live session stops first and the next chat becomes active —
+     * a general chat when one exists; if it was the last chat, a fresh empty
+     * one is created so Home always has somewhere to write to.
+     */
+    suspend fun deleteConversationNow(conversationId: String) {
+        if (conversationId == activeConversationId) stopLive(CloseInitiator.USER_STOP)
+        val updated = conversationRepository.deleteConversation(conversationId) ?: return
+        projects.filter { conversationId in it.conversationIds }.forEach { project ->
+            projectRepository.removeConversation(project.id, conversationId)?.let { projects = it }
+        }
+        conversations = updated
+        if (conversations.isEmpty()) {
+            conversations = conversationRepository.newConversation()
+        }
+        if (activeConversationId == conversationId) {
+            val next = conversations.firstOrNull { it.projectId == null }?.id
+                ?: conversations.firstOrNull()?.id
+            activeConversationId = next
+            selectedConversationId = next
+        } else if (selectedConversationId == conversationId) {
+            selectedConversationId = null
+        }
+    }
+
+    /**
+     * 0.2.45: rename a project from the long-press menu. Only the name changes.
+     */
+    fun renameProject(projectId: String, name: String) {
+        scope.launch {
+            projectRepository.renameProject(projectId, name)?.let { projects = it }
+        }
+    }
+
+    /**
+     * 0.2.45: deleting a project deletes the project AND all chats inside it —
+     * project chats only exist inside their project. Chats are deleted first,
+     * then the project; if the app is stopped halfway, any leftover chat still
+     * points at a deleted project and the startup repair releases it back to
+     * general chats, so nothing is silently lost.
+     */
+    fun deleteProjectWithChats(projectId: String) {
+        scope.launch {
+            val project = projects.firstOrNull { it.id == projectId } ?: return@launch
+            if (selectedProjectId == projectId) selectedProjectId = null
+            val chatIds = (project.conversationIds +
+                conversations.filter { it.projectId == projectId }.map { it.id }).distinct()
+            chatIds.forEach { chatId -> deleteConversationNow(chatId) }
+            projectRepository.deleteProject(projectId)?.let { projects = it }
         }
     }
 
@@ -526,6 +619,29 @@ private fun AgiApp() {
         conversations = list
         activeConversationId = list.firstOrNull()?.id
         projects = projectRepository.load()
+        // 0.2.45: one-time repair — chats filed in a project before `projectId`
+        // existed get it from the project's list, and chats pointing at a deleted
+        // project are released back to general chats so they never vanish.
+        val loadedProjects = projects
+        var repaired = conversationRepository.load()
+        for (project in loadedProjects) {
+            for (chatId in project.conversationIds) {
+                val chat = repaired.firstOrNull { it.id == chatId }
+                if (chat != null && chat.projectId == null) {
+                    repaired = conversationRepository.setProjectId(chatId, project.id) ?: repaired
+                }
+            }
+        }
+        for (chat in repaired) {
+            val projectId = chat.projectId
+            if (projectId != null && loadedProjects.none { it.id == projectId }) {
+                repaired = conversationRepository.setProjectId(chat.id, null) ?: repaired
+            }
+        }
+        conversations = repaired
+        if (activeConversationId != null && repaired.none { it.id == activeConversationId }) {
+            activeConversationId = repaired.firstOrNull()?.id
+        }
     }
 
     val assistantName = prefs?.get(PrefKeys.ASSISTANT_NAME).orEmpty()
@@ -735,6 +851,8 @@ private fun AgiApp() {
                     .filter { it.id in enabledPluginIds && it.id in connectedPluginIds }
                     .map { it.nameBn },
                 skillInstruction = SkillRegistry.skillInstructionSection(enabledSkillIds),
+                // 0.2.45: project memory for this session (see sessionProjectContext).
+                projectContext = sessionProjectContext(),
                 pluginState = PluginRunners.PluginState(
                     enabledIds = enabledPluginIds,
                     connectedIds = connectedPluginIds,
@@ -809,6 +927,8 @@ private fun AgiApp() {
                             selectedConversationId = id
                             activeConversationId = id
                         },
+                        onRenameConversation = { id, name -> renameConversation(id, name) },
+                        onDeleteConversation = { id -> deleteConversation(id) },
                         projects = projects,
                         selectedProjectId = selectedProjectId,
                         onSelectProject = { id -> selectedProjectId = id },
@@ -843,6 +963,8 @@ private fun AgiApp() {
                                 activeConversationId = id
                             },
                             onNewChat = { startNewChat() },
+                            onRenameConversation = { id, name -> renameConversation(id, name) },
+                            onDeleteConversation = { id -> deleteConversation(id) },
                             onBack = {
                                 selectedConversationId = null
                                 screen = JarvesNavigation.HOME
@@ -855,18 +977,17 @@ private fun AgiApp() {
                             onSelectProject = { id -> selectedProjectId = id },
                             onNewProject = { name ->
                                 scope.launch {
-                                    projectRepository.createProject(name)?.let { created ->
+                                    if (projectRepository.createProject(name) != null) {
                                         projects = projectRepository.load()
-                                        selectedProjectId = created.id
+                                        // 0.2.45: stay on the Projects list after
+                                        // creating — the new project is seen at the
+                                        // top of the list below the New Project
+                                        // button; tapping it opens it.
                                     }
                                 }
                             },
-                            onDeleteProject = { id ->
-                                scope.launch {
-                                    projectRepository.deleteProject(id)?.let { projects = it }
-                                    selectedProjectId = null
-                                }
-                            },
+                            onDeleteProject = { id -> deleteProjectWithChats(id) },
+                            onRenameProject = { id, name -> renameProject(id, name) },
                             onOpenChat = { id ->
                                 selectedConversationId = id
                                 activeConversationId = id
