@@ -1,6 +1,7 @@
 package com.sojibhuiya.jarves.ui.components
 
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -591,6 +592,7 @@ fun NavigationItem(
 
 
 /** One recent-chat row in the sidebar: icon + title, selected state like [NavigationItem]. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerChatRow(
     conversation: Conversation,
