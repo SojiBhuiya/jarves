@@ -28,37 +28,42 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.annotation.DrawableRes
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.sojibhuiya.jarves.plugins.PluginDisplay
 import com.sojibhuiya.jarves.plugins.PluginManifest
 import com.sojibhuiya.jarves.plugins.PluginStatus
 import com.sojibhuiya.jarves.plugins.SkillDefinition
 import com.sojibhuiya.jarves.plugins.SkillDisplay
+import com.sojibhuiya.jarves.plugins.iconResForPlugin
+import com.sojibhuiya.jarves.plugins.iconResForSkill
 import com.sojibhuiya.jarves.plugins.pluginDisplay
 import com.sojibhuiya.jarves.plugins.skillDisplay
-import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 
 /**
- * 0.2.41 — Plugins screen, clean English store-style list.
+ * 0.2.42 — Plugins screen, clean English store-style list.
  *
- * The list shows one short line per plugin or skill: an icon, the name,
- * one line, a status chip and a toggle. The full overview lives in the
- * detail view, opened by tapping a card. All text on this screen is
- * English. The Saree Seller skill itself still talks to customers in
+ * The list shows one short line per plugin or skill: its own brand icon,
+ * the name, one line, a status chip and a toggle. The full overview lives
+ * in the detail view, opened by tapping a card. All text on this screen
+ * is English. The Saree Seller skill itself still talks to customers in
  * Bengali — that is the skill wording, not this screen.
+ *
+ * 0.2.42: the Connect button works — it opens the Connect flow, where the
+ * user signs in to the service itself. A connection is shown only after
+ * the provider really granted it; tokens are stored as ciphertext only.
  *
  * A SEPARATE screen, opened from the main screen — NOT inside Settings.
  * The blocked Settings redesign (0.2.20) is not touched.
  *
  * The screen itself holds no state except which detail is open: the
  * caller passes the plugins, the skills and the enabled sets, and gets
- * the toggles back. Secrets (tokens) are never typed or shown here in
- * plain text — connecting a plugin is a separate step that stores
- * ciphertext only. The Connect button is disabled until that step
- * exists; it never claims a connection.
+ * the toggles back.
  */
 @Composable
 fun PluginsScreen(
@@ -68,10 +73,12 @@ fun PluginsScreen(
     skills: List<SkillDefinition>,
     enabledSkillIds: Set<String>,
     onToggleSkill: (String, Boolean) -> Unit,
+    onConnected: (Set<String>) -> Unit,
     onBack: () -> Unit
 ) {
     var selectedPlugin by remember { mutableStateOf<PluginManifest?>(null) }
     var selectedSkill by remember { mutableStateOf<SkillDefinition?>(null) }
+    var connectPlugin by remember { mutableStateOf<PluginManifest?>(null) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -122,7 +129,18 @@ fun PluginsScreen(
             plugin = plugin,
             enabled = plugin.id in enabledIds,
             onToggle = { checked -> onTogglePlugin(plugin.id, checked) },
+            onConnect = { connectPlugin = plugin },
             onDismiss = { selectedPlugin = null }
+        )
+    }
+    connectPlugin?.let { plugin ->
+        PluginConnectDialog(
+            pluginId = plugin.id,
+            onDismiss = { connectPlugin = null },
+            onConnected = { ids ->
+                onConnected(ids)
+                connectPlugin = null
+            }
         )
     }
     selectedSkill?.let { skill ->
@@ -153,7 +171,7 @@ private fun PluginRow(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconTile(icon = iconForPlugin(plugin.id), label = display.name)
+            IconTile(iconRes = iconResForPlugin(plugin.id), label = display.name)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = display.name, style = MaterialTheme.typography.titleMedium)
@@ -185,7 +203,7 @@ private fun SkillRow(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconTile(icon = JarvesIcons.Bot, label = display.name)
+            IconTile(iconRes = iconResForSkill(skill.id), label = display.name)
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = display.name, style = MaterialTheme.typography.titleMedium)
@@ -197,19 +215,29 @@ private fun SkillRow(
     }
 }
 
-/** Small rounded tile holding one monochrome icon — no brand logos. */
+/**
+ * Small rounded white tile holding one brand icon in its own colours —
+ * the Facebook logo, the Messenger logo, the Shopify logo, the Jarves
+ * logo, the Saree Seller shop mark. The tile is always white so the
+ * brand colours show true, like a store listing.
+ */
 @Composable
-private fun IconTile(icon: ImageVector, label: String) {
+private fun IconTile(
+    @DrawableRes iconRes: Int,
+    label: String,
+    size: Dp = 48.dp,
+    iconPadding: Dp = 8.dp
+) {
     Surface(
-        modifier = Modifier.size(48.dp),
+        modifier = Modifier.size(size),
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.primaryContainer
+        color = Color.White
     ) {
         Icon(
-            imageVector = icon,
+            painter = painterResource(id = iconRes),
             contentDescription = label,
-            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-            modifier = Modifier.padding(12.dp)
+            tint = Color.Unspecified,
+            modifier = Modifier.padding(iconPadding)
         )
     }
 }
@@ -246,6 +274,7 @@ private fun PluginDetailDialog(
     plugin: PluginManifest,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
+    onConnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val display: PluginDisplay = pluginDisplay(plugin)
@@ -260,6 +289,16 @@ private fun PluginDetailDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(
+                        iconRes = iconResForPlugin(plugin.id),
+                        label = display.name,
+                        size = 64.dp,
+                        iconPadding = 10.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(text = display.tagline, style = MaterialTheme.typography.bodyMedium)
+                }
                 Text(text = display.overview, style = MaterialTheme.typography.bodyMedium)
                 DetailSection(
                     heading = "Status",
@@ -289,14 +328,11 @@ private fun PluginDetailDialog(
                     Switch(checked = enabled, onCheckedChange = onToggle)
                 }
                 if (plugin.status != PluginStatus.CONNECTED) {
-                    Button(onClick = {}, enabled = false) {
+                    Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
                         Text(text = "Connect")
                     }
                     Text(
-                        text = when (plugin.status) {
-                            PluginStatus.BLOCKED -> "Connect is blocked until the store and card are ready."
-                            else -> "Add a token to connect."
-                        },
+                        text = "Sign in to the service itself — no token to paste by hand.",
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -325,6 +361,16 @@ private fun SkillDetailDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(
+                        iconRes = iconResForSkill(skill.id),
+                        label = display.name,
+                        size = 64.dp,
+                        iconPadding = 10.dp
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(text = display.tagline, style = MaterialTheme.typography.bodyMedium)
+                }
                 Text(text = display.overview, style = MaterialTheme.typography.bodyMedium)
                 Text(
                     text = "Talks to customers in Bengali.",
@@ -354,11 +400,4 @@ private fun DetailSection(heading: String, lines: List<String>) {
     }
 }
 
-/** Icon per plugin, from the app own monochrome icon set — no brand logos. */
-private fun iconForPlugin(id: String): ImageVector = when (id) {
-    "builtin" -> JarvesIcons.Blocks
-    "facebook" -> JarvesIcons.User
-    "messenger" -> JarvesIcons.MessageCircle
-    "shopify" -> JarvesIcons.Folder
-    else -> JarvesIcons.Puzzle
-}
+
