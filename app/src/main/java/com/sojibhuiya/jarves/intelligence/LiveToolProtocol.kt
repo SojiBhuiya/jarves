@@ -46,6 +46,19 @@ data class BrowseCall(
 )
 
 /**
+ * One call to a plugin tool requested by the model (0.2.40). The function
+ * name must come from PluginRegistry.enabledTools — a name no enabled and
+ * connected plugin offers is never parsed, so a disabled plugin can never
+ * be called by mistake.
+ */
+data class PluginCall(
+    val callId: String,
+    val functionName: String,
+    /** Raw arguments as the model sent them; the runner validates them. */
+    val args: Map<*, *>? = null
+)
+
+/**
  * Wire format for Design 4: parsing the model's `toolCall` and building the `toolResponse`.
  *
  * Everything here is a pure function over strings, parsed with the app's own [MiniJson] rather
@@ -128,6 +141,16 @@ object LiveToolProtocol {
                 else -> -1
             }
             BrowseCall(callId = callId, action = action, url = url, query = query, linkIndex = linkIndex)
+        }
+
+    /**
+     * Extracts every call to one plugin tool (0.2.40). The caller must pass a
+     * name from PluginRegistry.enabledTools only — parsing a name no enabled
+     * plugin offers would let the model call a tool it was never told about.
+     */
+    fun parsePluginCalls(message: String?, functionName: String): List<PluginCall> =
+        parseCalls(message, functionName) { callId, args ->
+            PluginCall(callId = callId, functionName = functionName, args = args)
         }
 
     /**
@@ -249,4 +272,3 @@ object LiveToolProtocol {
     /** Results longer than this are announced when the model goes idle instead of interrupting. */
     const val LONG_RESULT_CHARS = 700
 }
-
