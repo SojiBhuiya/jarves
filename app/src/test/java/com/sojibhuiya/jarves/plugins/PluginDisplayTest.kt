@@ -1,5 +1,6 @@
 package com.sojibhuiya.jarves.plugins
 
+import com.sojibhuiya.jarves.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,6 +57,21 @@ class PluginDisplayTest {
         val display = pluginDisplay(PluginRegistry.messengerManifest)
         assertTrue(display.overview.contains("free"))
         assertTrue(display.overview.contains("no card"))
+    }
+
+    @Test
+    fun `each plugin has its own brand icon`() {
+        val icons = PluginRegistry.allPlugins().associate { it.id to iconResForPlugin(it.id) }
+        assertEquals(R.drawable.ic_jarves_logo, icons[PluginRegistry.ID_BUILT_IN])
+        assertEquals(R.drawable.ic_facebook, icons[PluginRegistry.ID_FACEBOOK])
+        assertEquals(R.drawable.ic_messenger, icons[PluginRegistry.ID_MESSENGER])
+        assertEquals(R.drawable.ic_shopify, icons[PluginRegistry.ID_SHOPIFY])
+        assertEquals("no two plugins may share an icon", 4, icons.values.toSet().size)
+    }
+
+    @Test
+    fun `saree seller skill has its own shop icon`() {
+        assertEquals(R.drawable.ic_saree_seller, iconResForSkill("saree-seller"))
     }
 
     @Test
