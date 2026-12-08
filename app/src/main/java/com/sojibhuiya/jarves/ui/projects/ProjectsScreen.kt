@@ -3,6 +3,7 @@ package com.sojibhuiya.jarves.ui.projects
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,12 +37,15 @@ import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.chat.ConversationTitles
 import com.sojibhuiya.jarves.chat.Project
 import com.sojibhuiya.jarves.ui.components.CompactActionButton
+import com.sojibhuiya.jarves.ui.components.DeleteItemConfirmDialog
+import com.sojibhuiya.jarves.ui.components.ItemLongPressMenu
 import com.sojibhuiya.jarves.ui.components.JarvesBackRow
 import com.sojibhuiya.jarves.ui.components.JarvesCard
 import com.sojibhuiya.jarves.ui.components.JarvesIcon
 import com.sojibhuiya.jarves.ui.components.JarvesPrimaryButton
 import com.sojibhuiya.jarves.ui.components.JarvesTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesTextField
+import com.sojibhuiya.jarves.ui.components.RenameItemDialog
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
@@ -56,7 +60,9 @@ import java.util.Locale
  * projects sit in a clean list below it, newest first — creating one adds it
  * to that list, never beside the button. Opening a project shows its chats,
  * where "New Chat" starts a conversation already filed in that project.
- * Deleting a project removes only the group; its chats stay in Chats.
+ * Deleting a project deletes the project and all chats inside it — a project
+ * chat only exists inside its project. Long-press a project for Edit (rename)
+ * and Delete.
  */
 
 @Composable
@@ -67,6 +73,8 @@ fun ProjectsScreen(
     onSelectProject: (String) -> Unit,
     onNewProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
+    // 0.2.45: long-press Edit (rename) on the list rows.
+    onRenameProject: ((String, String) -> Unit)? = null,
     onOpenChat: (String) -> Unit,
     onNewChatInProject: () -> Unit,
     onBack: () -> Unit,
@@ -75,6 +83,10 @@ fun ProjectsScreen(
 ) {
 
     val selected = projects.firstOrNull { it.id == selectedProjectId }
+
+    // 0.2.45: deleting a project deletes the project AND all chats inside it,
+    // so Delete always asks first — from the list long-press or the detail screen.
+    var deleteConfirmProject by remember { mutableStateOf<Project?>(null) }
 
     Box(
         Modifier
@@ -87,6 +99,8 @@ fun ProjectsScreen(
             ProjectList(
                 projects = projects,
                 onSelectProject = onSelectProject,
+                onRenameProject = onRenameProject,
+                onDeleteProject = { deleteConfirmProject = it },
                 onBack = onBack,
                 onCreateClick = { onCreateDialogChange(true) }
             )
@@ -94,15 +108,29 @@ fun ProjectsScreen(
         } else {
             ProjectDetail(
                 project = selected,
-                conversations = conversations.filter { it.id in selected.conversationIds },
+                conversations = conversations.filter { it.projectId == selected.id },
                 onOpenChat = onOpenChat,
                 onNewChatInProject = onNewChatInProject,
-                onDeleteProject = { onDeleteProject(selected.id) },
+                onDeleteProject = { deleteConfirmProject = selected },
                 onBack = onBack
             )
 
         }
 
+    }
+
+    deleteConfirmProject?.let { project ->
+        val chatsLine = when (project.chatCount) {
+            0 -> "This project has no chats."
+            1 -> "This project has 1 chat."
+            else -> "This project has ${project.chatCount} chats."
+        }
+        DeleteItemConfirmDialog(
+            dialogTitle = "Delete this project?",
+            message = "$chatsLine The project and all its chats will be deleted. This cannot be undone.",
+            onDismiss = { deleteConfirmProject = null },
+            onConfirm = { onDeleteProject(project.id); deleteConfirmProject = null }
+        )
     }
 
     if (createDialogOpen) {
@@ -160,6 +188,8 @@ private fun ProjectsHeader(
 private fun ProjectList(
     projects: List<Project>,
     onSelectProject: (String) -> Unit,
+    onRenameProject: ((String, String) -> Unit)? = null,
+    onDeleteProject: ((Project) -> Unit)? = null,
     onBack: () -> Unit,
     onCreateClick: () -> Unit
 ) {
@@ -218,7 +248,12 @@ private fun ProjectList(
             ) {
 
                 items(projects, key = { it.id }) { project ->
-                    ProjectRow(project = project, onClick = { onSelectProject(project.id) })
+                    ProjectRow(
+                        project = project,
+                        onClick = { onSelectProject(project.id) },
+                        onRename = onRenameProject,
+                        onDelete = onDeleteProject?.let { delete -> { delete(project) } }
+                    )
                 }
 
             }
@@ -231,7 +266,12 @@ private fun ProjectList(
 
 
 @Composable
-private fun ProjectRow(project: Project, onClick: () -> Unit) {
+private fun ProjectRow(
+    project: Project,
+    onClick: () -> Unit,
+    onRename: ((String, String) -> Unit)? = null,
+    onDelete: (() -> Unit)? = null
+) {
 
     val subtitle = when (project.chatCount) {
         0 -> "No chats yet"
@@ -239,43 +279,72 @@ private fun ProjectRow(project: Project, onClick: () -> Unit) {
         else -> "${project.chatCount} chats"
     }
 
-    JarvesCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClickLabel = project.name, onClick = onClick)
-                .heightIn(min = 60.dp)
-                .padding(horizontal = JarvesDimens.CardPadding, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    // 0.2.45: long-press opens the Edit / Delete menu. Delete asks first (the
+    // confirm dialog at the ProjectsScreen level) and removes the project and
+    // all chats inside it.
+    var menuExpanded by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    val hasMenu = onRename != null || onDelete != null
 
-            JarvesIcon(JarvesIcons.Folder, contentDescription = null, size = JarvesDimens.IconSmall)
+    Box(Modifier.fillMaxWidth()) {
+        JarvesCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = if (hasMenu) ({ menuExpanded = true }) else null,
+                        onClickLabel = project.name
+                    )
+                    .heightIn(min = 60.dp)
+                    .padding(horizontal = JarvesDimens.CardPadding, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
 
-            Spacer(Modifier.width(10.dp))
+                JarvesIcon(JarvesIcons.Folder, contentDescription = null, size = JarvesDimens.IconSmall)
 
-            Column(Modifier.weight(1f)) {
+                Spacer(Modifier.width(10.dp))
 
-                Text(
-                    text = project.name,
-                    color = JarvesColors.TextPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(Modifier.weight(1f)) {
 
-                Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = project.name,
+                        color = JarvesColors.TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
 
-                Text(text = subtitle, color = JarvesColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
+
+                    Text(text = subtitle, color = JarvesColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                JarvesIcon(JarvesIcons.ChevronRight, contentDescription = null, tint = JarvesColors.IconMuted, size = 16.dp)
 
             }
 
-            Spacer(Modifier.width(8.dp))
-
-            JarvesIcon(JarvesIcons.ChevronRight, contentDescription = null, tint = JarvesColors.IconMuted, size = 16.dp)
-
         }
-
+        if (hasMenu) {
+            ItemLongPressMenu(
+                expanded = menuExpanded,
+                onDismiss = { menuExpanded = false },
+                onEdit = { menuExpanded = false; renameOpen = true },
+                onDelete = { menuExpanded = false; onDelete?.invoke() }
+            )
+        }
+    }
+    if (renameOpen && onRename != null) {
+        RenameItemDialog(
+            dialogTitle = "Rename project",
+            currentName = project.name,
+            onDismiss = { renameOpen = false },
+            onSave = { name -> renameOpen = false; onRename(project.id, name) }
+        )
     }
 
 }
@@ -291,7 +360,6 @@ private fun ProjectDetail(
     onBack: () -> Unit
 ) {
 
-    var deleteConfirmOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
 
@@ -352,34 +420,10 @@ private fun ProjectDetail(
             JarvesTextAction(
                 text = "Delete project",
                 color = JarvesColors.Danger,
-                onClick = { deleteConfirmOpen = true }
+                onClick = onDeleteProject
             )
 
         }
-
-    }
-
-    if (deleteConfirmOpen) {
-        AlertDialog(
-            onDismissRequest = { deleteConfirmOpen = false },
-            title = { Text("Delete this project?", color = JarvesColors.TextPrimary) },
-            text = {
-                Text(
-                    "Only the project is deleted — its chats stay in Chats.",
-                    color = JarvesColors.TextSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { deleteConfirmOpen = false; onDeleteProject() }) {
-                    Text("Delete", color = JarvesColors.Danger)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteConfirmOpen = false }) {
-                    Text("Cancel", color = JarvesColors.TextSecondary)
-                }
-            }
-        )
 
     }
 
