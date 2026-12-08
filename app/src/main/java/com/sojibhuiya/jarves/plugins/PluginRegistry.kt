@@ -4,10 +4,16 @@ package com.sojibhuiya.jarves.plugins
  * 0.2.40 — Plugin registry.
  *
  * The single rule that matters: a plugin tool is offered to Gemini Live
- * ONLY when its plugin is enabled AND its status is CONNECTED. A plugin
- * that is disabled, not connected, or blocked contributes no tools at all —
- * the model never learns the tool name, so it can never call it by mistake
- * and Jarves can never claim a result it did not earn.
+ * ONLY when its plugin is enabled AND connected right now. A plugin that
+ * is disabled, not connected, or blocked contributes no tools at all — the
+ * model never learns the tool name, so it can never call it by mistake and
+ * Jarves can never claim a result it did not earn.
+ *
+ * The manifest status is the INITIAL state only (Facebook/Messenger start
+ * NOT_CONNECTED, Shopify starts BLOCKED). Whether a plugin is connected
+ * right now is runtime state, passed in as `connectedIds` — a token and a
+ * successful test call move it to CONNECTED. BLOCKED is different: a blocked
+ * plugin can never offer tools in this version, even if it is enabled.
  *
  * The 5 built-in tools (search_web, search_videos, play_video,
  * control_playback, browse) stay as the built-in plugin: they are always
@@ -152,7 +158,10 @@ object PluginRegistry {
      * The tools Gemini Live may be told about.
      *
      * @param enabledIds plugin ids the user switched on in the Plugins screen.
-     * @param connectedIds plugin ids whose status is CONNECTED right now.
+     * @param connectedIds plugin ids that are CONNECTED right now (a token was
+     *   supplied and a test call succeeded). The manifest status is only the
+     *   initial state, so it is NOT checked here — except BLOCKED: a blocked
+     *   plugin can never be connected in this version.
      *
      * Built-in tools are always included. A new plugin contributes its tools
      * only when it is BOTH enabled and connected. Disabled, not-connected and
@@ -162,7 +171,7 @@ object PluginRegistry {
         val tools = builtInTools.toMutableList()
         for (manifest in listOf(facebookManifest, messengerManifest, shopifyManifest)) {
             if (manifest.id in enabledIds && manifest.id in connectedIds &&
-                manifest.status == PluginStatus.CONNECTED
+                manifest.status != PluginStatus.BLOCKED
             ) {
                 tools += manifest.tools
             }
@@ -170,7 +179,7 @@ object PluginRegistry {
         return tools
     }
 
-    /** True when every enabled tool name in [tools] belongs to an enabled plugin. */
+    /** True when every tool name in [tools] belongs to an enabled plugin. */
     fun toolsAreFromEnabledPlugins(
         tools: List<PluginTool>,
         enabledIds: Set<String>
