@@ -32,4 +32,21 @@ object PrefKeys {
 
     /** Serialized chat conversations (own key — no existing preference is migrated or rewritten). */
     val CONVERSATIONS_JSON = stringPreferencesKey("conversations_json")
+
+    // ---- 0.2.40: plugin system. Tokens are ciphertext only, like the keys above. ----
+
+    /** Plugin ids the user switched on, comma-separated — e.g. "facebook,messenger". */
+    val PLUGIN_ENABLED_IDS = stringPreferencesKey("plugin_enabled_ids")
+
+    /** Skill ids the user switched on, comma-separated — e.g. "saree-seller". */
+    val SKILL_ENABLED_IDS = stringPreferencesKey("skill_enabled_ids")
+
+    /** Facebook Page access token, AES-GCM ciphertext — never stored or logged in plain text. */
+    val FACEBOOK_PAGE_TOKEN_ENCRYPTED = stringPreferencesKey("facebook_page_token_encrypted")
+
+    /** Shopify access token, AES-GCM ciphertext — never stored or logged in plain text. */
+    val SHOPIFY_TOKEN_ENCRYPTED = stringPreferencesKey("shopify_token_encrypted")
+
+    /** Shopify store address, e.g. "my-shop.myshopify.com" — no order data, no secret. */
+    val SHOPIFY_STORE_URL = stringPreferencesKey("shopify_store_url")
 }
