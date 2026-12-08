@@ -1,0 +1,73 @@
+package com.sojibhuiya.jarves.plugins
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 0.2.41 — the Plugins screen is English: short cards, detail on tap. */
+class PluginDisplayTest {
+
+    private fun hasNoBengali(text: String): Boolean =
+        text.none { it.code in 0x0980..0x09FF }
+
+    @Test
+    fun `every plugin card is English and short`() {
+        for (manifest in PluginRegistry.allPlugins()) {
+            val display = pluginDisplay(manifest)
+            assertTrue("name of ${manifest.id} must be English", hasNoBengali(display.name))
+            assertTrue("tagline of ${manifest.id} must be English", hasNoBengali(display.tagline))
+            assertTrue("tagline of ${manifest.id} must be one short line", display.tagline.length <= 40)
+            assertTrue("overview of ${manifest.id} must be English", hasNoBengali(display.overview))
+            assertTrue("status of ${manifest.id} must be English", hasNoBengali(display.statusLabel))
+            assertTrue("reason of ${manifest.id} must be English", hasNoBengali(display.statusReason))
+            for (line in display.permissions + display.needs) {
+                assertTrue("detail line of ${manifest.id} must be English", hasNoBengali(line))
+            }
+        }
+    }
+
+    @Test
+    fun `status chips are English`() {
+        assertEquals("Connected", statusLabel(PluginStatus.CONNECTED))
+        assertEquals("Not connected", statusLabel(PluginStatus.NOT_CONNECTED))
+        assertEquals("Blocked", statusLabel(PluginStatus.BLOCKED))
+    }
+
+    @Test
+    fun `statuses are unchanged by the redesign`() {
+        assertEquals("Not connected", pluginDisplay(PluginRegistry.facebookManifest).statusLabel)
+        assertEquals("Not connected", pluginDisplay(PluginRegistry.messengerManifest).statusLabel)
+        assertEquals("Blocked", pluginDisplay(PluginRegistry.shopifyManifest).statusLabel)
+        assertEquals("Connected", pluginDisplay(PluginRegistry.builtInManifest).statusLabel)
+    }
+
+    @Test
+    fun `shopify demo note stays English and says it is not a real order`() {
+        val display = pluginDisplay(PluginRegistry.shopifyManifest)
+        assertTrue(display.demoNote != null)
+        assertTrue(display.demoNote!!.contains("Demo"))
+        assertTrue(display.demoNote!!.contains("not a real order"))
+        assertTrue(hasNoBengali(display.demoNote!!))
+    }
+
+    @Test
+    fun `messenger detail says replies are free and need no card`() {
+        val display = pluginDisplay(PluginRegistry.messengerManifest)
+        assertTrue(display.overview.contains("free"))
+        assertTrue(display.overview.contains("no card"))
+    }
+
+    @Test
+    fun `saree seller skill is shown in English but still talks Bengali`() {
+        val skill = SkillRegistry.allSkills().first { it.id == "saree-seller" }
+        val display = skillDisplay(skill)
+        assertEquals("Saree Seller", display.name)
+        assertTrue(hasNoBengali(display.name))
+        assertTrue(hasNoBengali(display.tagline))
+        assertTrue(display.overview.contains("Bengali"))
+        // The skill itself is unchanged: its instructions stay Bengali.
+        assertTrue(skill.instructions.contains("শাড়ি"))
+        assertFalse(display.overview.contains("___"))
+    }
+}
