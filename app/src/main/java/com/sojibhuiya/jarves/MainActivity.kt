@@ -399,8 +399,16 @@ private fun AgiApp() {
     ) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
-            screen == JarvesNavigation.CHATS && selectedConversationId != null ->
+            screen == JarvesNavigation.CHATS && selectedConversationId != null -> {
+                // 0.2.46: back from a chat inside a project returns to that
+                // project's chat list — a general chat just closes to the list.
+                val projectId = projectIdOfOpenChat(conversations, selectedConversationId)
                 selectedConversationId = null
+                if (projectId != null) {
+                    selectedProjectId = projectId
+                    screen = JarvesNavigation.PROJECTS
+                }
+            }
             screen == JarvesNavigation.PROJECTS && selectedProjectId != null ->
                 selectedProjectId = null
             screen == JarvesNavigation.API_PROVIDERS -> screen = JarvesNavigation.SETTINGS
@@ -506,6 +514,22 @@ private fun AgiApp() {
             // 0.2.44: New Chat opens on Home itself, not on the Chats screen.
             screen = JarvesNavigation.HOME
         }
+    }
+
+    /**
+     * 0.2.46: continue an old chat — from its history screen back to Home with
+     * that chat active, so the voice orb talks into the same conversation and
+     * new turns are saved there (see flushTranscript). Any live session for a
+     * different chat stops first, like New Chat. The project memory rule still
+     * applies: sessionProjectContext() reads the active chat's project.
+     */
+    fun continueChat(conversationId: String) {
+        stopLive(CloseInitiator.NEW_CHAT)
+        userBuffer.setLength(0)
+        assistantBuffer.setLength(0)
+        activeConversationId = conversationId
+        selectedConversationId = conversationId
+        screen = JarvesNavigation.HOME
     }
 
     /**
@@ -965,9 +989,19 @@ private fun AgiApp() {
                             onNewChat = { startNewChat() },
                             onRenameConversation = { id, name -> renameConversation(id, name) },
                             onDeleteConversation = { id -> deleteConversation(id) },
+                            // 0.2.46: continue an old chat from its history screen.
+                            onContinueChat = { id -> continueChat(id) },
                             onBack = {
+                                // 0.2.46: back from a chat inside a project returns
+                                // to that project's chat list, not straight to Home.
+                                val projectId = projectIdOfOpenChat(conversations, selectedConversationId)
                                 selectedConversationId = null
-                                screen = JarvesNavigation.HOME
+                                if (projectId != null) {
+                                    selectedProjectId = projectId
+                                    screen = JarvesNavigation.PROJECTS
+                                } else {
+                                    screen = JarvesNavigation.HOME
+                                }
                             }
                         )
                         screen == JarvesNavigation.PROJECTS -> ProjectsScreen(
@@ -988,6 +1022,10 @@ private fun AgiApp() {
                             },
                             onDeleteProject = { id -> deleteProjectWithChats(id) },
                             onRenameProject = { id, name -> renameProject(id, name) },
+                            // 0.2.46: chats inside a project get the same long-press
+                            // Edit / Delete as general chats.
+                            onRenameConversation = { id, name -> renameConversation(id, name) },
+                            onDeleteConversation = { id -> deleteConversation(id) },
                             onOpenChat = { id ->
                                 selectedConversationId = id
                                 activeConversationId = id
@@ -1919,3 +1957,15 @@ private fun LiveVoiceRow(
         }
     }
 }
+
+/**
+ * 0.2.46: Back from an open chat — the project the open chat belongs to, if any.
+ * Back returns to that project's chat list; a general chat (or no open chat)
+ * has no project, so Back goes Home (in-app back) or just closes the chat
+ * (system back). Kept as a pure top-level function so it is unit-testable.
+ */
+internal fun projectIdOfOpenChat(
+    conversations: List<Conversation>,
+    conversationId: String?
+): String? =
+    conversationId?.let { id -> conversations.firstOrNull { it.id == id }?.projectId }
