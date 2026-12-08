@@ -1,70 +1,131 @@
 package com.sojibhuiya.jarves.ui.components
 
+
 import androidx.compose.foundation.background
+
 import androidx.compose.foundation.text.selection.SelectionContainer
+
 import androidx.compose.foundation.border
+
 import androidx.compose.foundation.clickable
+
 import androidx.compose.foundation.layout.Arrangement
+
 import androidx.compose.foundation.layout.Box
+
 import androidx.compose.foundation.layout.Column
+
 import androidx.compose.foundation.layout.ColumnScope
+
 import androidx.compose.foundation.layout.Row
+
 import androidx.compose.foundation.layout.Spacer
+
 import androidx.compose.foundation.layout.fillMaxHeight
+
 import androidx.compose.foundation.layout.fillMaxWidth
+
 import androidx.compose.foundation.layout.height
+
 import androidx.compose.foundation.layout.heightIn
+
 import androidx.compose.foundation.layout.navigationBarsPadding
+
 import androidx.compose.foundation.layout.padding
+
 import androidx.compose.foundation.layout.size
+
 import androidx.compose.foundation.layout.statusBarsPadding
+
 import androidx.compose.foundation.layout.width
+
 import androidx.compose.foundation.rememberScrollState
+
 import androidx.compose.foundation.LocalIndication
+
 import androidx.compose.foundation.interaction.MutableInteractionSource
+
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+
 import androidx.compose.foundation.shape.CircleShape
+
 import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.material3.Icon
+
 import androidx.compose.material3.ModalDrawerSheet
+
 import androidx.compose.material3.OutlinedTextField
+
 import androidx.compose.material3.OutlinedTextFieldDefaults
+
 import androidx.compose.material3.Switch
+
 import androidx.compose.material3.SwitchDefaults
+
 import androidx.compose.material3.Text
+
 import androidx.compose.material3.TextButton
+
 import androidx.compose.runtime.Composable
+
 import androidx.compose.runtime.getValue
+
 import androidx.compose.runtime.mutableStateOf
+
 import androidx.compose.runtime.remember
+
 import androidx.compose.runtime.setValue
+
 import androidx.compose.ui.Alignment
+
 import androidx.compose.ui.Modifier
+
 import androidx.compose.ui.draw.clip
+
 import androidx.compose.ui.graphics.Color
+
 import androidx.compose.ui.graphics.vector.ImageVector
+
 import androidx.compose.ui.semantics.contentDescription
+
 import androidx.compose.ui.semantics.semantics
+
 import androidx.compose.ui.text.font.FontWeight
+
 import androidx.compose.ui.text.input.VisualTransformation
+
 import androidx.compose.ui.text.style.TextOverflow
+
 import androidx.compose.ui.unit.dp
+
 import androidx.compose.ui.unit.sp
+
 import com.sojibhuiya.jarves.chat.Conversation
+
 import com.sojibhuiya.jarves.chat.ConversationTitles
+
 import com.sojibhuiya.jarves.chat.Project
+
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
+
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
+
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
+
 import com.sojibhuiya.jarves.ui.theme.JarvesTypography
+
 
 /**
  * Shared building blocks. Screens compose these instead of restyling primitives, which keeps
  * spacing, radii, type scale and the monochrome icon language identical everywhere.
  */
 
+
 // ---------------------------------------------------------------------------- icons
+
 
 /** The only way icons should be drawn: one colour, one size scale, optional description. */
 @Composable
@@ -75,13 +136,16 @@ fun JarvesIcon(
     tint: Color = JarvesColors.IconDefault,
     size: androidx.compose.ui.unit.Dp = JarvesDimens.IconSize
 ) {
+
     Icon(
         imageVector = imageVector,
         contentDescription = contentDescription,
         tint = tint,
         modifier = modifier.size(size)
     )
+
 }
+
 
 /**
  * Icon-only action: a perfectly circular surface (never a rounded rectangle) with the glyph
@@ -133,6 +197,7 @@ fun JarvesIconButton(
     }
 }
 
+
 /** Icon + short label on one button surface (e.g. Settings' Edit action). */
 @Composable
 fun JarvesIconTextAction(
@@ -158,7 +223,9 @@ fun JarvesIconTextAction(
     }
 }
 
+
 // ---------------------------------------------------------------------------- surfaces
+
 
 /** Card/row surface: slightly lighter than the background, 1 dp subtle border, no shadow. */
 @Composable
@@ -173,10 +240,12 @@ fun JarvesCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.(
     )
 }
 
+
 /** Small uppercase group heading used above each section (the original Settings label). */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) =
     JarvesSectionHeader(text = text, modifier = modifier)
+
 
 /** Small uppercase group heading used above each section. */
 @Composable
@@ -187,6 +256,7 @@ fun JarvesSectionHeader(text: String, modifier: Modifier = Modifier) {
         modifier = modifier
     )
 }
+
 
 /** 1 dp divider in the shared border colour. */
 @Composable
@@ -199,7 +269,9 @@ fun JarvesDivider(modifier: Modifier = Modifier) {
     )
 }
 
+
 // ---------------------------------------------------------------------------- actions
+
 
 /**
  * Compact back affordance: the arrow glyph alone (no text label) on the same surface as every
@@ -217,6 +289,7 @@ fun JarvesBackRow(onBack: () -> Unit, modifier: Modifier = Modifier) {
         size = JarvesDimens.IconLarge
     )
 }
+
 
 /**
  * Compact header action (e.g. "+ Add"): small icon + short label, outlined, understated.
@@ -244,6 +317,7 @@ fun CompactActionButton(
         Text(label, style = JarvesTypography.ItemTitle, fontSize = 13.sp)
     }
 }
+
 
 /** Compact labelled action on its own small surface (Save, Cancel, Show/Hide, Edit). */
 @Composable
@@ -276,6 +350,7 @@ fun JarvesTextAction(
     }
 }
 
+
 /**
  * Primary action: its own subtle surface with a faint accent border and accent label — clearly
  * more prominent than a secondary action, but never a bright filled block.
@@ -305,6 +380,7 @@ fun JarvesPrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = 
     }
 }
 
+
 /** Secondary action: same surface language, neutral border and quieter label. */
 @Composable
 fun JarvesSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -321,6 +397,7 @@ fun JarvesSecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier 
         Text(text, color = JarvesColors.TextSecondary, fontSize = 13.sp)
     }
 }
+
 
 /** Provider enable/disable control: quiet track, accent thumb only while enabled. */
 @Composable
@@ -345,7 +422,9 @@ fun CompactSwitch(
     )
 }
 
+
 // ---------------------------------------------------------------------------- inputs
+
 
 /** Shared field colours so every input in the app looks identical. */
 @Composable
@@ -368,6 +447,7 @@ fun jarvesFieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedSupportingTextColor = JarvesColors.TextMuted,
     errorSupportingTextColor = JarvesColors.Danger
 )
+
 
 /** Compact single-line text field used by every form in the app. */
 @Composable
@@ -406,6 +486,7 @@ fun JarvesTextField(
         }
     }
 }
+
 
 /**
  * Inline status/error line.
@@ -449,7 +530,9 @@ fun JarvesStatusLine(
     }
 }
 
+
 // ---------------------------------------------------------------------------- navigation
+
 
 /**
  * One drawer row. Monochrome icon, label, selected state shown with a soft accent background
@@ -498,6 +581,7 @@ fun NavigationItem(
     }
 }
 
+
 /** One recent-chat row in the sidebar: icon + title, selected state like [NavigationItem]. */
 @Composable
 private fun DrawerChatRow(
@@ -534,56 +618,19 @@ private fun DrawerChatRow(
     }
 }
 
-/** One project row in the sidebar: folder icon + name + chat count. */
-@Composable
-private fun DrawerProjectRow(
-    project: Project,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
-            .background(if (selected) JarvesColors.AccentSoft else Color.Transparent)
-            .clickable(onClickLabel = project.name, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        JarvesIcon(
-            imageVector = JarvesIcons.Folder,
-            contentDescription = null,
-            tint = if (selected) JarvesColors.Accent else JarvesColors.IconMuted,
-            size = 20.dp
-        )
-        Spacer(Modifier.width(14.dp))
-        Text(
-            text = project.name,
-            style = JarvesTypography.ItemTitle,
-            fontSize = 15.sp,
-            color = if (selected) JarvesColors.Accent else JarvesColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        if (project.chatCount > 0) {
-            Text(
-                text = "${project.chatCount}",
-                style = JarvesTypography.Caption,
-                color = JarvesColors.TextMuted
-            )
-        }
-    }
-}
 
 /**
  * The app navigation drawer — the Claude / ChatGPT-style sidebar, in the established Jarves
  * dark theme: brand at the top, a prominent New Chat action, the destinations, then the
- * recent-chats list and the Projects list, with Settings pinned to the very bottom above a
+ * recent-chats list, with Settings pinned to the very bottom above a
  * subtle divider so it can never scroll away.
  *
- * The sidebar extras (New Chat, chats, projects) are optional — older callers that only pass
+ * 0.2.45: projects live INSIDE the Projects screen — the drawer holds a single
+ * "Projects" entry that opens it. The project arguments below are kept for the
+ * existing caller; the drawer no longer lists projects inline and never creates
+ * them, so a new project can never appear beside or below a "New Project" row.
+ *
+ * The sidebar extras (New Chat, chats) are optional — older callers that only pass
  * the four navigation arguments keep compiling and get the plain drawer.
  */
 @Composable
@@ -601,8 +648,10 @@ fun NavigationDrawer(
     onSelectProject: ((String) -> Unit)? = null,
     onNewProject: (() -> Unit)? = null
 ) {
+
     // 0.2.44: whether the drawer shows every recent chat or only the first few.
     var showAllRecentChats by remember { mutableStateOf(false) }
+
     ModalDrawerSheet(
         drawerContainerColor = JarvesColors.Background,
         drawerContentColor = JarvesColors.TextPrimary,
@@ -611,7 +660,9 @@ fun NavigationDrawer(
             .width(JarvesDimens.DrawerWidth)
             .fillMaxHeight()
     ) {
+
         Column(Modifier.fillMaxHeight().statusBarsPadding().navigationBarsPadding()) {
+
             // ---- Header: only the saved Assistant Name (reactive DataStore value)
             Row(
                 modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 10.dp),
@@ -641,6 +692,7 @@ fun NavigationDrawer(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(JarvesDimens.DrawerRowGap)
             ) {
+
                 // ---- New Chat, first and prominent — like Claude / ChatGPT's sidebar.
                 if (onNewChat != null) {
                     Row(
@@ -679,11 +731,25 @@ fun NavigationDrawer(
                     selected = currentRoute == JarvesNavigation.CHATS,
                     onClick = { onNavigate(JarvesNavigation.CHATS) }
                 )
+
                 NavigationItem(
                     icon = JarvesIcons.Puzzle,
                     label = "Plugins",
                     selected = currentRoute == JarvesNavigation.PLUGINS,
                     onClick = { onNavigate(JarvesNavigation.PLUGINS) }
+                )
+
+                // ---- Projects: one entry that opens the dedicated Projects screen.
+                // 0.2.45: projects live INSIDE the Projects screen — the New Project
+                // button is at the top there and the projects sit in a clean list
+                // below it. The drawer never lists projects inline and never
+                // creates them, so a new project can never appear beside or
+                // below a "New Project" row here.
+                NavigationItem(
+                    icon = JarvesIcons.Folder,
+                    label = "Projects",
+                    selected = currentRoute == JarvesNavigation.PROJECTS,
+                    onClick = { onNavigate(JarvesNavigation.PROJECTS) }
                 )
 
                 // ---- Recent chats: the side list, newest first — tapping one opens it.
@@ -716,36 +782,6 @@ fun NavigationDrawer(
                     }
                 }
 
-                // ---- Projects: named groups of chats, with a New Project action.
-                if (onNewProject != null || projects.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    JarvesSectionHeader(
-                        text = "Projects",
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    projects.forEach { project ->
-                        DrawerProjectRow(
-                            project = project,
-                            selected = project.id == selectedProjectId,
-                            onClick = {
-                                onSelectProject?.invoke(project.id)
-                                onNavigate(JarvesNavigation.PROJECTS)
-                            }
-                        )
-                    }
-                    if (onNewProject != null) {
-                        NavigationItem(
-                            icon = JarvesIcons.Add,
-                            label = "New Project",
-                            selected = false,
-                            onClick = {
-                                onNewProject()
-                                onNavigate(JarvesNavigation.PROJECTS)
-                            }
-                        )
-                    }
-                }
             }
 
             // ---- Settings, permanently anchored to the bottom
@@ -765,6 +801,7 @@ fun NavigationDrawer(
         }
     }
 }
+
 
 /**
  * 0.2.44: the "See All" row under the first [RECENT_CHATS_LIMIT] recent chats.
@@ -809,6 +846,7 @@ private fun DrawerSeeAllRow(
     }
 }
 
+
 /** Route constants shared by the drawer and the content host. */
 object JarvesNavigation {
     const val HOME = "home"
@@ -821,7 +859,9 @@ object JarvesNavigation {
     const val PROJECTS = "projects"
 }
 
+
 // ---------------------------------------------------------------------------- compatibility
+
 
 /**
  * Thin aliases kept so screens written against the earlier component names keep compiling.
@@ -831,6 +871,7 @@ object JarvesNavigation {
 @Composable
 fun CompactAddButton(onClick: () -> Unit, label: String = "Add", modifier: Modifier = Modifier) =
     CompactActionButton(icon = JarvesIcons.Add, label = label, onClick = onClick, modifier = modifier)
+
 
 @Composable
 fun IconAction(
