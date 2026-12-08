@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 0.2.42: the Messenger logo — a speech bubble with the lightning bolt
+         cut out. Path is the Simple Icons Messenger mark (CC0). The bolt is
+         a hole, so it shows the white tile behind it. Filled with the
+         Messenger gradient: blue to purple to pink. -->
+    <path
+        android:pathData="M0.001,11.639C0.001,4.949,5.241,0,12.001,0S24,4.95,24,11.639c0,6.689-5.24,11.638-12,11.638c-1.21,0-2.38,-0.16-3.47,-0.46a0.96,0.96,0,0,0-0.64,0.05l-2.39,1.05a0.96,0.96,0,0,1-1.35,-0.85l-0.07,-2.14a0.97,0.97,0,0,0-0.32,-0.68A11.39,11.39,0,0,1,0.002,11.64zM8.32,9.45l-3.52,5.6c-0.35,0.53,0.32,1.139,0.82,0.75l3.79,-2.87c0.26,-0.2,0.6,-0.2,0.87,0l2.8,2.1c0.84,0.63,2.04,0.4,2.6,-0.48l3.52,-5.6c-0.35,-0.53-0.32,-1.13-0.82,-0.75l-3.79,2.87c-0.25,0.2-0.6,0.2-0.86,0l-2.8,-2.1a1.8,1.8,0,0,0-2.61,0.48z">
+        <gradient
+            android:type="linear"
+            android:startX="0"
+            android:startY="0"
+            android:endX="24"
+            android:endY="24"
+            android:startColor="#0099FF"
+            android:centerColor="#A033FF"
+            android:endColor="#FF5280" />
+    </path>
+</vector>
