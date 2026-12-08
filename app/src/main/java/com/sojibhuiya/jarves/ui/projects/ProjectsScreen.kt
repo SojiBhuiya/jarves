@@ -3,7 +3,6 @@ package com.sojibhuiya.jarves.ui.projects
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,6 +75,10 @@ fun ProjectsScreen(
     onDeleteProject: (String) -> Unit,
     // 0.2.45: long-press Edit (rename) on the list rows.
     onRenameProject: ((String, String) -> Unit)? = null,
+    // 0.2.46: long-press Edit / Delete on the chats inside a project — the same
+    // menu as general chats, not a bare tap-only row.
+    onRenameConversation: ((String, String) -> Unit)? = null,
+    onDeleteConversation: ((String) -> Unit)? = null,
     onOpenChat: (String) -> Unit,
     onNewChatInProject: () -> Unit,
     onBack: () -> Unit,
@@ -111,6 +114,8 @@ fun ProjectsScreen(
                 project = selected,
                 conversations = conversations.filter { it.projectId == selected.id },
                 onOpenChat = onOpenChat,
+                onRenameConversation = onRenameConversation,
+                onDeleteConversation = onDeleteConversation,
                 onNewChatInProject = onNewChatInProject,
                 onDeleteProject = { deleteConfirmProject = selected },
                 onBack = onBack
@@ -357,6 +362,8 @@ private fun ProjectDetail(
     project: Project,
     conversations: List<Conversation>,
     onOpenChat: (String) -> Unit,
+    onRenameConversation: ((String, String) -> Unit)? = null,
+    onDeleteConversation: ((String) -> Unit)? = null,
     onNewChatInProject: () -> Unit,
     onDeleteProject: () -> Unit,
     onBack: () -> Unit
@@ -407,7 +414,12 @@ private fun ProjectDetail(
             ) {
 
                 items(conversations, key = { it.id }) { conversation ->
-                    ProjectChatRow(conversation = conversation, onClick = { onOpenChat(conversation.id) })
+                    ProjectChatRow(
+                        conversation = conversation,
+                        onClick = { onOpenChat(conversation.id) },
+                        onRename = onRenameConversation,
+                        onDelete = onDeleteConversation
+                    )
                 }
 
             }
@@ -432,8 +444,14 @@ private fun ProjectDetail(
 }
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectChatRow(conversation: Conversation, onClick: () -> Unit) {
+private fun ProjectChatRow(
+    conversation: Conversation,
+    onClick: () -> Unit,
+    onRename: ((String, String) -> Unit)? = null,
+    onDelete: ((String) -> Unit)? = null
+) {
 
     val subtitle = when {
         conversation.isEmpty -> "No messages yet"
@@ -441,43 +459,82 @@ private fun ProjectChatRow(conversation: Conversation, onClick: () -> Unit) {
         else -> "${conversation.messageCount} messages · ${formatTime(conversation.updatedAt)}"
     }
 
-    JarvesCard {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClickLabel = conversation.title, onClick = onClick)
-                .heightIn(min = 60.dp)
-                .padding(horizontal = JarvesDimens.CardPadding, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+    // 0.2.46: long-press opens the Edit / Delete menu, exactly like the general
+    // chat rows — before this the row was tap-only, so a chat inside a project
+    // could not be renamed or deleted at all. Delete asks first and removes
+    // only this chat; the project and its other chats are untouched.
+    var menuExpanded by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var deleteOpen by remember { mutableStateOf(false) }
+    val hasMenu = onRename != null || onDelete != null
 
-            JarvesIcon(JarvesIcons.MessageCircle, contentDescription = null, size = JarvesDimens.IconSmall)
+    Box(Modifier.fillMaxWidth()) {
+        JarvesCard {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = if (hasMenu) ({ menuExpanded = true }) else null,
+                        onClickLabel = conversation.title
+                    )
+                    .heightIn(min = 60.dp)
+                    .padding(horizontal = JarvesDimens.CardPadding, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
 
-            Spacer(Modifier.width(10.dp))
+                JarvesIcon(JarvesIcons.MessageCircle, contentDescription = null, size = JarvesDimens.IconSmall)
 
-            Column(Modifier.weight(1f)) {
+                Spacer(Modifier.width(10.dp))
 
-                Text(
-                    text = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
-                    color = JarvesColors.TextPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(Modifier.weight(1f)) {
 
-                Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
+                        color = JarvesColors.TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
 
-                Text(text = subtitle, color = JarvesColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
+
+                    Text(text = subtitle, color = JarvesColors.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                JarvesIcon(JarvesIcons.ChevronRight, contentDescription = null, tint = JarvesColors.IconMuted, size = 16.dp)
 
             }
 
-            Spacer(Modifier.width(8.dp))
-
-            JarvesIcon(JarvesIcons.ChevronRight, contentDescription = null, tint = JarvesColors.IconMuted, size = 16.dp)
-
         }
-
+        if (hasMenu) {
+            ItemLongPressMenu(
+                expanded = menuExpanded,
+                onDismiss = { menuExpanded = false },
+                onEdit = { menuExpanded = false; renameOpen = true },
+                onDelete = { menuExpanded = false; deleteOpen = true }
+            )
+        }
+    }
+    if (renameOpen && onRename != null) {
+        RenameItemDialog(
+            dialogTitle = "Rename chat",
+            currentName = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
+            onDismiss = { renameOpen = false },
+            onSave = { name -> renameOpen = false; onRename(conversation.id, name) }
+        )
+    }
+    if (deleteOpen && onDelete != null) {
+        DeleteItemConfirmDialog(
+            dialogTitle = "Delete this chat?",
+            message = "This chat and its messages will be deleted.",
+            onDismiss = { deleteOpen = false },
+            onConfirm = { deleteOpen = false; onDelete(conversation.id) }
+        )
     }
 
 }
