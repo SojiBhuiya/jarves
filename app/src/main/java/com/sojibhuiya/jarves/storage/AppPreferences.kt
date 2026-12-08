@@ -49,4 +49,12 @@ object PrefKeys {
 
     /** Shopify store address, e.g. "my-shop.myshopify.com" — no order data, no secret. */
     val SHOPIFY_STORE_URL = stringPreferencesKey("shopify_store_url")
+
+    // ---- 0.2.42: connect flow. App/client IDs are public identifiers, not secrets. ----
+
+    /** Meta app ID for Facebook Login — public identifier, not a secret. */
+    val FACEBOOK_APP_ID = stringPreferencesKey("facebook_app_id")
+
+    /** Shopify Partner app client ID — public identifier, not a secret. */
+    val SHOPIFY_CLIENT_ID = stringPreferencesKey("shopify_client_id")
 }
