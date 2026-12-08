@@ -430,14 +430,12 @@ object LiveSessionConfig {
                 "description" to tool.descriptionBn,
                 "parameters" to linkedMapOf<String, Any?>(
                     "type" to "OBJECT",
-                    "properties" to linkedMapOf<String, Any?>(
-                        tool.parameters.associateWith { param ->
-                            linkedMapOf<String, Any?>(
-                                "type" to "STRING",
-                                "description" to param
-                            )
-                        }
-                    ),
+                    "properties" to tool.parameters.associateWith { param ->
+                        linkedMapOf<String, Any?>(
+                            "type" to "STRING",
+                            "description" to param
+                        )
+                    },
                     "required" to tool.parameters
                 )
             ).also { declaration ->
