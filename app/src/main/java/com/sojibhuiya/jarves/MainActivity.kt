@@ -540,11 +540,6 @@ private fun AgiApp() {
         }
     }
 
-    /** 0.2.45: delete a chat from the long-press menu (see [deleteConversationNow]). */
-    fun deleteConversation(conversationId: String) {
-        scope.launch { deleteConversationNow(conversationId) }
-    }
-
     /**
      * 0.2.45: the actual chat delete, shared by the single-chat menu and by
      * project delete. The chat is removed from every project that filed it, so
@@ -571,6 +566,11 @@ private fun AgiApp() {
         } else if (selectedConversationId == conversationId) {
             selectedConversationId = null
         }
+    }
+
+    /** 0.2.45: delete a chat from the long-press menu (see [deleteConversationNow]). */
+    fun deleteConversation(conversationId: String) {
+        scope.launch { deleteConversationNow(conversationId) }
     }
 
     /**
