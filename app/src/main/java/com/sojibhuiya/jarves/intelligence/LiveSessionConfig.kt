@@ -120,7 +120,10 @@ object LiveSessionConfig {
     fun systemInstruction(
         assistantName: String,
         time: TimeContext.Snapshot,
-        searchTool: LiveSearchTool
+        searchTool: LiveSearchTool,
+        // 0.2.40: plugin + skill rules, appended only when something is enabled.
+        // Empty by default, so the 0.2.39 instruction is unchanged.
+        extraInstruction: String = ""
     ): String = buildString {
         appendLine(
             "You are $assistantName, a warm and capable personal voice assistant. " +
@@ -256,6 +259,11 @@ object LiveSessionConfig {
         )
         appendLine()
         append(TimeContext.instructionBlock(time))
+        // 0.2.40: plugin + skill rules, appended only when something is enabled.
+        if (extraInstruction.isNotBlank()) {
+            appendLine()
+            append(extraInstruction)
+        }
     }
 
     /**
@@ -519,6 +527,10 @@ object LiveSessionConfig {
         voiceName: String,
         systemInstruction: String,
         searchTool: LiveSearchTool,
+        // 0.2.40: plugin tools to declare. Empty by default, and
+        // toolsJsonWithPlugins with an empty list is exactly toolsJson,
+        // so the 0.2.39 setup is unchanged until a plugin is connected.
+        enabledPluginTools: List<PluginTool> = emptyList(),
         inputTranscription: Boolean = true,
         outputTranscription: Boolean = true,
         micSensitivity: MicSensitivity = MicSensitivity.DEFAULT,
@@ -545,7 +557,7 @@ object LiveSessionConfig {
             )
         )
         // Exactly one function tool, and never `googleSearch` (Design 4).
-        val tools = toolsJson(searchTool)
+        val tools = toolsJsonWithPlugins(searchTool, enabledPluginTools)
         if (tools.isNotEmpty()) setup["tools"] = tools
         // 0.2.12 (D1): the API reference types this object as AudioTranscriptionConfig
         // (https://ai.google.dev/api/live#AudioTranscriptionConfig):
