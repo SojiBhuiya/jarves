@@ -9,6 +9,8 @@ import androidx.compose.foundation.border
 
 import androidx.compose.foundation.clickable
 
+import androidx.compose.foundation.combinedClickable
+
 import androidx.compose.foundation.layout.Arrangement
 
 import androidx.compose.foundation.layout.Box
@@ -52,6 +54,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.material3.AlertDialog
+
+import androidx.compose.material3.DropdownMenu
+
+import androidx.compose.material3.DropdownMenuItem
 
 import androidx.compose.material3.Icon
 
@@ -587,33 +595,71 @@ fun NavigationItem(
 private fun DrawerChatRow(
     conversation: Conversation,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onRename: ((String, String) -> Unit)? = null,
+    onDelete: ((String) -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
-            .background(if (selected) JarvesColors.AccentSoft else Color.Transparent)
-            .clickable(onClickLabel = conversation.title, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        JarvesIcon(
-            imageVector = JarvesIcons.MessageCircle,
-            contentDescription = null,
-            tint = if (selected) JarvesColors.Accent else JarvesColors.IconMuted,
-            size = 20.dp
+    // 0.2.45: long-press opens the Edit / Delete menu. The menu and dialogs are
+    // only offered when the callbacks are supplied.
+    var menuExpanded by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var deleteOpen by remember { mutableStateOf(false) }
+    val hasMenu = onRename != null || onDelete != null
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
+                .background(if (selected) JarvesColors.AccentSoft else Color.Transparent)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (hasMenu) ({ menuExpanded = true }) else null,
+                    onClickLabel = conversation.title
+                )
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            JarvesIcon(
+                imageVector = JarvesIcons.MessageCircle,
+                contentDescription = null,
+                tint = if (selected) JarvesColors.Accent else JarvesColors.IconMuted,
+                size = 20.dp
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                text = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
+                style = JarvesTypography.ItemTitle,
+                fontSize = 15.sp,
+                color = if (selected) JarvesColors.Accent else JarvesColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (hasMenu) {
+            ItemLongPressMenu(
+                expanded = menuExpanded,
+                onDismiss = { menuExpanded = false },
+                onEdit = { menuExpanded = false; renameOpen = true },
+                onDelete = { menuExpanded = false; deleteOpen = true }
+            )
+        }
+    }
+    if (renameOpen && onRename != null) {
+        RenameItemDialog(
+            dialogTitle = "Rename chat",
+            currentName = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
+            onDismiss = { renameOpen = false },
+            onSave = { name -> renameOpen = false; onRename(conversation.id, name) }
         )
-        Spacer(Modifier.width(14.dp))
-        Text(
-            text = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
-            style = JarvesTypography.ItemTitle,
-            fontSize = 15.sp,
-            color = if (selected) JarvesColors.Accent else JarvesColors.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
+    }
+    if (deleteOpen && onDelete != null) {
+        DeleteItemConfirmDialog(
+            dialogTitle = "Delete this chat?",
+            message = "This chat and its messages will be deleted.",
+            onDismiss = { deleteOpen = false },
+            onConfirm = { deleteOpen = false; onDelete(conversation.id) }
         )
     }
 }
@@ -629,6 +675,8 @@ private fun DrawerChatRow(
  * "Projects" entry that opens it. The project arguments below are kept for the
  * existing caller; the drawer no longer lists projects inline and never creates
  * them, so a new project can never appear beside or below a "New Project" row.
+ * Recent Chats lists general chats only — a chat inside a project never appears
+ * here (0.2.45 containment).
  *
  * The sidebar extras (New Chat, chats) are optional — older callers that only pass
  * the four navigation arguments keep compiling and get the plain drawer.
@@ -643,6 +691,9 @@ fun NavigationDrawer(
     conversations: List<Conversation> = emptyList(),
     selectedConversationId: String? = null,
     onSelectConversation: ((String) -> Unit)? = null,
+    // 0.2.45: long-press Edit / Delete for recent chats.
+    onRenameConversation: ((String, String) -> Unit)? = null,
+    onDeleteConversation: ((String) -> Unit)? = null,
     projects: List<Project> = emptyList(),
     selectedProjectId: String? = null,
     onSelectProject: ((String) -> Unit)? = null,
@@ -725,13 +776,10 @@ fun NavigationDrawer(
                     Spacer(Modifier.height(8.dp))
                 }
 
-                NavigationItem(
-                    icon = JarvesIcons.MessageCircle,
-                    label = "Chats",
-                    selected = currentRoute == JarvesNavigation.CHATS,
-                    onClick = { onNavigate(JarvesNavigation.CHATS) }
-                )
-
+                // 0.2.45: no "Chats" row — the drawer already has New Chat and
+                // Recent Chats, so a separate Chats entry is not needed. The
+                // Chats screen itself stays: tapping a recent chat, or a chat
+                // inside a project, still opens it.
                 NavigationItem(
                     icon = JarvesIcons.Puzzle,
                     label = "Plugins",
@@ -753,7 +801,10 @@ fun NavigationDrawer(
                 )
 
                 // ---- Recent chats: the side list, newest first — tapping one opens it.
-                if (conversations.isNotEmpty() && onSelectConversation != null) {
+                // 0.2.45: only GENERAL chats are listed here. A chat created inside a
+                // project lives only inside that project and never appears here.
+                val generalChats = conversations.filter { it.projectId == null }
+                if (generalChats.isNotEmpty() && onSelectConversation != null) {
                     Spacer(Modifier.height(12.dp))
                     JarvesSectionHeader(
                         text = "Recent chats",
@@ -763,20 +814,22 @@ fun NavigationDrawer(
                     // 0.2.44: only the first 5 recent chats, then a "See All" row
                     // that expands the rest in place. The full list stays one tap
                     // away on the Chats screen; the drawer never scrolls forever.
-                    visibleRecentChats(conversations, showAllRecentChats).forEach { conversation ->
+                    visibleRecentChats(generalChats, showAllRecentChats).forEach { conversation ->
                         DrawerChatRow(
                             conversation = conversation,
                             selected = conversation.id == selectedConversationId,
                             onClick = {
                                 onSelectConversation(conversation.id)
                                 onNavigate(JarvesNavigation.CHATS)
-                            }
+                            },
+                            onRename = onRenameConversation,
+                            onDelete = onDeleteConversation
                         )
                     }
-                    if (conversations.size > RECENT_CHATS_LIMIT) {
+                    if (generalChats.size > RECENT_CHATS_LIMIT) {
                         DrawerSeeAllRow(
                             expanded = showAllRecentChats,
-                            hiddenCount = conversations.size - RECENT_CHATS_LIMIT,
+                            hiddenCount = generalChats.size - RECENT_CHATS_LIMIT,
                             onClick = { showAllRecentChats = !showAllRecentChats }
                         )
                     }
@@ -844,6 +897,110 @@ private fun DrawerSeeAllRow(
             size = 16.dp
         )
     }
+}
+
+
+// ---------------------------------------------------------------------------- long-press menus
+//
+// 0.2.45: long-press Edit / Delete, shared by chat rows (drawer, Chats screen)
+// and project rows (Projects screen). The menu itself only offers the two
+// actions; the dialogs live here too, so every row behaves the same.
+
+/**
+ * The small Edit / Delete menu that opens on a long press. Rendered inside a
+ * Box wrapping the row, so it anchors to the row that was pressed.
+ */
+@Composable
+fun ItemLongPressMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text("Edit", color = JarvesColors.TextPrimary, fontSize = 13.5.sp) },
+            leadingIcon = {
+                JarvesIcon(JarvesIcons.Pencil, contentDescription = null, size = JarvesDimens.IconSmall)
+            },
+            onClick = onEdit
+        )
+        DropdownMenuItem(
+            text = { Text("Delete", color = JarvesColors.Danger, fontSize = 13.5.sp) },
+            leadingIcon = {
+                JarvesIcon(JarvesIcons.Trash, contentDescription = null, tint = JarvesColors.Danger, size = JarvesDimens.IconSmall)
+            },
+            onClick = onDelete
+        )
+    }
+}
+
+/**
+ * Rename dialog: the current name is pre-filled so the user edits it.
+ * Save stays disabled while the field is blank.
+ */
+@Composable
+fun RenameItemDialog(
+    dialogTitle: String,
+    currentName: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var name by remember { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(dialogTitle, color = JarvesColors.TextPrimary) },
+        text = {
+            JarvesTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = "Name"
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = { onSave(name) }
+            ) {
+                Text("Save", color = if (name.isNotBlank()) JarvesColors.Accent else JarvesColors.TextMuted)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = JarvesColors.TextSecondary)
+            }
+        }
+    )
+}
+
+/**
+ * Delete confirm dialog: plain-English consequence first, Delete in red.
+ * Nothing is deleted until Delete is tapped here.
+ */
+@Composable
+fun DeleteItemConfirmDialog(
+    dialogTitle: String,
+    message: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(dialogTitle, color = JarvesColors.TextPrimary) },
+        text = {
+            Text(message, color = JarvesColors.TextSecondary)
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete", color = JarvesColors.Danger)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = JarvesColors.TextSecondary)
+            }
+        }
+    )
 }
 
 
