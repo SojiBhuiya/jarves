@@ -62,8 +62,26 @@ class ProjectRepository(
     }
 
     /**
+     * 0.2.45: renames a project. Only the name changes — its chats, timestamps
+     * and place in the list are untouched. Returns the ordered list, or `null`
+     * when the name is blank or the project does not exist.
+     */
+    suspend fun renameProject(projectId: String, name: String): List<Project>? =
+        mutex.withLock {
+            val cleanName = ProjectNames.clean(name) ?: return@withLock null
+            val all = readAll()
+            val index = all.indexOfFirst { it.id == projectId }
+            if (index < 0) return@withLock null
+            val updated = all[index].copy(name = cleanName)
+            val next = all.toMutableList().also { it[index] = updated }
+            write(next)
+            ordered(next)
+        }
+
+    /**
      * Deletes a project and returns the remaining list, or `null` when it does not exist.
-     * Its chats are untouched — they stay in Chats.
+     * 0.2.45: this only removes the group itself — the caller deletes the
+     * project's chats as well, because a project chat only exists inside its project.
      */
     suspend fun deleteProject(projectId: String): List<Project>? = mutex.withLock {
         val all = readAll()
