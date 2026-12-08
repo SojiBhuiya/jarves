@@ -546,6 +546,12 @@ fun NavigationDrawer(
                     selected = currentRoute == JarvesNavigation.CHATS,
                     onClick = { onNavigate(JarvesNavigation.CHATS) }
                 )
+                NavigationItem(
+                    icon = JarvesIcons.Puzzle,
+                    label = "প্লাগইন",
+                    selected = currentRoute == JarvesNavigation.PLUGINS,
+                    onClick = { onNavigate(JarvesNavigation.PLUGINS) }
+                )
             }
 
             // ---- Settings, permanently anchored to the bottom
@@ -572,6 +578,8 @@ object JarvesNavigation {
     const val CHATS = "chats"
     const val SETTINGS = "settings"
     const val API_PROVIDERS = "api_providers"
+    // 0.2.40: Plugins is a separate screen, opened from the drawer — NOT inside Settings.
+    const val PLUGINS = "plugins"
 }
 
 // ---------------------------------------------------------------------------- compatibility
