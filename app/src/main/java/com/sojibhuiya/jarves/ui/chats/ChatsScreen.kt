@@ -3,6 +3,7 @@ package com.sojibhuiya.jarves.ui.chats
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,9 +44,12 @@ import com.sojibhuiya.jarves.chat.ChatSource
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.chat.ConversationTitles
 import com.sojibhuiya.jarves.ui.components.CompactActionButton
+import com.sojibhuiya.jarves.ui.components.DeleteItemConfirmDialog
+import com.sojibhuiya.jarves.ui.components.ItemLongPressMenu
 import com.sojibhuiya.jarves.ui.components.JarvesBackRow
 import com.sojibhuiya.jarves.ui.components.JarvesCard
 import com.sojibhuiya.jarves.ui.components.JarvesIcon
+import com.sojibhuiya.jarves.ui.components.RenameItemDialog
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
@@ -59,7 +67,10 @@ fun ChatsScreen(
     selectedConversationId: String?,
     onSelectConversation: (String) -> Unit,
     onNewChat: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    // 0.2.45: long-press Edit / Delete on the list rows.
+    onRenameConversation: ((String, String) -> Unit)? = null,
+    onDeleteConversation: ((String) -> Unit)? = null
 ) {
     val selected = conversations.firstOrNull { it.id == selectedConversationId }
     Box(
@@ -73,7 +84,9 @@ fun ChatsScreen(
                 conversations = conversations,
                 onSelectConversation = onSelectConversation,
                 onNewChat = onNewChat,
-                onBack = onBack
+                onBack = onBack,
+                onRenameConversation = onRenameConversation,
+                onDeleteConversation = onDeleteConversation
             )
         } else {
             ConversationDetail(
@@ -117,11 +130,16 @@ private fun ConversationList(
     conversations: List<Conversation>,
     onSelectConversation: (String) -> Unit,
     onNewChat: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onRenameConversation: ((String, String) -> Unit)? = null,
+    onDeleteConversation: ((String) -> Unit)? = null
 ) {
+    // 0.2.45: only GENERAL chats are listed here. A chat inside a project lives
+    // only inside that project — open it from the project, not from here.
+    val generalChats = conversations.filter { it.projectId == null }
     Column(Modifier.fillMaxSize()) {
         ChatsHeader(title = "Chats", onBack = onBack, onNewChat = onNewChat)
-        if (conversations.isEmpty()) {
+        if (generalChats.isEmpty()) {
             EmptyChats(onNewChat = onNewChat)
         } else {
             LazyColumn(
@@ -134,10 +152,12 @@ private fun ConversationList(
                 ),
                 verticalArrangement = Arrangement.spacedBy(JarvesDimens.ItemGap)
             ) {
-                items(conversations, key = { it.id }) { conversation ->
+                items(generalChats, key = { it.id }) { conversation ->
                     ConversationRow(
                         conversation = conversation,
-                        onClick = { onSelectConversation(conversation.id) }
+                        onClick = { onSelectConversation(conversation.id) },
+                        onRename = onRenameConversation,
+                        onDelete = onDeleteConversation
                     )
                 }
             }
@@ -146,17 +166,32 @@ private fun ConversationList(
 }
 
 @Composable
-private fun ConversationRow(conversation: Conversation, onClick: () -> Unit) {
+private fun ConversationRow(
+    conversation: Conversation,
+    onClick: () -> Unit,
+    onRename: ((String, String) -> Unit)? = null,
+    onDelete: ((String) -> Unit)? = null
+) {
     val subtitle = when {
         conversation.isEmpty -> "No messages yet"
         conversation.messageCount == 1 -> "1 message · ${formatTime(conversation.updatedAt)}"
         else -> "${conversation.messageCount} messages · ${formatTime(conversation.updatedAt)}"
     }
+    // 0.2.45: long-press opens the Edit / Delete menu, like the drawer rows.
+    var menuExpanded by remember { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var deleteOpen by remember { mutableStateOf(false) }
+    val hasMenu = onRename != null || onDelete != null
+    Box(Modifier.fillMaxWidth()) {
     JarvesCard {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClickLabel = conversation.title, onClick = onClick)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = if (hasMenu) ({ menuExpanded = true }) else null,
+                    onClickLabel = conversation.title
+                )
                 .heightIn(min = 60.dp)
                 .padding(horizontal = JarvesDimens.CardPadding, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -194,6 +229,31 @@ private fun ConversationRow(conversation: Conversation, onClick: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             JarvesIcon(JarvesIcons.ChevronRight, contentDescription = null, tint = JarvesColors.IconMuted, size = 16.dp)
         }
+    }
+        if (hasMenu) {
+            ItemLongPressMenu(
+                expanded = menuExpanded,
+                onDismiss = { menuExpanded = false },
+                onEdit = { menuExpanded = false; renameOpen = true },
+                onDelete = { menuExpanded = false; deleteOpen = true }
+            )
+        }
+    }
+    if (renameOpen && onRename != null) {
+        RenameItemDialog(
+            dialogTitle = "Rename chat",
+            currentName = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
+            onDismiss = { renameOpen = false },
+            onSave = { name -> renameOpen = false; onRename(conversation.id, name) }
+        )
+    }
+    if (deleteOpen && onDelete != null) {
+        DeleteItemConfirmDialog(
+            dialogTitle = "Delete this chat?",
+            message = "This chat and its messages will be deleted.",
+            onDismiss = { deleteOpen = false },
+            onConfirm = { deleteOpen = false; onDelete(conversation.id) }
+        )
     }
 }
 
