@@ -1,5 +1,8 @@
 package com.sojibhuiya.jarves.plugins
 
+import androidx.annotation.DrawableRes
+import com.sojibhuiya.jarves.R
+
 /**
  * 0.2.41 — English display text for the Plugins screen.
  *
@@ -97,6 +100,27 @@ fun pluginDisplay(manifest: PluginManifest): PluginDisplay {
             statusReason = "Not connected yet."
         )
     }
+}
+
+/**
+ * 0.2.42 — brand icon for one plugin: its own logo, not a generic shape.
+ * Facebook shows the Facebook logo, Messenger the Messenger logo, Shopify
+ * the Shopify logo. Jarves Tools shows the app's own logo.
+ */
+@DrawableRes
+fun iconResForPlugin(id: String): Int = when (id) {
+    PluginRegistry.ID_BUILT_IN -> R.drawable.ic_jarves_logo
+    PluginRegistry.ID_FACEBOOK -> R.drawable.ic_facebook
+    PluginRegistry.ID_MESSENGER -> R.drawable.ic_messenger
+    PluginRegistry.ID_SHOPIFY -> R.drawable.ic_shopify
+    else -> R.drawable.ic_jarves_logo
+}
+
+/** 0.2.42 — icon for one skill: its own mark. */
+@DrawableRes
+fun iconResForSkill(id: String): Int = when (id) {
+    "saree-seller" -> R.drawable.ic_saree_seller
+    else -> R.drawable.ic_jarves_logo
 }
 
 /** English display text for one skill, for the Plugins screen. */
