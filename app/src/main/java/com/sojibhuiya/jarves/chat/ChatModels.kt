@@ -16,13 +16,22 @@ data class ChatMessage(
     val sources: List<ChatSource> = emptyList()
 )
 
-/** A single, independently addressable conversation. */
+/**
+ * A single, independently addressable conversation.
+ *
+ * 0.2.45: [projectId] is the project this chat belongs to, or null for a
+ * general chat. A project chat lives only inside its project — it never
+ * appears in Recent Chats or the general Chats list — and deleting the
+ * project deletes its chats too.
+ */
 data class Conversation(
     val id: String,
     val title: String,
     val createdAt: Long,
     val updatedAt: Long,
-    val messages: List<ChatMessage> = emptyList()
+    val messages: List<ChatMessage> = emptyList(),
+    /** Project this chat belongs to, or null for a general chat. */
+    val projectId: String? = null
 ) {
     val messageCount: Int get() = messages.size
 
