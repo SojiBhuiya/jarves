@@ -96,8 +96,10 @@ import com.sojibhuiya.jarves.intelligence.MicSensitivity
 import com.sojibhuiya.jarves.intelligence.MicSensitivitySettings
 import com.sojibhuiya.jarves.intelligence.VoiceSearchMode
 import com.sojibhuiya.jarves.chat.Conversation
+import com.sojibhuiya.jarves.chat.Project
 import com.sojibhuiya.jarves.storage.ApiProvidersModule
 import com.sojibhuiya.jarves.storage.ConversationModule
+import com.sojibhuiya.jarves.storage.ProjectModule
 import com.sojibhuiya.jarves.youtube.YouTubeApiKeyStore
 import com.sojibhuiya.jarves.youtube.YouTubeBrowserController
 import com.sojibhuiya.jarves.youtube.YouTubeBrowserPlayer
@@ -127,8 +129,10 @@ import com.sojibhuiya.jarves.plugins.PluginRegistry
 import com.sojibhuiya.jarves.plugins.PluginRunners
 import com.sojibhuiya.jarves.plugins.SkillRegistry
 import com.sojibhuiya.jarves.ui.plugins.PluginsScreen
+import com.sojibhuiya.jarves.ui.projects.ProjectsScreen
 import com.sojibhuiya.jarves.storage.jarvesDataStore
 import com.sojibhuiya.jarves.ui.apiproviders.ApiProvidersScreen
+import com.sojibhuiya.jarves.ui.components.CompactActionButton
 import com.sojibhuiya.jarves.ui.components.JarvesBackRow
 import com.sojibhuiya.jarves.ui.components.JarvesCard
 import com.sojibhuiya.jarves.ui.components.JarvesIcon
@@ -372,6 +376,12 @@ private fun AgiApp() {
     var conversations by remember { mutableStateOf<List<Conversation>>(emptyList()) }
     var activeConversationId by remember { mutableStateOf<String?>(null) }
     var selectedConversationId by remember { mutableStateOf<String?>(null) }
+
+    // ---- Projects (0.2.43): named groups of conversations, stored in DataStore like chats.
+    val projectRepository = remember { ProjectModule.repository(context) }
+    var projects by remember { mutableStateOf<List<Project>>(emptyList()) }
+    var selectedProjectId by remember { mutableStateOf<String?>(null) }
+    var projectCreateDialogOpen by remember { mutableStateOf(false) }
     val userBuffer = remember { StringBuilder() }
     val assistantBuffer = remember { StringBuilder() }
     // Web sources returned by Google Search grounding for the current assistant turn.
@@ -383,14 +393,18 @@ private fun AgiApp() {
     // Android Back: close the drawer first, then walk back up the screen stack.
     BackHandler(
         enabled = drawerState.isOpen || screen != JarvesNavigation.HOME ||
-            (screen == JarvesNavigation.CHATS && selectedConversationId != null)
+            (screen == JarvesNavigation.CHATS && selectedConversationId != null) ||
+            screen == JarvesNavigation.PROJECTS
     ) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
             screen == JarvesNavigation.CHATS && selectedConversationId != null ->
                 selectedConversationId = null
+            screen == JarvesNavigation.PROJECTS && selectedProjectId != null ->
+                selectedProjectId = null
             screen == JarvesNavigation.API_PROVIDERS -> screen = JarvesNavigation.SETTINGS
             screen == JarvesNavigation.PLUGINS -> screen = JarvesNavigation.HOME
+            screen == JarvesNavigation.PROJECTS -> screen = JarvesNavigation.HOME
             else -> screen = JarvesNavigation.HOME
         }
     }
@@ -467,8 +481,10 @@ private fun AgiApp() {
     /**
      * New Chat: a brand new conversation with its own id, plus a stopped voice session so the next
      * Gemini Live connection starts without the previous conversation's context.
+     *
+     * 0.2.43: when [projectId] is given, the new chat is filed in that project as well.
      */
-    fun startNewChat() {
+    fun startNewChat(projectId: String? = null) {
         stopLive(CloseInitiator.NEW_CHAT)
         userBuffer.setLength(0)
         assistantBuffer.setLength(0)
@@ -478,6 +494,9 @@ private fun AgiApp() {
             val newId = updated.firstOrNull { it.isEmpty }?.id ?: updated.firstOrNull()?.id
             activeConversationId = newId
             selectedConversationId = newId
+            if (projectId != null && newId != null) {
+                projectRepository.addConversation(projectId, newId)?.let { projects = it }
+            }
             screen = JarvesNavigation.CHATS
         }
     }
@@ -500,6 +519,7 @@ private fun AgiApp() {
         val list = if (stored.isEmpty()) conversationRepository.newConversation() else stored
         conversations = list
         activeConversationId = list.firstOrNull()?.id
+        projects = projectRepository.load()
     }
 
     val assistantName = prefs?.get(PrefKeys.ASSISTANT_NAME).orEmpty()
@@ -771,7 +791,22 @@ private fun AgiApp() {
                             screen = route
                             scope.launch { drawerState.close() }
                         },
-                        onClose = { scope.launch { drawerState.close() } }
+                        onClose = { scope.launch { drawerState.close() } },
+                        // 0.2.43: sidebar — New Chat, recent chats, Projects.
+                        onNewChat = {
+                            scope.launch { drawerState.close() }
+                            startNewChat()
+                        },
+                        conversations = conversations,
+                        selectedConversationId = selectedConversationId,
+                        onSelectConversation = { id ->
+                            selectedConversationId = id
+                            activeConversationId = id
+                        },
+                        projects = projects,
+                        selectedProjectId = selectedProjectId,
+                        onSelectProject = { id -> selectedProjectId = id },
+                        onNewProject = { projectCreateDialogOpen = true }
                     )
                 }
             ) {
@@ -806,6 +841,40 @@ private fun AgiApp() {
                                 selectedConversationId = null
                                 screen = JarvesNavigation.HOME
                             }
+                        )
+                        screen == JarvesNavigation.PROJECTS -> ProjectsScreen(
+                            projects = projects,
+                            selectedProjectId = selectedProjectId,
+                            conversations = conversations,
+                            onSelectProject = { id -> selectedProjectId = id },
+                            onNewProject = { name ->
+                                scope.launch {
+                                    projectRepository.createProject(name)?.let { created ->
+                                        projects = projectRepository.load()
+                                        selectedProjectId = created.id
+                                    }
+                                }
+                            },
+                            onDeleteProject = { id ->
+                                scope.launch {
+                                    projectRepository.deleteProject(id)?.let { projects = it }
+                                    selectedProjectId = null
+                                }
+                            },
+                            onOpenChat = { id ->
+                                selectedConversationId = id
+                                activeConversationId = id
+                                screen = JarvesNavigation.CHATS
+                            },
+                            onNewChatInProject = {
+                                selectedProjectId?.let { startNewChat(it) }
+                            },
+                            onBack = {
+                                if (selectedProjectId != null) selectedProjectId = null
+                                else screen = JarvesNavigation.HOME
+                            },
+                            createDialogOpen = projectCreateDialogOpen,
+                            onCreateDialogChange = { projectCreateDialogOpen = it }
                         )
                         screen == JarvesNavigation.PLUGINS -> PluginsScreen(
                             plugins = PluginRegistry.allPlugins(),
@@ -940,6 +1009,8 @@ private fun AgiApp() {
                             connecting = connecting,
                             status = status,
                             onOpenDrawer = { scope.launch { drawerState.open() } },
+                            // 0.2.43: New Chat at the top of Home, like Claude / ChatGPT.
+                            onNewChat = { startNewChat() },
                             onVoiceClick = {
                                 if (engine != null) {
                                     flushTranscript(fromUser = true)
@@ -1043,11 +1114,13 @@ private fun HomeScreen(
     connecting: Boolean,
     status: String,
     onOpenDrawer: () -> Unit,
-    onVoiceClick: () -> Unit
+    onVoiceClick: () -> Unit,
+    // 0.2.43: New Chat at the top of Home, like Claude / ChatGPT.
+    onNewChat: () -> Unit
 ) {
     Column(Modifier.fillMaxSize()) {
         // Fixed top app bar: the menu icon never scrolls away from the Home screen.
-        HomeTopBar(onOpenDrawer = onOpenDrawer)
+        HomeTopBar(onOpenDrawer = onOpenDrawer, onNewChat = onNewChat)
         Column(
             Modifier
                 .fillMaxSize()
@@ -1091,9 +1164,12 @@ private fun HomeScreen(
     }
 }
 
-/** Minimal fixed top bar holding only the two-line menu icon. */
+/**
+ * Fixed top bar: the menu icon on the left, a New Chat action on the right — the New Chat
+ * button sits at the top of Home, like Claude / ChatGPT.
+ */
 @Composable
-private fun HomeTopBar(onOpenDrawer: () -> Unit) {
+private fun HomeTopBar(onOpenDrawer: () -> Unit, onNewChat: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1105,6 +1181,12 @@ private fun HomeTopBar(onOpenDrawer: () -> Unit) {
             contentDescription = "Open navigation",
             onClick = onOpenDrawer,
             tint = Color(0xFFB8C9D8)
+        )
+        Spacer(Modifier.weight(1f))
+        CompactActionButton(
+            icon = JarvesIcons.SquarePen,
+            label = "New Chat",
+            onClick = onNewChat
         )
     }
 }
