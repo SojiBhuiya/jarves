@@ -247,7 +247,7 @@ private fun ConversationDetail(
                 Text("This chat is empty", color = JarvesColors.TextSecondary, fontSize = 13.5.sp)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Start talking from the Home screen — new turns are saved to this chat.",
+                    "Tap New Chat above to start a fresh conversation.",
                     color = JarvesColors.TextMuted,
                     fontSize = 11.5.sp
                 )
