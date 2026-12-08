@@ -483,6 +483,11 @@ private fun AgiApp() {
      * Gemini Live connection starts without the previous conversation's context.
      *
      * 0.2.43: when [projectId] is given, the new chat is filed in that project as well.
+     * 0.2.44: the new chat opens ON the Home screen itself — the voice orb and the
+     * Start Live Conversation button are there, ready to talk. It used to open the
+     * separate Chats screen, which showed an empty conversation telling the user to
+     * "start talking from the Home screen" — a dead end. That screen is no longer
+     * the New Chat destination.
      */
     fun startNewChat(projectId: String? = null) {
         stopLive(CloseInitiator.NEW_CHAT)
@@ -497,7 +502,8 @@ private fun AgiApp() {
             if (projectId != null && newId != null) {
                 projectRepository.addConversation(projectId, newId)?.let { projects = it }
             }
-            screen = JarvesNavigation.CHATS
+            // 0.2.44: New Chat opens on Home itself, not on the Chats screen.
+            screen = JarvesNavigation.HOME
         }
     }
 
