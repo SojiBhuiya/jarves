@@ -1,5 +1,6 @@
 package com.sojibhuiya.jarves.ui.projects
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -265,6 +266,7 @@ private fun ProjectList(
 }
 
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ProjectRow(
     project: Project,
