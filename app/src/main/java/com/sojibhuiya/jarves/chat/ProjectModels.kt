@@ -5,8 +5,8 @@ import java.util.UUID
 /**
  * A user-created project: a named group of conversations, like Claude / ChatGPT projects.
  *
- * A project owns no messages itself — it only files conversation ids. Deleting a project never
- * deletes its chats; they stay in Chats exactly where they were.
+ * A project owns no messages itself — it only files conversation ids. 0.2.45: deleting a
+ * project deletes its chats too, because a project chat only exists inside its project.
  */
 data class Project(
     val id: String,
