@@ -48,6 +48,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sojibhuiya.jarves.chat.Conversation
+import com.sojibhuiya.jarves.chat.ConversationTitles
+import com.sojibhuiya.jarves.chat.Project
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
@@ -448,6 +451,9 @@ fun JarvesStatusLine(
 /**
  * One drawer row. Monochrome icon, label, selected state shown with a soft accent background
  * and accent label — icons themselves never change colour by category.
+ *
+ * 0.2.43: big and bold, like Muse's sidebar — a 26 dp icon and an 18 sp bold label, so the
+ * destinations are clearly visible at a glance.
  */
 @Composable
 fun NavigationItem(
@@ -465,7 +471,7 @@ fun NavigationItem(
             .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
             .background(if (selected) JarvesColors.AccentSoft else Color.Transparent)
             .clickable(onClickLabel = label, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         JarvesIcon(
@@ -474,11 +480,10 @@ fun NavigationItem(
             tint = if (selected) JarvesColors.Accent else JarvesColors.IconDefault,
             size = JarvesDimens.DrawerIconSize
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(16.dp))
         Text(
             text = label,
-            style = JarvesTypography.ItemTitle,
-            fontSize = 15.sp,
+            style = JarvesTypography.DrawerLabel,
             color = if (selected) JarvesColors.Accent else JarvesColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -490,17 +495,108 @@ fun NavigationItem(
     }
 }
 
+/** One recent-chat row in the sidebar: icon + title, selected state like [NavigationItem]. */
+@Composable
+private fun DrawerChatRow(
+    conversation: Conversation,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
+            .background(if (selected) JarvesColors.AccentSoft else Color.Transparent)
+            .clickable(onClickLabel = conversation.title, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        JarvesIcon(
+            imageVector = JarvesIcons.MessageCircle,
+            contentDescription = null,
+            tint = if (selected) JarvesColors.Accent else JarvesColors.IconMuted,
+            size = 20.dp
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = conversation.title.ifBlank { ConversationTitles.FALLBACK_TITLE },
+            style = JarvesTypography.ItemTitle,
+            fontSize = 15.sp,
+            color = if (selected) JarvesColors.Accent else JarvesColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+/** One project row in the sidebar: folder icon + name + chat count. */
+@Composable
+private fun DrawerProjectRow(
+    project: Project,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
+            .background(if (selected) JarvesColors.AccentSoft else Color.Transparent)
+            .clickable(onClickLabel = project.name, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        JarvesIcon(
+            imageVector = JarvesIcons.Folder,
+            contentDescription = null,
+            tint = if (selected) JarvesColors.Accent else JarvesColors.IconMuted,
+            size = 20.dp
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = project.name,
+            style = JarvesTypography.ItemTitle,
+            fontSize = 15.sp,
+            color = if (selected) JarvesColors.Accent else JarvesColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (project.chatCount > 0) {
+            Text(
+                text = "${project.chatCount}",
+                style = JarvesTypography.Caption,
+                color = JarvesColors.TextMuted
+            )
+        }
+    }
+}
+
 /**
- * The app navigation drawer — deliberately minimal, in the established Jarves dark theme:
- * brand at the top, an empty flexible area reserved for future destinations, and Settings
- * pinned to the very bottom above a subtle divider so it can never scroll away.
+ * The app navigation drawer — the Claude / ChatGPT-style sidebar, in the established Jarves
+ * dark theme: brand at the top, a prominent New Chat action, the destinations, then the
+ * recent-chats list and the Projects list, with Settings pinned to the very bottom above a
+ * subtle divider so it can never scroll away.
+ *
+ * The sidebar extras (New Chat, chats, projects) are optional — older callers that only pass
+ * the four navigation arguments keep compiling and get the plain drawer.
  */
 @Composable
 fun NavigationDrawer(
     assistantName: String,
     currentRoute: String,
     onNavigate: (route: String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onNewChat: (() -> Unit)? = null,
+    conversations: List<Conversation> = emptyList(),
+    selectedConversationId: String? = null,
+    onSelectConversation: ((String) -> Unit)? = null,
+    projects: List<Project> = emptyList(),
+    selectedProjectId: String? = null,
+    onSelectProject: ((String) -> Unit)? = null,
+    onNewProject: (() -> Unit)? = null
 ) {
     ModalDrawerSheet(
         drawerContainerColor = JarvesColors.Background,
@@ -540,6 +636,38 @@ fun NavigationDrawer(
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(JarvesDimens.DrawerRowGap)
             ) {
+                // ---- New Chat, first and prominent — like Claude / ChatGPT's sidebar.
+                if (onNewChat != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
+                            .background(JarvesColors.ButtonPrimary)
+                            .border(1.dp, JarvesColors.ButtonPrimaryBorder, RoundedCornerShape(JarvesDimens.ControlRadius))
+                            .clickable(onClickLabel = "New Chat", onClick = onNewChat)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        JarvesIcon(
+                            imageVector = JarvesIcons.SquarePen,
+                            contentDescription = null,
+                            tint = JarvesColors.Accent,
+                            size = 20.dp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "New Chat",
+                            style = JarvesTypography.DrawerLabel,
+                            fontSize = 16.sp,
+                            color = JarvesColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+
                 NavigationItem(
                     icon = JarvesIcons.MessageCircle,
                     label = "Chats",
@@ -552,6 +680,57 @@ fun NavigationDrawer(
                     selected = currentRoute == JarvesNavigation.PLUGINS,
                     onClick = { onNavigate(JarvesNavigation.PLUGINS) }
                 )
+
+                // ---- Recent chats: the side list, newest first — tapping one opens it.
+                if (conversations.isNotEmpty() && onSelectConversation != null) {
+                    Spacer(Modifier.height(12.dp))
+                    JarvesSectionHeader(
+                        text = "Recent chats",
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    conversations.forEach { conversation ->
+                        DrawerChatRow(
+                            conversation = conversation,
+                            selected = conversation.id == selectedConversationId,
+                            onClick = {
+                                onSelectConversation(conversation.id)
+                                onNavigate(JarvesNavigation.CHATS)
+                            }
+                        )
+                    }
+                }
+
+                // ---- Projects: named groups of chats, with a New Project action.
+                if (onNewProject != null || projects.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    JarvesSectionHeader(
+                        text = "Projects",
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    projects.forEach { project ->
+                        DrawerProjectRow(
+                            project = project,
+                            selected = project.id == selectedProjectId,
+                            onClick = {
+                                onSelectProject?.invoke(project.id)
+                                onNavigate(JarvesNavigation.PROJECTS)
+                            }
+                        )
+                    }
+                    if (onNewProject != null) {
+                        NavigationItem(
+                            icon = JarvesIcons.Add,
+                            label = "New Project",
+                            selected = false,
+                            onClick = {
+                                onNewProject()
+                                onNavigate(JarvesNavigation.PROJECTS)
+                            }
+                        )
+                    }
+                }
             }
 
             // ---- Settings, permanently anchored to the bottom
@@ -580,6 +759,8 @@ object JarvesNavigation {
     const val API_PROVIDERS = "api_providers"
     // 0.2.40: Plugins is a separate screen, opened from the drawer — NOT inside Settings.
     const val PLUGINS = "plugins"
+    // 0.2.43: Projects is a separate screen, opened from the drawer sidebar.
+    const val PROJECTS = "projects"
 }
 
 // ---------------------------------------------------------------------------- compatibility
