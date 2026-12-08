@@ -158,4 +158,103 @@ class ConversationRepositoryTest {
         assertNull(repository.find("other-id"))
         assertTrue(storage.value!!.contains(id))
     }
+
+    @Test
+    fun renameConversationChangesTitleAndKeepsMessages() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        val id = repository.newConversation().first().id
+        repository.appendMessage(id, "hello there", fromUser = true)
+
+        val renamed = repository.renameConversation(id, "  My   Shop Chat  ")
+
+        assertNotNull(renamed)
+        val found = repository.find(id)!!
+        assertEquals("My Shop Chat", found.title)
+        assertEquals(listOf("hello there"), found.messages.map { it.text })
+    }
+
+    @Test
+    fun renamedTitleIsNotOverwrittenByLaterMessages() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        val id = repository.newConversation().first().id
+        repository.renameConversation(id, "Saree Prices")
+        repository.appendMessage(id, "what is the price?", fromUser = true)
+
+        assertEquals("Saree Prices", repository.find(id)!!.title)
+    }
+
+    @Test
+    fun blankRenameIsRejected() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        val id = repository.newConversation().first().id
+        repository.appendMessage(id, "first words", fromUser = true)
+
+        assertNull(repository.renameConversation(id, "   "))
+        assertEquals("first words", repository.find(id)!!.title)
+    }
+
+    @Test
+    fun renameUnknownConversationIsRejected() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        repository.newConversation()
+        assertNull(repository.renameConversation("does-not-exist", "Name"))
+    }
+
+    @Test
+    fun deleteConversationRemovesOnlyThatChat() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        val first = repository.newConversation().first().id
+        val second = repository.newConversation().first { it.id != first }.id
+        repository.appendMessage(first, "keep me", fromUser = true)
+
+        val remaining = repository.deleteConversation(second)
+
+        assertNotNull(remaining)
+        assertEquals(1, remaining!!.size)
+        assertEquals(first, remaining.single().id)
+        assertEquals(listOf("keep me"), repository.find(first)!!.messages.map { it.text })
+    }
+
+    @Test
+    fun deleteUnknownConversationIsRejected() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        repository.newConversation()
+        assertNull(repository.deleteConversation("does-not-exist"))
+        assertEquals(1, repository.load().size)
+    }
+
+    @Test
+    fun renamedConversationSurvivesRestart() = runBlocking {
+        val storage = FakeConversationStorage()
+        val firstRun = repository(storage)
+        val id = firstRun.newConversation().first().id
+        firstRun.renameConversation(id, "Remembered Name")
+
+        val secondRun = ConversationRepository(storage, clock = { 9_999L }, idGenerator = { "new-id" })
+        assertEquals("Remembered Name", secondRun.load().single().title)
+    }
+
+    @Test
+    fun newConversationStoresProjectId() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        val general = repository.newConversation().first { it.projectId == null }
+        val filed = repository.newConversation("project-1").first { it.id != general.id }
+
+        assertNull(general.projectId)
+        assertEquals("project-1", filed.projectId)
+    }
+
+    @Test
+    fun setProjectIdFilesAndReleasesChat() = runBlocking {
+        val repository = repository(FakeConversationStorage())
+        val id = repository.newConversation().first().id
+
+        repository.setProjectId(id, "project-1")
+        assertEquals("project-1", repository.find(id)!!.projectId)
+
+        repository.setProjectId(id, null)
+        assertNull(repository.find(id)!!.projectId)
+
+        assertNull(repository.setProjectId("does-not-exist", "project-1"))
+    }
 }
