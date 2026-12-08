@@ -1,0 +1,215 @@
+package com.sojibhuiya.jarves.plugins
+
+/**
+ * 0.2.40 — Plugin registry.
+ *
+ * The single rule that matters: a plugin tool is offered to Gemini Live
+ * ONLY when its plugin is enabled AND its status is CONNECTED. A plugin
+ * that is disabled, not connected, or blocked contributes no tools at all —
+ * the model never learns the tool name, so it can never call it by mistake
+ * and Jarves can never claim a result it did not earn.
+ *
+ * The 5 built-in tools (search_web, search_videos, play_video,
+ * control_playback, browse) stay as the built-in plugin: they are always
+ * offered, exactly as in 0.2.39.
+ *
+ * In 0.2.40 no plugin is connected yet: Facebook and Messenger need a real
+ * Facebook Page + Page access token, and Shopify is BLOCKED (no store, no
+ * card). That is the honest state, not a failure.
+ */
+object PluginRegistry {
+
+    const val ID_BUILT_IN = "builtin"
+    const val ID_FACEBOOK = "facebook"
+    const val ID_MESSENGER = "messenger"
+    const val ID_SHOPIFY = "shopify"
+
+    /** The label every piece of sample data must carry — never a real order. */
+    const val DEMO_LABEL = "ডেমো — আসল অর্ডার নয়"
+
+    /** The 5 tools Jarves already had in 0.2.39, now as the built-in plugin. */
+    val builtInTools: List<PluginTool> = listOf(
+        PluginTool(
+            name = "search_web",
+            descriptionBn = "ইন্টারনেটে এখনকার তথ্য খোঁজা"
+        ),
+        PluginTool(
+            name = "search_videos",
+            descriptionBn = "YouTube-এ ভিডিও খোঁজা"
+        ),
+        PluginTool(
+            name = "play_video",
+            descriptionBn = "বাছা ভিডিও চালানো"
+        ),
+        PluginTool(
+            name = "control_playback",
+            descriptionBn = "চলমান ভিডিও থামানো, চালানো বা ছোট করা"
+        ),
+        PluginTool(
+            name = "browse",
+            descriptionBn = "অ্যাপের ভেতরের ব্রাউজারে পাতা খোলা, স্ক্রল করা, লিংকে ক্লিক করা"
+        )
+    )
+
+    val builtInManifest: PluginManifest = PluginManifest(
+        id = ID_BUILT_IN,
+        nameBn = "Jarves-এর নিজের টুল",
+        descriptionBn = "খোঁজা, YouTube চালানো আর ব্রাউজার — অ্যাপের নিজের কাজ।",
+        version = 1,
+        tools = builtInTools,
+        permissionsBn = emptyList(),
+        secretsNeededBn = emptyList(),
+        status = PluginStatus.CONNECTED,
+        statusReasonBn = "অ্যাপের ভেতরেই আছে, আলাদা অ্যাকাউন্ট লাগে না।"
+    )
+
+    val facebookManifest: PluginManifest = PluginManifest(
+        id = ID_FACEBOOK,
+        nameBn = "Facebook Page",
+        descriptionBn = "পেজের পোস্ট আর কমেন্ট পড়া, পোস্ট করা। Facebook Page আর Page token লাগবে।",
+        version = 1,
+        tools = listOf(
+            PluginTool(
+                name = "facebook_read_posts",
+                descriptionBn = "পেজের পোস্ট পড়া",
+                parameters = listOf("page_id")
+            ),
+            PluginTool(
+                name = "facebook_publish_post",
+                descriptionBn = "পেজে পোস্ট করা (অনুমতি নিয়ে)",
+                parameters = listOf("page_id", "text")
+            ),
+            PluginTool(
+                name = "facebook_read_comments",
+                descriptionBn = "পোস্টের কমেন্ট পড়া",
+                parameters = listOf("post_id")
+            )
+        ),
+        permissionsBn = listOf("পেজের পোস্ট পড়া", "পোস্ট করা", "কমেন্ট পড়া"),
+        secretsNeededBn = listOf("Facebook Page", "Page access token"),
+        status = PluginStatus.NOT_CONNECTED,
+        statusReasonBn = "এখনো সংযুক্ত নয় — Facebook Page আর Page token জোড়া দিলে তবেই কাজ করবে।"
+    )
+
+    val messengerManifest: PluginManifest = PluginManifest(
+        id = ID_MESSENGER,
+        nameBn = "Messenger",
+        descriptionBn = "পেজের মেসেজ পড়া আর উত্তর দেওয়া। ২৪ ঘণ্টার ভেতরে উত্তর ফ্রি, কার্ড লাগে না।",
+        version = 1,
+        tools = listOf(
+            PluginTool(
+                name = "messenger_read_messages",
+                descriptionBn = "পেজের মেসেজ পড়া",
+                parameters = listOf("page_id")
+            ),
+            PluginTool(
+                name = "messenger_reply",
+                descriptionBn = "কাস্টমারের মেসেজের উত্তর দেওয়া (২৪ ঘণ্টার জানালার ভেতরে)",
+                parameters = listOf("recipient_id", "text")
+            )
+        ),
+        permissionsBn = listOf("পেজের মেসেজ পড়া", "মেসেজের উত্তর দেওয়া"),
+        secretsNeededBn = listOf("Facebook Page", "Page access token"),
+        status = PluginStatus.NOT_CONNECTED,
+        statusReasonBn = "এখনো সংযুক্ত নয় — Facebook Page আর Page token জোড়া দিলে তবেই কাজ করবে।"
+    )
+
+    val shopifyManifest: PluginManifest = PluginManifest(
+        id = ID_SHOPIFY,
+        nameBn = "Shopify",
+        descriptionBn = "দোকানের অর্ডার, পণ্য আর স্টক দেখা, অর্ডারের স্ট্যাটাস বদলানো। দোকান আর কার্ড লাগবে।",
+        version = 1,
+        tools = listOf(
+            PluginTool(
+                name = "shopify_read_orders",
+                descriptionBn = "দোকানের অর্ডার পড়া",
+                parameters = listOf("status")
+            ),
+            PluginTool(
+                name = "shopify_read_products",
+                descriptionBn = "পণ্য আর স্টক পড়া"
+            ),
+            PluginTool(
+                name = "shopify_update_order",
+                descriptionBn = "অর্ডারের স্ট্যাটাস বদলানো (অনুমতি নিয়ে)",
+                parameters = listOf("order_id", "status")
+            )
+        ),
+        permissionsBn = listOf("অর্ডার পড়া", "পণ্য আর স্টক পড়া", "অর্ডারের স্ট্যাটাস বদলানো"),
+        secretsNeededBn = listOf("Shopify দোকানের ঠিকানা", "Access token", "পেইড Shopify প্ল্যান", "কার্ড"),
+        status = PluginStatus.BLOCKED,
+        statusReasonBn = "এখন বন্ধ আছে — দোকান নেই, কার্ড নেই। দোকান আর কার্ডের ব্যবস্থা হলে তবেই সংযোগ করা যাবে।",
+        demoMode = true
+    )
+
+    /** Every plugin Jarves knows, built-in first. */
+    fun allPlugins(): List<PluginManifest> =
+        listOf(builtInManifest, facebookManifest, messengerManifest, shopifyManifest)
+
+    fun pluginById(id: String): PluginManifest? = allPlugins().find { it.id == id }
+
+    /**
+     * The tools Gemini Live may be told about.
+     *
+     * @param enabledIds plugin ids the user switched on in the Plugins screen.
+     * @param connectedIds plugin ids whose status is CONNECTED right now.
+     *
+     * Built-in tools are always included. A new plugin contributes its tools
+     * only when it is BOTH enabled and connected. Disabled, not-connected and
+     * blocked plugins contribute nothing — including Shopify, even in demo mode.
+     */
+    fun enabledTools(enabledIds: Set<String>, connectedIds: Set<String>): List<PluginTool> {
+        val tools = builtInTools.toMutableList()
+        for (manifest in listOf(facebookManifest, messengerManifest, shopifyManifest)) {
+            if (manifest.id in enabledIds && manifest.id in connectedIds &&
+                manifest.status == PluginStatus.CONNECTED
+            ) {
+                tools += manifest.tools
+            }
+        }
+        return tools
+    }
+
+    /** True when every enabled tool name in [tools] belongs to an enabled plugin. */
+    fun toolsAreFromEnabledPlugins(
+        tools: List<PluginTool>,
+        enabledIds: Set<String>
+    ): Boolean {
+        val allowed = enabledTools(enabledIds, enabledIds).map { it.name }.toSet()
+        return tools.all { it.name in allowed }
+    }
+
+    /** One clearly-labelled sample order. The label is part of the data, not the UI. */
+    data class DemoOrder(
+        val label: String,
+        val orderId: String,
+        val productBn: String,
+        val priceText: String,
+        val statusBn: String
+    )
+
+    /**
+     * Shopify demo data — sample orders only. Every order carries [DEMO_LABEL],
+     * so sample data can never be mistaken for a real order, and a demo order
+     * can never become a real one.
+     */
+    fun shopifyDemoOrders(): List<DemoOrder> = listOf(
+        DemoOrder(
+            label = DEMO_LABEL,
+            orderId = "ডেমো-১০০১",
+            productBn = "সিঁদুর-লাল সিল্ক শাড়ি (নমুনা)",
+            priceText = "দাম: ঠিক হয়নি",
+            statusBn = "অবস্থা: নমুনা — আসল অর্ডার নয়"
+        ),
+        DemoOrder(
+            label = DEMO_LABEL,
+            orderId = "ডেমো-১০০২",
+            productBn = "নেভি ব্লু শাড়ি (নমুনা)",
+            priceText = "দাম: ঠিক হয়নি",
+            statusBn = "অবস্থা: নমুনা — আসল অর্ডার নয়"
+        )
+    )
+
+    /** True only when the text carries the demo label — a demo must say so. */
+    fun carriesDemoLabel(text: String): Boolean = text.contains(DEMO_LABEL)
+}
