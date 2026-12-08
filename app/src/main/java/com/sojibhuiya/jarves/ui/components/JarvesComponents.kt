@@ -548,7 +548,7 @@ fun NavigationDrawer(
                 )
                 NavigationItem(
                     icon = JarvesIcons.Puzzle,
-                    label = "প্লাগইন",
+                    label = "Plugins",
                     selected = currentRoute == JarvesNavigation.PLUGINS,
                     onClick = { onNavigate(JarvesNavigation.PLUGINS) }
                 )
