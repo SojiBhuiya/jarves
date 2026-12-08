@@ -33,6 +33,9 @@ object PrefKeys {
     /** Serialized chat conversations (own key — no existing preference is migrated or rewritten). */
     val CONVERSATIONS_JSON = stringPreferencesKey("conversations_json")
 
+    /** Serialized projects (own key — chats, providers and credentials are untouched). */
+    val PROJECTS_JSON = stringPreferencesKey("projects_json")
+
     // ---- 0.2.40: plugin system. Tokens are ciphertext only, like the keys above. ----
 
     /** Plugin ids the user switched on, comma-separated — e.g. "facebook,messenger". */
