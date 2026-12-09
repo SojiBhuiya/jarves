@@ -1,5 +1,11 @@
 package com.sojibhuiya.jarves.ui.home
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -47,6 +54,7 @@ import com.sojibhuiya.jarves.chat.ChatMessage
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.chat.Project
 import com.sojibhuiya.jarves.ui.components.JarvesBackRow
+import com.sojibhuiya.jarves.ui.components.JarvesNavigation
 import com.sojibhuiya.jarves.ui.components.JarvesCard
 import com.sojibhuiya.jarves.ui.components.JarvesIcon
 import com.sojibhuiya.jarves.ui.components.JarvesIconButton
@@ -59,10 +67,8 @@ import com.sojibhuiya.jarves.ui.theme.JarvesTypography
 /**
  * 0.2.47: the new home page, built from the approved mockup.
  *
- * - No title text at the top — the top row holds only the menu button, so the
- *   drawer stays reachable. (The mockup shows an empty top; a bare menu icon
- *   is the only thing added, because without it the drawer has no entry point
- *   on Home except an edge swipe.)
+ * - No title text at the top and no drawer any more (0.2.48: the drawer is
+ *   gone — Home itself lists where to go, see the nav section below).
  * - The approved avatar fills the upper space. Tapping it starts / stops the
  *   live voice session, like the old voice orb. If the avatar bytes ever fail
  *   to decode, the old orb is shown instead — a bad asset never blanks Home.
@@ -80,7 +86,8 @@ fun JarvesHomeScreen(
     status: String,
     wakeState: WakeWordState,
     wakeListenerAvailable: Boolean,
-    onOpenDrawer: () -> Unit,
+    currentRoute: String,
+    onNavigate: (String) -> Unit,
     onVoiceClick: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenSkills: () -> Unit,
@@ -88,28 +95,62 @@ fun JarvesHomeScreen(
     onOpenChat: () -> Unit,
     onOpenYourWorld: () -> Unit
 ) {
+    // 0.2.48: gentle idle motion — the avatar is a still picture, so the
+    // motion is a slow drift + breathing scale + glow pulse + a tiny sway,
+    // all in graphicsLayer (no layout work, cheap on battery). This is a
+    // subtle motion effect, not a live 3D character.
+    val avatarMotion = rememberInfiniteTransition(label = "avatarMotion")
+    val driftY by avatarMotion.animateFloat(
+        initialValue = -AvatarMotion.DRIFT_DP,
+        targetValue = AvatarMotion.DRIFT_DP,
+        animationSpec = infiniteRepeatable(
+            tween(AvatarMotion.DRIFT_MILLIS, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "drift"
+    )
+    val breathe by avatarMotion.animateFloat(
+        initialValue = AvatarMotion.BREATHE_MIN,
+        targetValue = AvatarMotion.BREATHE_MAX,
+        animationSpec = infiniteRepeatable(
+            tween(AvatarMotion.BREATHE_MILLIS, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "breathe"
+    )
+    val glow by avatarMotion.animateFloat(
+        initialValue = AvatarMotion.GLOW_MIN,
+        targetValue = AvatarMotion.GLOW_MAX,
+        animationSpec = infiniteRepeatable(
+            tween(AvatarMotion.GLOW_MILLIS, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "glow"
+    )
+    val sway by avatarMotion.animateFloat(
+        initialValue = -AvatarMotion.SWAY_DEGREES,
+        targetValue = AvatarMotion.SWAY_DEGREES,
+        animationSpec = infiniteRepeatable(
+            tween(AvatarMotion.SWAY_MILLIS, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "sway"
+    )
+
     Column(Modifier.fillMaxSize()) {
-        // Slim top row: menu only, no title text.
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 22.dp, top = 6.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            JarvesIconButton(
-                icon = JarvesIcons.Menu,
-                contentDescription = "Open navigation",
-                onClick = onOpenDrawer,
-                tint = Color(0xFFB8C9D8)
-            )
-        }
         // The avatar takes the whole upper space.
         val avatarBitmap = remember { JarvesAvatarAsset.loadAvatarBitmap() }
         Box(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .graphicsLayer {
+                    translationY = driftY
+                    scaleX = breathe
+                    scaleY = breathe
+                    rotationZ = sway
+                },
             contentAlignment = Alignment.Center
         ) {
             if (avatarBitmap != null) {
@@ -123,7 +164,7 @@ fun JarvesHomeScreen(
                         .border(
                             1.dp,
                             if (wakeState == WakeWordState.LISTENING || wakeState == WakeWordState.SILENCED) {
-                                JarvesColors.Accent.copy(alpha = 0.45f)
+                                JarvesColors.Accent.copy(alpha = glow)
                             } else {
                                 JarvesColors.Border
                             },
@@ -168,6 +209,15 @@ fun JarvesHomeScreen(
                 modifier = Modifier.weight(1f)
             )
         }
+        // 0.2.48: the drawer is gone — Home itself lists where to go:
+        // Home, then Plugins below it, then Projects below that.
+        HomeNavSection(
+            currentRoute = currentRoute,
+            onNavigate = onNavigate,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp)
+        )
         // One-line status: the only place that says what Jarves is doing.
         Text(
             text = homeStatusLine(
@@ -209,6 +259,56 @@ fun homeStatusLine(
     wakeState == WakeWordState.LISTENING -> "Tap the avatar to talk"
     status.isNotBlank() -> status
     else -> "Tap the avatar to talk"
+}
+
+/**
+ * 0.2.48: Home's own navigation — the drawer is gone. Home is the current
+ * page; Plugins and Projects below it open those screens. The rows come
+ * from [homeNavDestinations] so the list is the same everywhere.
+ */
+@Composable
+private fun HomeNavSection(
+    currentRoute: String,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(JarvesDimens.CardRadius))
+            .background(JarvesColors.Surface)
+            .border(1.dp, JarvesColors.Border, RoundedCornerShape(JarvesDimens.CardRadius))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        homeNavDestinations().forEach { dest ->
+            val selected = currentRoute == dest.route
+            val icon = when (dest.route) {
+                JarvesNavigation.PLUGINS -> JarvesIcons.Puzzle
+                JarvesNavigation.PROJECTS -> JarvesIcons.Folder
+                else -> JarvesIcons.Bot
+            }
+            val tint = if (selected) JarvesColors.Accent else JarvesColors.TextSecondary
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
+                    .clickable(onClickLabel = dest.label, onClick = { onNavigate(dest.route) })
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                JarvesIcon(icon, contentDescription = null, tint = tint, size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = dest.label,
+                    color = tint,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -407,11 +507,18 @@ fun ChatPopupDialog(
     liveConnected: Boolean,
     onSend: (String) -> Unit,
     onOpenLink: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    // 0.2.48: New Chat inside the popup (like Claude/ChatGPT) and the mic
+    // handover — the wake listener stops before chat speech-to-text starts
+    // and resumes when it ends.
+    onNewChat: () -> Unit,
+    onChatMicStart: () -> Unit,
+    onChatMicEnd: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
     var micError by remember { mutableStateOf<String?>(null) }
+    var micRetries by remember { mutableStateOf(0) }
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
@@ -424,6 +531,36 @@ fun ChatPopupDialog(
         if (text.isEmpty()) return
         input = ""
         onSend(text)
+    }
+
+    // 0.2.48: the chat mic owns the mic — the wake-word listener is stopped
+    // first (onChatMicStart) and resumes when speech-to-text ends
+    // (onChatMicEnd). A "nothing heard" error retries once automatically,
+    // then shows a friendly Bengali message instead of a raw error code.
+    fun startChatStt() {
+        micError = null
+        listening = true
+        onChatMicStart()
+        SpeechToText.recognizeOnce(
+            context = context,
+            onResult = { heard ->
+                listening = false
+                micRetries = 0
+                onChatMicEnd()
+                input = if (input.isBlank()) heard else "$input $heard"
+            },
+            onError = { error ->
+                if (error.retryable && micRetries < 1) {
+                    micRetries++
+                    startChatStt()
+                } else {
+                    listening = false
+                    micRetries = 0
+                    onChatMicEnd()
+                    micError = error.message
+                }
+            }
+        )
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -446,6 +583,17 @@ fun ChatPopupDialog(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                // 0.2.48: New Chat is always offered inside the chat box,
+                // like Claude/ChatGPT — a fresh conversation, old chats stay
+                // saved in MEMORY.
+                TextButton(onClick = onNewChat) {
+                    Text(
+                        "New chat",
+                        color = JarvesColors.Accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
                 JarvesIconButton(
                     icon = JarvesIcons.X,
                     contentDescription = "Close chat",
@@ -507,21 +655,7 @@ fun ChatPopupDialog(
                 JarvesIconButton(
                     icon = JarvesIcons.Mic,
                     contentDescription = "Speak — speech to text",
-                    onClick = {
-                        micError = null
-                        listening = true
-                        SpeechToText.recognizeOnce(
-                            context = context,
-                            onResult = { heard ->
-                                listening = false
-                                input = if (input.isBlank()) heard else "$input $heard"
-                            },
-                            onError = { error ->
-                                listening = false
-                                micError = error
-                            }
-                        )
-                    },
+                    onClick = { if (!listening) startChatStt() },
                     tint = if (listening) JarvesColors.Accent else JarvesColors.TextSecondary
                 )
                 Spacer(Modifier.width(8.dp))
@@ -579,7 +713,10 @@ fun MemoryScreen(
     conversations: List<Conversation>,
     projects: List<Project>,
     onOpenChat: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    // 0.2.48: New Chat stays reachable from MEMORY too — a fresh
+    // conversation, while every old chat stays listed below.
+    onNewChat: () -> Unit = {}
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -604,6 +741,25 @@ fun MemoryScreen(
                 color = JarvesColors.TextSecondary,
                 fontSize = 13.sp
             )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(JarvesDimens.CardRadius))
+                    .background(JarvesColors.ButtonPrimary)
+                    .border(1.dp, JarvesColors.ButtonPrimaryBorder, RoundedCornerShape(JarvesDimens.CardRadius))
+                    .clickable(onClickLabel = "New chat", onClick = onNewChat)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                JarvesIcon(JarvesIcons.Add, contentDescription = null, tint = JarvesColors.Accent, size = 16.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "New chat",
+                    color = JarvesColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             if (conversations.isEmpty()) {
                 Text(
                     "Nothing remembered yet — talk to Jarves and it will show up here.",
@@ -611,7 +767,9 @@ fun MemoryScreen(
                     fontSize = 13.sp
                 )
             }
-            conversations.sortedByDescending { it.updatedAt }.forEach { conversation ->
+            // 0.2.48: every saved chat, newest first — popup chats are
+            // saved into the same store, so they appear here too.
+            historyForMemory(conversations).forEach { conversation ->
                 val projectName = conversation.projectId
                     ?.let { id -> projects.firstOrNull { it.id == id }?.name }
                 val preview = conversation.messages.lastOrNull()?.text.orEmpty()
@@ -659,3 +817,4 @@ fun MemoryScreen(
         }
     }
 }
+
