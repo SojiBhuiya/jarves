@@ -482,10 +482,10 @@ class HomeStateTest {
     @Test
     fun `avatar diagnostics says READY with the figure that is showing`() {
         val line = avatarDiagnosticsText(
-            Avatar3dLoadState.READY, "girl · WebGL2", ""
+            Avatar3dLoadState.READY, "face · WebGL2", ""
         )
         assertTrue(line.contains("READY"))
-        assertTrue(line.contains("girl · WebGL2"))
+        assertTrue(line.contains("face · WebGL2"))
         assertTrue(line.contains("downloads: none"))
     }
 
@@ -538,12 +538,12 @@ class HomeStateTest {
     @Test
     fun `avatar page detail records every fact of the start`() {
         val detail = avatarPageDetail(
-            alive = true, bridge = true, webgl = "WebGL2", frames = 12, figure = "girl-2d"
+            alive = true, bridge = true, webgl = "WebGL2", frames = 12, figure = "face-2d"
         )
         assertTrue(detail.contains("JS: alive"))
         assertTrue(detail.contains("bridge: yes"))
         assertTrue(detail.contains("WebGL: WebGL2"))
-        assertTrue(detail.contains("figure: girl-2d"))
+        assertTrue(detail.contains("figure: face-2d"))
         assertTrue(detail.contains("frames: 12"))
     }
 
@@ -564,7 +564,7 @@ class HomeStateTest {
     fun `avatar page detail records a missing bridge method`() {
         val detail = avatarPageDetail(
             alive = true, bridge = true, webgl = "WebGL2", frames = 230,
-            figure = "girl", bridgeMethod = false
+            figure = "face", bridgeMethod = false
         )
         assertTrue(detail.contains("bridge: yes"))
         assertTrue(detail.contains("method: missing"))
@@ -575,25 +575,25 @@ class HomeStateTest {
     fun `avatar page detail records a working bridge method`() {
         val detail = avatarPageDetail(
             alive = true, bridge = true, webgl = "WebGL2", frames = 12,
-            figure = "girl", bridgeMethod = true
+            figure = "face", bridgeMethod = true
         )
         assertTrue(detail.contains("method: ok"))
     }
 
     @Test
     fun `avatar page probe parses all six fields`() {
-        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|girl|method\"")
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|face|method\"")
         assertTrue(probe.alive)
         assertTrue(probe.bridge)
         assertTrue(probe.bridgeMethod)
         assertEquals("WebGL2", probe.webgl)
         assertEquals(230, probe.frames)
-        assertEquals("girl", probe.figure)
+        assertEquals("face", probe.figure)
     }
 
     @Test
     fun `avatar page probe reads a missing bridge method as false`() {
-        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|girl|nomethod\"")
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|face|nomethod\"")
         assertTrue(probe.alive)
         assertTrue(probe.bridge)
         assertFalse(probe.bridgeMethod)
@@ -601,7 +601,7 @@ class HomeStateTest {
 
     @Test
     fun `avatar page probe defaults an old five-field result`() {
-        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|5|girl\"")
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|5|face\"")
         assertTrue(probe.alive)
         assertFalse(probe.bridgeMethod)
         assertEquals(5, probe.frames)
@@ -626,62 +626,62 @@ class HomeStateTest {
         assertEquals(0, probe.frames)
     }
 
-    // 0.2.53: the native Canvas 2D girl is pure Kotlin, so her shape is
-    // checked here — the composable only renders her.
+    // 0.2.54: the native face image is pure Kotlin, so its motion is
+    // checked here — the composable only renders it. There is no blink
+    // and no lip-sync on purpose: the face is a smoke figure, its eyes
+    // and lips are faint, so the animation is breathing, sway, glow,
+    // flowing light strands, and a speaking glow.
     @Test
-    fun `girl face has six hair strands and a closed mouth when quiet`() {
-        val frame = girlFaceFrame(tSec = 0f, talkLevel = 0f)
-        // Six front hair strands framing the face, 8 points each.
-        assertEquals(6, frame.frontHair.size)
-        assertTrue(frame.frontHair.all { it.size == 8 })
-        assertEquals(0f, frame.mouthOpen, 0.0001f)
-        assertTrue(frame.blink in 0f..1f)
+    fun `face image has eight light strands and breathes in range`() {
+        val frame = faceImageFrame(tSec = 0f, talkLevel = 0f)
+        // Eight light strands around the face, 8 points each.
+        assertEquals(8, frame.strands.size)
+        assertTrue(frame.strands.all { it.size == 8 })
+        // Breathing scale stays inside 1.0..1.03.
+        assertTrue(frame.scale in 1.0f..1.03f)
+        assertTrue(frame.glowPulse in 0f..1f)
     }
 
     @Test
-    fun `girl eyes are shut mid-blink and open a second later`() {
-        // The blink closes over ~160 ms in a 3.8 s cycle.
-        assertTrue(blinkAmount(0.08f) > 0.9f)
-        assertEquals(0f, blinkAmount(1f), 0.0001f)
+    fun `face image is centred and untilted at rest`() {
+        // At t = 0 with no gesture, the face sits centred: no drift, no tilt.
+        val frame = faceImageFrame(tSec = 0f, talkLevel = 0f)
+        assertEquals(0f, frame.driftX, 0.0001f)
+        assertEquals(0f, frame.driftY, 0.0001f)
+        assertEquals(0f, frame.tiltDeg, 0.0001f)
     }
 
     @Test
-    fun `girl mouth opens with the voice and stays shut when quiet`() {
-        assertEquals(0f, girlMouthOpen(0f, 0f), 0.0001f)
-        assertTrue(girlMouthOpen(1f, 1f) > 0f)
+    fun `face glow brightens with the voice and is calm when quiet`() {
+        val quiet = faceImageFrame(tSec = 0f, talkLevel = 0f)
+        assertEquals(0f, quiet.talkGlow, 0.0001f)
+        val speaking = faceImageFrame(tSec = 1f, talkLevel = 1f)
+        assertTrue(speaking.talkGlow > 0f)
     }
 
     @Test
-    fun `girl head rotation is identity at zero angles`() {
-        val rotated = rotateGirlPoint(0.1f, 0.4f, 0.05f, 0f, 0f, 0f)
-        assertEquals(0.1f, rotated[0], 0.0001f)
-        assertEquals(0.4f, rotated[1], 0.0001f)
-        assertEquals(0.05f, rotated[2], 0.0001f)
+    fun `face nod gesture dips the face down`() {
+        val idle = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = null, gestureProgress = 0f)
+        val nod = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = "nod", gestureProgress = 0.5f)
+        assertTrue(nod.driftY > idle.driftY)
     }
 
     @Test
-    fun `girl nod gesture raises the head pitch`() {
-        val idle = girlHeadAngles(0f, 0f, null, 0f)
-        val nod = girlHeadAngles(0f, 0f, "nod", 0.5f)
-        assertTrue(nod.pitch > idle.pitch)
-    }
-
-    @Test
-    fun `girl wave gesture boosts the hair`() {
-        val idle = girlHeadAngles(0f, 0f, null, 0f)
-        val wave = girlHeadAngles(0f, 0f, "wave", 0.5f)
+    fun `face wave gesture boosts the light strands`() {
+        val idle = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = null, gestureProgress = 0f)
+        val wave = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = "wave", gestureProgress = 0.5f)
         assertTrue(wave.hairBoost > idle.hairBoost)
     }
 
     @Test
-    fun `girl hair moves over time`() {
-        val first = girlFaceFrame(tSec = 0f, talkLevel = 0f)
-        val later = girlFaceFrame(tSec = 1f, talkLevel = 0f)
-        val hairX = { frame: GirlFaceFrame ->
-            frame.frontHair.flatten().map { it.first }
+    fun `face light strands move over time`() {
+        val first = faceImageFrame(tSec = 0f, talkLevel = 0f)
+        val later = faceImageFrame(tSec = 1f, talkLevel = 0f)
+        val strandX = { frame: FaceImageFrame ->
+            frame.strands.flatten().map { it.first }
         }
-        assertEquals(hairX(first).size, hairX(later).size)
-        assertTrue(hairX(first) != hairX(later))
+        assertEquals(strandX(first).size, strandX(later).size)
+        assertTrue(strandX(first) != strandX(later))
     }
 
     @Test
@@ -693,4 +693,3 @@ class HomeStateTest {
         assertTrue(gestureEnvelope(0.1f, 0.2f, 0.3f) < 1f)
     }
 }
-

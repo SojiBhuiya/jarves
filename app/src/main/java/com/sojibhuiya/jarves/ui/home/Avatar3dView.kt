@@ -17,7 +17,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 0.2.50: the real 3D avatar — a WebView running the procedural girl avatar
+ * 0.2.50: the real 3D avatar — a WebView running the approved face image
  * in app/src/main/assets/avatar3d/avatar.html (plain hand-written WebGL:
  * NO Three.js, NO CDN, NO model download — see that file for why 0.2.49
  * failed silently on the phone).
@@ -92,8 +92,8 @@ class Avatar3dController {
 
     /**
      * The live voice level, 0 (silent) to 1 (loud), ~10x a second while
-     * Jarves speaks. The page smooths it and drives the glow, the mouth
-     * and the head bob. 0 when Jarves is quiet — the figure goes idle.
+     * Jarves speaks. The page smooths it and drives the glow and the face
+     * motion. 0 when Jarves is quiet — the figure goes idle.
      */
     fun setTalkLevel(level: Float) {
         val view = webView ?: return
@@ -271,10 +271,10 @@ fun Avatar3dView(
                                     probe.frames, probe.figure, probe.bridgeMethod
                                 )
                                 if (probe.frames >= READY_MIN_FRAMES) {
-                                    val model = if (probe.figure == "girl-2d") {
-                                        "girl · Canvas 2D"
+                                    val model = if (probe.figure == "face-2d") {
+                                        "face · Canvas 2D"
                                     } else {
-                                        "girl · ${probe.webgl}"
+                                        "face · ${probe.webgl}"
                                     }
                                     reportReadyOnce(model)
                                 } else if (roundsLeft > 1) {
@@ -339,7 +339,7 @@ private const val READY_MIN_FRAMES = 2
 
 /**
  * 0.2.52: the page status probe, shared by the 4 s alive check and the
- * ready poll. Returns "alive|bridge|WebGL2|230|girl|method" — the
+ * ready poll. Returns "alive|bridge|WebGL2|230|face|method" — the
  * last field is whether the JarvesAvatar bridge METHOD (onReady) is a
  * function, not just whether the bridge object exists. The 0.2.51 phone
  * test proved the object exists while the ready call never lands, so

@@ -3,7 +3,6 @@ package com.sojibhuiya.jarves.ui.home
 import com.sojibhuiya.jarves.chat.ChatMessage
 import com.sojibhuiya.jarves.chat.Conversation
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
 /**
@@ -372,7 +371,7 @@ fun avatarVoiceStatusText(state: AvatarVoiceState, wakeState: WakeWordState): St
  * guesses. The figure is built into the page — there are no downloads —
  * so the line records the load state, which figure is showing, and the
  * exact failure reason when it failed. [model] is the label the page
- * reported on ready (e.g. "girl · WebGL2"); [error] is the exact
+ * reported on ready (e.g. "face · WebGL2"); [error] is the exact
  * message the page, the WebView watchdog, or the load timeout reported.
  *
  * 0.2.51: [detail] is the page watchdog's exact position
@@ -418,7 +417,7 @@ data class AvatarPageProbe(
 
 /**
  * 0.2.52: parses the probe's pipe string
- * ("alive|bridge|WebGL2|230|girl|method") into [AvatarPageProbe].
+ * ("alive|bridge|WebGL2|230|face|method") into [AvatarPageProbe].
  * evaluateJavascript hands the value back JSON-quoted, so the quotes
  * are stripped first. A null, empty or short result parses to defaults
  * (an old five-field probe reads as bridgeMethod = false).
@@ -440,7 +439,7 @@ fun parseAvatarPageProbe(result: String?): AvatarPageProbe {
  * [alive] is whether the page's script ran, [bridge] whether the
  * JarvesAvatar JS bridge is present, [webgl] which WebGL the page got
  * ("WebGL2", "WebGL", "none"), [frames] how many frames the page drew,
- * [figure] which figure is showing ("girl", "girl-2d", "none").
+ * [figure] which figure is showing ("face", "face-2d", "none").
  * 0.2.52: [bridgeMethod] is whether the bridge METHOD (onReady) is a
  * function — the 0.2.51 phone test proved the object can exist while
  * the ready call never lands.
@@ -541,68 +540,55 @@ class ChatPopupHistory(
 }
 
 // ----------------------------------------------------------------------------
-// 0.2.53: the girl avatar as pure Kotlin — a simplified twin of the girl
-// the page draws (avatar.html: computeGirlState + drawGirl), so the native
-// Compose Canvas 2D fallback (HomeScreen.kt) shows a GIRL, not dots, when
-// the WebView fails. The user rejected the dotted hologram (0.2.52 phone
-// test: "আমি তো এমন চাইনি আমি চাই মেয়ের avatar"), so the fallback must
-// also be a girl: oval face, real eyes that blink, lips that open with
-// the voice, long hair, shoulders. Pure, so it is unit-tested in
-// HomeStateTest; the composable only renders it.
+// 0.2.54: the face-image avatar as pure Kotlin — a twin of the face the
+// page draws (avatar.html: computeFaceState + drawFace), so the native
+// Compose fallback (HomeScreen.kt) shows the SAME approved face when the
+// WebView fails. The user rejected the 0.2.53 drawn girl and asked for
+// the earlier approved face back: the glowing smoke-girl face from the
+// af92efcc mockup, already embedded in JarvesAvatarAsset. The face is a
+// smoke figure in 3/4 profile — its eyes and lips are faint — so there
+// is NO fake blink and NO lip-sync here: the animation is breathing,
+// sway, glow, flowing light strands, and a speaking glow. Pure, so it
+// is unit-tested in HomeStateTest; the composable only renders it.
 // ----------------------------------------------------------------------------
 
-/** The head's rotation, from the clock, the voice level and the gesture. */
-data class GirlHeadAngles(val pitch: Float, val yaw: Float, val roll: Float, val hairBoost: Float)
-
 /**
- * The figure's constants — identical to avatar.html, so the page and the
- * native fallback draw the same girl.
+ * The face image's constants — identical to avatar.html, so the page and
+ * the native fallback move the same face.
  */
-object GirlFigure {
-    /** Head rotation pivot (figure units, y up; head top ~+0.55, chest ~-0.52). */
-    const val NECK_Y = 0.22f
-    /** Front hair strands, points per strand. */
-    const val HAIR_STRANDS = 6
-    const val HAIR_POINTS = 8
+object FaceFigure {
+    /** Breathing scale: 1.0 at rest, 1.03 at the inhale. */
+    const val BREATHE_MIN = 1.0f
+    const val BREATHE_MAX = 1.03f
+    /** One breath in-and-out, in seconds. */
+    const val BREATHE_SECONDS = 4.5f
+    /** Light strands drifting around the face, points per strand. */
+    const val STRANDS = 8
+    const val STRAND_POINTS = 8
 }
 
-/** One frame of the girl avatar: face state + front hair polylines. */
-data class GirlFaceFrame(
-    val angles: GirlHeadAngles,
-    /** 0 = eyes open, 1 = eyes shut. */
-    val blink: Float,
-    /** 0 = lips closed, 1 = fully open. */
-    val mouthOpen: Float,
-    /** -1..1, shoulders rise on the inhale. */
-    val breath: Float,
+/** One frame of the face-image avatar: transform + glow + light strands. */
+data class FaceImageFrame(
+    /** Breathing scale, 1.0..1.03. */
+    val scale: Float,
+    /** Slow horizontal drift, panel-width fraction, either way. */
+    val driftX: Float,
+    /** Slow vertical drift, panel-height fraction, either way. */
+    val driftY: Float,
+    /** Head tilt in degrees, either way. */
+    val tiltDeg: Float,
     /** 0..1, the glow's slow pulse. */
     val glowPulse: Float,
+    /** Extra glow 0..0.35 from the voice level. */
+    val talkGlow: Float,
     val talkLevel: Float,
-    /** Front hair strands, each a polyline of (x, y) figure units,
-     * already rotated with the head — the composable just strokes them. */
-    val frontHair: List<List<Pair<Float, Float>>>
+    /** Light-strand flow boost (1 idle, up to 2.5 while waving). */
+    val hairBoost: Float,
+    /** Glowing light strands around the face, each a polyline of (x, y)
+     * panel fractions (0..1, y down) — the composable strokes them over
+     * the image. */
+    val strands: List<List<Pair<Float, Float>>>
 )
-
-/**
- * Rotate a point around the neck pivot: yaw (Y), then pitch (X), then
- * roll (Z). Same order as the page's head-group transform, so the hair
- * moves with the head in both renderers.
- */
-fun rotateGirlPoint(
-    x: Float, y: Float, z: Float,
-    pitch: Float, yaw: Float, roll: Float
-): FloatArray {
-    val dx = x
-    val dy = y - GirlFigure.NECK_Y
-    val dz = z
-    val cy = cos(yaw); val sy = sin(yaw)
-    val x1 = dx * cy + dz * sy; val z1 = -dx * sy + dz * cy; val y1 = dy
-    val cx = cos(pitch); val sx = sin(pitch)
-    val y2 = y1 * cx - z1 * sx; val z2 = y1 * sx + z1 * cx; val x2 = x1
-    val cz = cos(roll); val sz = sin(roll)
-    val x3 = x2 * cz - y2 * sz; val y3 = x2 * sz + y2 * cz; val z3 = z2
-    return floatArrayOf(x3, y3 + GirlFigure.NECK_Y, z3)
-}
 
 /**
  * The 0.2.51 nod-as-one-dip and wave-as-swaying-hair envelope: ramps up
@@ -620,93 +606,61 @@ fun gestureEnvelope(progress: Float, rise: Float, fall: Float): Float =
     }
 
 /**
- * The head's tilt from the clock, the voice level and the gesture, in the
- * same numbers as the page's computeGirlState: slow breathing sway, a
- * slow nod while speaking, and the nod gesture as one dip peaking
- * mid-gesture. Wave shakes the head slightly and makes the hair flow.
+ * One frame of the face-image avatar — the Kotlin twin of the page's
+ * computeFaceState + strand geometry: breathing scale, slow drift and
+ * tilt, glow pulse, speaking glow, and eight light strands drifting
+ * around the face edges, swaying on sine waves. [tSec] is seconds since
+ * the figure started; [talkLevel] is 0..1; [gesture] is "wave" / "nod" /
+ * null with [gestureProgress] 0..1. Nod dips the face down once,
+ * mid-gesture; wave shakes the tilt and makes the strands flow.
  */
-fun girlHeadAngles(
+fun faceImageFrame(
     tSec: Float,
     talkLevel: Float,
     gesture: String? = null,
     gestureProgress: Float = 0f
-): GirlHeadAngles {
-    val w = (Math.PI.toFloat() * 2f) / 6f
-    val yaw = 0.08f * sin(w * tSec)
-    val basePitch = 0.02f * sin(w * tSec * 0.5f) + talkLevel * 0.08f * sin(tSec * 6f)
-    val roll = 0.015f * sin(w * 0.8f * tSec)
-    var pitch = basePitch
+): FaceImageFrame {
+    val twoPi = PI.toFloat() * 2f
+    val scale = FaceFigure.BREATHE_MIN + (FaceFigure.BREATHE_MAX - FaceFigure.BREATHE_MIN) *
+        (0.5f + 0.5f * sin(tSec * (twoPi / FaceFigure.BREATHE_SECONDS)))
+    val driftX = 0.012f * sin(tSec * (twoPi / 6f))
+    var driftY = 0.008f * sin(tSec * (twoPi / FaceFigure.BREATHE_SECONDS))
+    var tiltDeg = 0.7f * sin(tSec * (twoPi / 7f))
     var hairBoost = 1f
     when (gesture) {
-        "nod" -> pitch += 0.18f * sin(gestureProgress * Math.PI.toFloat()) *
+        "nod" -> driftY += 0.02f * sin(gestureProgress * PI.toFloat()) *
             gestureEnvelope(gestureProgress, 0.5f, 0.5f)
         "wave" -> {
             val env = gestureEnvelope(gestureProgress, 0.5f, 0.5f)
-            pitch += 0.12f * sin(gestureProgress * Math.PI.toFloat()) * env
+            tiltDeg += 1.2f * sin(gestureProgress * PI.toFloat() * 4f) * env
             hairBoost = 1f + 1.5f * env
         }
     }
-    return GirlHeadAngles(pitch, yaw, roll, hairBoost)
-}
+    val glowPulse = 0.5f + 0.5f * sin(tSec * (twoPi / 4f))
+    val talkGlow = talkLevel * 0.35f
 
-/** Eyes shut briefly every ~3.8 s: 0 = open, 1 = shut. Same as the page. */
-fun blinkAmount(tSec: Float): Float {
-    val c = tSec % 3.8f
-    if (c < 0.16f) { val u = c / 0.16f; return sin(u * PI.toFloat()) }
-    return 0f
-}
-
-/** Mouth opening 0..1 from the voice level. Same as the page. */
-fun girlMouthOpen(tSec: Float, talkLevel: Float): Float =
-    (talkLevel * (0.7f + 0.3f * sin(tSec * 11f))).coerceIn(0f, 1f)
-
-/**
- * One frame of the girl avatar — the Kotlin twin of the page's
- * computeGirlState + drawGirl: head angles, blink, mouth, breath, glow,
- * and six front hair strands framing the face and falling to mid-chest,
- * swaying on sine waves. [tSec] is seconds since the figure started;
- * [talkLevel] is 0..1; [gesture] is "wave" / "nod" / null with
- * [gestureProgress] 0..1.
- */
-fun girlFaceFrame(
-    tSec: Float,
-    talkLevel: Float,
-    gesture: String? = null,
-    gestureProgress: Float = 0f
-): GirlFaceFrame {
-    val angles = girlHeadAngles(tSec, talkLevel, gesture, gestureProgress)
-    val pitch = angles.pitch; val yaw = angles.yaw; val roll = angles.roll
-    val hairBoost = angles.hairBoost
-    val blink = blinkAmount(tSec)
-    val mouthOpen = girlMouthOpen(tSec, talkLevel)
-    val breath = sin(tSec * (PI.toFloat() * 2f / 4.5f))
-    val glowPulse = 0.5f + 0.5f * sin(tSec * (PI.toFloat() * 2f / 4f))
-
-    // Front hair: six strands, roots on the hairline, tips at mid-chest,
-    // bowed outward, swaying — the same numbers as the page.
-    val strands = ArrayList<List<Pair<Float, Float>>>(GirlFigure.HAIR_STRANDS)
+    // Light strands: eight strands at the panel edges, top to bottom,
+    // swaying — the same numbers as the page.
+    val strands = ArrayList<List<Pair<Float, Float>>>(FaceFigure.STRANDS)
     for (side in listOf(-1f, 1f)) {
-        for (i in 0 until 3) {
-            val rootX = side * (0.075f + i * 0.02f)
-            val rootY = 0.48f - i * 0.02f
-            val tipX = side * (0.17f + i * 0.05f)
-            val tipY = -0.32f - i * 0.05f
+        for (i in 0 until 4) {
+            val baseX = 0.5f + side * (0.36f + i * 0.04f)
             val phase = (side * 3f + i) * 0.9f
-            val midX = (rootX + tipX) / 2f + side * 0.03f +
+            val midX = baseX + side * 0.02f +
                 sin(tSec * 1.4f + phase) * 0.02f * hairBoost
-            val midY = (rootY + tipY) / 2f
-            val endX = tipX + sin(tSec * 1.4f + phase + 0.8f) * 0.028f * hairBoost
-            val pts = ArrayList<Pair<Float, Float>>(GirlFigure.HAIR_POINTS)
-            for (k in 0 until GirlFigure.HAIR_POINTS) {
-                val u = k.toFloat() / (GirlFigure.HAIR_POINTS - 1)
+            val endX = baseX + sin(tSec * 1.4f + phase + 0.8f) * 0.028f * hairBoost
+            val pts = ArrayList<Pair<Float, Float>>(FaceFigure.STRAND_POINTS)
+            for (k in 0 until FaceFigure.STRAND_POINTS) {
+                val u = k.toFloat() / (FaceFigure.STRAND_POINTS - 1)
                 val iu = 1f - u
-                val qx = iu * iu * rootX + 2f * iu * u * midX + u * u * endX
-                val qy = iu * iu * rootY + 2f * iu * u * midY + u * u * tipY
-                val rp = rotateGirlPoint(qx, qy, 0.05f, pitch, yaw, roll)
-                pts.add(rp[0] to rp[1])
+                val qx = iu * iu * baseX + 2f * iu * u * midX + u * u * endX
+                val qy = iu * iu * 0.06f + 2f * iu * u * 0.5f + u * u * 0.94f
+                pts.add(qx to qy)
             }
             strands.add(pts)
         }
     }
-    return GirlFaceFrame(angles, blink, mouthOpen, breath, glowPulse, talkLevel, strands)
+    return FaceImageFrame(
+        scale, driftX, driftY, tiltDeg, glowPulse, talkGlow, talkLevel, hairBoost, strands
+    )
 }
