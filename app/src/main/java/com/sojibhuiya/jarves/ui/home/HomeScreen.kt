@@ -54,7 +54,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Stroke
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -79,6 +82,8 @@ import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
 import com.sojibhuiya.jarves.ui.theme.JarvesTypography
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * 0.2.47: the new home page, built from the approved mockup.
@@ -282,7 +287,7 @@ fun JarvesHomeScreen(
                     .clickable(onClickLabel = "Talk to Jarves", onClick = onVoiceClick)
             )
             // 0.2.51: if the 3D cannot start, the avatar still moves — a
-            // native Compose Canvas 2D hologram (the same figure the page
+            // native Compose Canvas 2D girl (the same figure the page
             // draws, pure Kotlin in HomeState.kt) fills the panel. A dead
             // WebView can no longer leave the panel empty: the 0.2.50
             // phone test showed only the error, and the user still had no
@@ -300,7 +305,7 @@ fun JarvesHomeScreen(
                             .weight(1f)
                             .fillMaxWidth()
                     ) {
-                        Hologram2dFigure(
+                        GirlFigure2d(
                             talkLevel = talkLevel,
                             gesture = avatarGesture,
                             modifier = Modifier.fillMaxSize()
@@ -1246,24 +1251,25 @@ fun MemoryScreen(
 
 
 /**
- * 0.2.51: the native Canvas 2D hologram — the same figure the page draws
- * (pure Kotlin in HomeState.kt: holoFigureFrame), rendered with plain
+ * 0.2.53: the native Canvas 2D girl — the same girl the page draws
+ * (pure Kotlin in HomeState.kt: girlFaceFrame), rendered with plain
  * Compose Canvas, no WebView and no WebGL at all. Shown when the 3D
- * WebView failed, so the avatar ALWAYS moves: hair flows continuously,
- * the chest breathes, the glow pulses, the mouth opens with the live
- * voice level, and Wave / Nod work from the Gesture tab. The figure
- * units map to pixels the same way the page's Canvas 2D backend does
- * (figure spans y -0.55..+0.55, centred); points and lines draw with
- * additive blending, like the WebGL hologram glow.
+ * WebView failed, so the avatar ALWAYS shows a girl: oval face, real
+ * eyes that blink, lips that open with the live voice level, long hair
+ * flowing continuously, the chest breathing, the glow pulsing, and Wave /
+ * Nod working from the Gesture tab. Figure units map to pixels the same
+ * way the page's Canvas 2D backend does (figure spans y -0.55..+0.55,
+ * centred). The 0.2.51/0.2.52 dotted hologram is gone — the user
+ * rejected it and asked for a girl.
  */
 @Composable
-private fun Hologram2dFigure(
+private fun GirlFigure2d(
     talkLevel: Float,
     gesture: String?,
     modifier: Modifier = Modifier
 ) {
     // A continuous clock: 0..1 over 12 s, restarting — the figure's time.
-    val clockTransition = rememberInfiniteTransition(label = "hologram2dClock")
+    val clockTransition = rememberInfiniteTransition(label = "girl2dClock")
     val clock by clockTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -1292,15 +1298,15 @@ private fun Hologram2dFigure(
     }
     Canvas(modifier) {
         val tSec = clock * 12f
-        val frame = holoFigureFrame(tSec, speakBoost, gesture, gestureAnim.value)
+        val frame = girlFaceFrame(tSec, speakBoost, gesture, gestureAnim.value)
         // Figure units -> pixels: the figure spans y -0.55..+0.55, centred.
         val scale = size.height * 0.77f
         val cx = size.width / 2f
         val cy = size.height * 0.5f
         fun px(x: Float) = cx + x * scale
         fun py(y: Float) = cy - y * scale
-        fun persp(z: Float) = 1f / (1f + z * 0.25f)
-        val pointScale = minOf(size.width, size.height) / 380f
+        val glowBoost = 1f + speakBoost * 0.9f
+
         // Halo behind the head: soft glow, pulsing at idle, bright while speaking.
         val haloOpacity = 0.22f + frame.glowPulse * 0.08f + speakBoost * 0.35f
         val haloRadius = 0.45f * (0.9f + frame.glowPulse * 0.05f + speakBoost * 0.15f) * scale
@@ -1317,26 +1323,293 @@ private fun Hologram2dFigure(
             radius = haloRadius,
             center = Offset(px(0f), py(0.38f))
         )
-        // Lines first (behind the dots): bust hoops and flowing hair strands.
-        for (line in frame.lines) {
+
+        // Back hair: a solid mass behind the shoulders, falling to the chest.
+        val backHair = Path().apply {
+            moveTo(px(-0.16f), py(0.34f))
+            cubicTo(px(-0.17f), py(0.15f), px(-0.16f), py(-0.25f), px(-0.15f), py(-0.52f))
+            lineTo(px(0.15f), py(-0.52f))
+            cubicTo(px(0.16f), py(-0.25f), px(0.17f), py(0.15f), px(0.16f), py(0.34f))
+            cubicTo(px(0.11f), py(0.56f), px(-0.11f), py(0.56f), px(-0.16f), py(0.34f))
+            close()
+        }
+        drawPath(
+            backHair,
+            Brush.verticalGradient(
+                listOf(Color(0xFF2B8FD0), Color(0xFF0A2F4A)),
+                startY = py(0.34f),
+                endY = py(-0.52f)
+            )
+        )
+        // Back strands: two long glowing strands over the mass, swaying.
+        for (side in listOf(-1f, 1f)) {
+            val bx = side * 0.12f
+            val sway = sin(tSec * 1.2f + side * 0.6f) * 0.015f * frame.angles.hairBoost
+            val strand = Path().apply {
+                moveTo(px(bx), py(0.28f))
+                quadraticBezierTo(px(bx + sway * 2f), py(-0.10f), px(bx + sway * 3f), py(-0.48f))
+            }
+            drawPath(strand, Color(0xFF78D2FF).copy(alpha = 0.65f), style = Stroke(width = maxOf(1f, 0.009f * scale), cap = StrokeCap.Round))
+            drawPath(strand, Color(0xFFC8F0FF).copy(alpha = 0.8f), style = Stroke(width = maxOf(1f, 0.003f * scale), cap = StrokeCap.Round))
+        }
+
+        // Shoulders / chest: a curved shape, rising on the inhale, with a V-neckline.
+        val shoulderY = frame.breath * 0.008f
+        val shoulderPath = Path().apply {
+            moveTo(px(-0.30f), py(-0.16f + shoulderY))
+            cubicTo(px(-0.30f), py(0.02f + shoulderY), px(-0.18f), py(0.075f + shoulderY), px(-0.10f), py(0.085f + shoulderY))
+            lineTo(px(0.10f), py(0.085f + shoulderY))
+            cubicTo(px(0.18f), py(0.075f + shoulderY), px(0.30f), py(0.02f + shoulderY), px(0.30f), py(-0.16f + shoulderY))
+            cubicTo(px(0.30f), py(-0.32f), px(0.28f), py(-0.42f), px(0.26f), py(-0.46f))
+            lineTo(px(-0.26f), py(-0.46f))
+            cubicTo(px(-0.28f), py(-0.42f), px(-0.30f), py(-0.32f), px(-0.30f), py(-0.16f + shoulderY))
+            close()
+        }
+        drawPath(
+            shoulderPath,
+            Brush.radialGradient(
+                listOf(
+                    Color(0xFFBEE4FF).copy(alpha = 0.9f),
+                    Color(0xFF57B6E8).copy(alpha = 0.8f),
+                    Color(0xFF0D3F61).copy(alpha = 0.9f)
+                ),
+                center = Offset(px(0f), py(0.06f + shoulderY)),
+                radius = 0.36f * scale
+            )
+        )
+        // V-neckline glow.
+        drawPath(
+            Path().apply {
+                moveTo(px(-0.075f), py(0.08f + shoulderY))
+                lineTo(px(0f), py(-0.02f + shoulderY))
+                lineTo(px(0.075f), py(0.08f + shoulderY))
+            },
+            Color(0xFFBFEAFF).copy(alpha = 0.55f),
+            style = Stroke(width = maxOf(1f, 0.003f * scale), cap = StrokeCap.Round)
+        )
+        // Collarbone glow.
+        drawPath(
+            Path().apply {
+                moveTo(px(-0.09f), py(0.055f + shoulderY))
+                quadraticBezierTo(px(0f), py(0.035f + shoulderY), px(0.09f), py(0.055f + shoulderY))
+            },
+            Color(0xFFBFEAFF).copy(alpha = 0.5f),
+            style = Stroke(width = maxOf(1f, 0.003f * scale), cap = StrokeCap.Round)
+        )
+
+        // Neck: a soft pillar under the face.
+        val neckPath = Path().apply {
+            moveTo(px(-0.038f), py(0.085f))
+            lineTo(px(0.038f), py(0.085f))
+            lineTo(px(0.032f), py(0.24f))
+            lineTo(px(-0.032f), py(0.24f))
+            close()
+        }
+        drawPath(
+            neckPath,
+            Brush.verticalGradient(
+                listOf(Color(0xFFD8F2FF), Color(0xFF7CC4EA)),
+                startY = py(0.24f),
+                endY = py(0.085f)
+            )
+        )
+        // Chin shadow on the neck.
+        drawOval(
+            Brush.radialGradient(
+                listOf(Color(0xFF3A92C8).copy(alpha = 0.35f), Color.Transparent),
+                center = Offset(px(0f), py(0.22f)),
+                radius = 0.05f * scale
+            ),
+            topLeft = Offset(px(-0.05f), py(0.25f)),
+            size = Size(0.10f * scale, 0.06f * scale)
+        )
+
+        // ---- the head group: face, eyes, nose, lips, hairline.
+        // Local helpers (like the page's lx()/ly()): x from the face centre,
+        // y absolute figure units converted to the pivot frame.
+        val neckPx = px(0f)
+        val neckPy = py(GirlFigure.NECK_Y)
+        withTransform({
+            translate(neckPx, neckPy)
+            rotate(frame.angles.roll * 180f / PI.toFloat())
+            translate(frame.angles.yaw * 0.03f * scale, -frame.angles.pitch * 0.03f * scale)
+        }) {
+            fun lx(x: Float) = x * scale
+            fun ly(y: Float) = -(y - GirlFigure.NECK_Y) * scale
+
+            // Face: oval with a skin-glow radial gradient and a rim light.
+            drawOval(
+                Brush.radialGradient(
+                    listOf(Color(0xFFE8F7FF), Color(0xFF8FD4F5), Color(0xFF3A92C8)),
+                    center = Offset(lx(0f), ly(0.40f)),
+                    radius = 0.17f * scale
+                ),
+                topLeft = Offset(lx(-0.115f), ly(0.53f)),
+                size = Size(0.23f * scale, 0.295f * scale)
+            )
+            drawOval(
+                Color(0xFFBFEAFF).copy(alpha = 0.7f),
+                topLeft = Offset(lx(-0.115f), ly(0.53f)),
+                size = Size(0.23f * scale, 0.295f * scale),
+                style = Stroke(width = maxOf(1f, 0.0025f * scale))
+            )
+            // Cheeks.
+            for (side in listOf(-1f, 1f)) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFFF9EBB).copy(alpha = 0.20f), Color.Transparent),
+                        center = Offset(lx(side * 0.065f), ly(0.315f)),
+                        radius = 0.03f * scale
+                    ),
+                    radius = 0.03f * scale,
+                    center = Offset(lx(side * 0.065f), ly(0.315f))
+                )
+            }
+            // Eyebrows: two thin arches.
+            for (side in listOf(-1f, 1f)) {
+                drawPath(
+                    Path().apply {
+                        moveTo(lx(side * 0.034f), ly(0.445f))
+                        quadraticBezierTo(lx(side * 0.052f), ly(0.462f), lx(side * 0.073f), ly(0.446f))
+                    },
+                    Color(0xFFD2F0FF).copy(alpha = 0.85f),
+                    style = Stroke(width = maxOf(1f, 0.0045f * scale), cap = StrokeCap.Round)
+                )
+            }
+            // Eyes: real eyes with iris, pupil and lashes; the vertical
+            // scale closes them when she blinks.
+            for (side in listOf(-1f, 1f)) {
+                withTransform({
+                    translate(lx(side * 0.052f), ly(0.405f))
+                    scale(1f, 1f - frame.blink * 0.93f)
+                }) {
+                    fun ex(x: Float) = x * scale
+                    fun ey(y: Float) = -y * scale
+                    val almond = Path().apply {
+                        moveTo(ex(-0.019f), ey(0f))
+                        quadraticBezierTo(ex(0f), ey(0.011f), ex(0.019f), ey(0f))
+                        quadraticBezierTo(ex(0f), ey(-0.008f), ex(-0.019f), ey(0f))
+                        close()
+                    }
+                    drawPath(almond, Color(0xFFEEFCFF))
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(Color(0xFF6FD8FF), Color(0xFF0A5F8F)),
+                            center = Offset(ex(0f), ey(0.001f)),
+                            radius = 0.0115f * scale
+                        ),
+                        radius = 0.0115f * scale,
+                        center = Offset(ex(0f), ey(0.001f))
+                    )
+                    drawCircle(Color(0xFF041E2E), 0.0055f * scale, Offset(ex(0f), ey(0.001f)))
+                    drawCircle(Color.White, 0.0028f * scale, Offset(ex(-0.004f), ey(0.005f)))
+                    drawPath(
+                        Path().apply {
+                            moveTo(ex(-0.019f), ey(0f))
+                            quadraticBezierTo(ex(0f), ey(0.012f), ex(0.019f), ey(0f))
+                        },
+                        Color(0xFF0B3048),
+                        style = Stroke(width = maxOf(1f, 0.0035f * scale), cap = StrokeCap.Round)
+                    )
+                    // Three lashes flicking up at the outer corner.
+                    for (f in 0 until 3) {
+                        val fx0 = 0.019f + f * 0.0015f
+                        drawLine(
+                            Color(0xFF0B3048),
+                            Offset(ex(side * fx0), ey(0f)),
+                            Offset(ex(side * (fx0 + 0.005f)), ey(0.006f - f * 0.004f)),
+                            strokeWidth = maxOf(1f, 0.0018f * scale),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+            // Nose: a small line with two soft dots.
+            drawPath(
+                Path().apply {
+                    moveTo(lx(0.006f), ly(0.385f))
+                    quadraticBezierTo(lx(0f), ly(0.355f), lx(-0.003f), ly(0.335f))
+                },
+                Color(0xFF8FD2F2).copy(alpha = 0.35f),
+                style = Stroke(width = maxOf(1f, 0.0025f * scale), cap = StrokeCap.Round)
+            )
+            for (side in listOf(-1f, 1f)) {
+                drawCircle(
+                    Color(0xFF8FD2F2).copy(alpha = 0.3f),
+                    maxOf(0.5f, 0.0018f * scale),
+                    Offset(lx(side * 0.006f), ly(0.33f))
+                )
+            }
+            // Lips: a closed rose mouth that opens with the voice level.
+            val open = frame.mouthOpen
+            val mouthPath = Path().apply {
+                moveTo(lx(-0.030f), ly(0.297f))
+                quadraticBezierTo(lx(-0.015f), ly(0.307f), lx(0f), ly(0.300f))
+                quadraticBezierTo(lx(0.015f), ly(0.307f), lx(0.030f), ly(0.297f))
+                quadraticBezierTo(lx(0.018f), ly(0.286f - open * 0.020f), lx(0f), ly(0.282f - open * 0.022f))
+                quadraticBezierTo(lx(-0.018f), ly(0.286f - open * 0.020f), lx(-0.030f), ly(0.297f))
+                close()
+            }
+            drawPath(
+                mouthPath,
+                Brush.linearGradient(
+                    listOf(Color(0xFFFF9EBB), Color(0xFFE85D8A)),
+                    start = Offset(lx(0f), ly(0.31f)),
+                    end = Offset(lx(0f), ly(0.28f))
+                )
+            )
+            if (open > 0.04f) {
+                clipPath(mouthPath) {
+                    drawOval(
+                        Color(0xFF4D0A24),
+                        topLeft = Offset(lx(0f) - 0.024f * scale, ly(0.290f - open * 0.006f) - (0.002f + 0.013f * open) * scale),
+                        size = Size(0.048f * scale, (0.004f + 0.026f * open) * scale)
+                    )
+                }
+            }
+            drawPath(
+                mouthPath,
+                Color(0xFFFFB3C6).copy(alpha = 0.7f),
+                style = Stroke(width = maxOf(1f, 0.0015f * scale), cap = StrokeCap.Round)
+            )
+            // Hairline: a bright band of hair over the forehead, with a
+            // centre parting line.
+            drawPath(
+                Path().apply {
+                    moveTo(lx(-0.108f), ly(0.42f))
+                    quadraticBezierTo(lx(-0.10f), ly(0.52f), lx(0f), ly(0.545f))
+                    quadraticBezierTo(lx(0.10f), ly(0.52f), lx(0.108f), ly(0.42f))
+                    quadraticBezierTo(lx(0.06f), ly(0.46f), lx(0f), ly(0.465f))
+                    quadraticBezierTo(lx(-0.06f), ly(0.46f), lx(-0.108f), ly(0.42f))
+                    close()
+                },
+                Brush.linearGradient(
+                    listOf(Color(0xFF55B8F0), Color(0xFF1F7CB8)),
+                    start = Offset(lx(0f), ly(0.53f)),
+                    end = Offset(lx(0f), ly(0.40f))
+                )
+            )
             drawLine(
-                color = Color(line.from.r, line.from.g, line.from.b, line.from.alpha.coerceIn(0f, 1f)),
-                start = Offset(px(line.from.x), py(line.from.y)),
-                end = Offset(px(line.to.x), py(line.to.y)),
-                strokeWidth = maxOf(1f, pointScale * 0.9f),
-                cap = StrokeCap.Round,
-                blendMode = BlendMode.Plus
+                Color(0xFF06121C).copy(alpha = 0.6f),
+                Offset(lx(0f), ly(0.545f)),
+                Offset(lx(0f), ly(0.47f)),
+                strokeWidth = maxOf(1f, 0.004f * scale)
             )
         }
-        // Points: head, eyes, mouth and bust — glowing dots.
-        for (pt in frame.points) {
-            val radius = maxOf(0.5f, pt.size * pointScale * persp(pt.z) / 2f)
-            drawCircle(
-                color = Color(pt.r, pt.g, pt.b, pt.alpha.coerceIn(0f, 1f)),
-                radius = radius,
-                center = Offset(px(pt.x), py(pt.y)),
-                blendMode = BlendMode.Plus
-            )
+
+        // Front hair: six strands framing the face, falling to mid-chest.
+        // The polylines are already rotated with the head (girlFaceFrame),
+        // so they draw in panel space, not inside the head group.
+        for (strand in frame.frontHair) {
+            if (strand.size < 2) continue
+            val path = Path().apply {
+                moveTo(px(strand[0].first), py(strand[0].second))
+                for (i in 1 until strand.size) {
+                    lineTo(px(strand[i].first), py(strand[i].second))
+                }
+            }
+            drawPath(path, Color(0xFF2F9BE8).copy(alpha = 0.45f), style = Stroke(width = maxOf(1f, 0.016f * scale), cap = StrokeCap.Round), blendMode = BlendMode.Plus)
+            drawPath(path, Color(0xFF8FE3FF).copy(alpha = 0.9f), style = Stroke(width = maxOf(1f, 0.007f * scale), cap = StrokeCap.Round), blendMode = BlendMode.Plus)
         }
     }
 }

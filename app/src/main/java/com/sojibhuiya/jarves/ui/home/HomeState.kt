@@ -372,7 +372,7 @@ fun avatarVoiceStatusText(state: AvatarVoiceState, wakeState: WakeWordState): St
  * guesses. The figure is built into the page — there are no downloads —
  * so the line records the load state, which figure is showing, and the
  * exact failure reason when it failed. [model] is the label the page
- * reported on ready (e.g. "hologram · WebGL2"); [error] is the exact
+ * reported on ready (e.g. "girl · WebGL2"); [error] is the exact
  * message the page, the WebView watchdog, or the load timeout reported.
  *
  * 0.2.51: [detail] is the page watchdog's exact position
@@ -418,7 +418,7 @@ data class AvatarPageProbe(
 
 /**
  * 0.2.52: parses the probe's pipe string
- * ("alive|bridge|WebGL2|230|hologram|method") into [AvatarPageProbe].
+ * ("alive|bridge|WebGL2|230|girl|method") into [AvatarPageProbe].
  * evaluateJavascript hands the value back JSON-quoted, so the quotes
  * are stripped first. A null, empty or short result parses to defaults
  * (an old five-field probe reads as bridgeMethod = false).
@@ -440,7 +440,7 @@ fun parseAvatarPageProbe(result: String?): AvatarPageProbe {
  * [alive] is whether the page's script ran, [bridge] whether the
  * JarvesAvatar JS bridge is present, [webgl] which WebGL the page got
  * ("WebGL2", "WebGL", "none"), [frames] how many frames the page drew,
- * [figure] which figure is showing ("hologram", "hologram-2d", "none").
+ * [figure] which figure is showing ("girl", "girl-2d", "none").
  * 0.2.52: [bridgeMethod] is whether the bridge METHOD (onReady) is a
  * function — the 0.2.51 phone test proved the object can exist while
  * the ready call never lands.
@@ -541,67 +541,59 @@ class ChatPopupHistory(
 }
 
 // ----------------------------------------------------------------------------
-// 0.2.51: the hologram figure as pure Kotlin — a faithful port of
-// buildFrame() in app/src/main/assets/avatar3d/avatar.html, so the native
-// Compose Canvas 2D fallback (HomeScreen.kt) draws the SAME figure the page
-// draws, with the same hair, breathing, glow and mouth. Pure, so it is
-// unit-tested in HomeStateTest; the composable only renders it.
+// 0.2.53: the girl avatar as pure Kotlin — a simplified twin of the girl
+// the page draws (avatar.html: computeGirlState + drawGirl), so the native
+// Compose Canvas 2D fallback (HomeScreen.kt) shows a GIRL, not dots, when
+// the WebView fails. The user rejected the dotted hologram (0.2.52 phone
+// test: "আমি তো এমন চাইনি আমি চাই মেয়ের avatar"), so the fallback must
+// also be a girl: oval face, real eyes that blink, lips that open with
+// the voice, long hair, shoulders. Pure, so it is unit-tested in
+// HomeStateTest; the composable only renders it.
 // ----------------------------------------------------------------------------
 
-/** One glowing dot of the figure: position, colour, alpha, point size. */
-data class HoloPoint(
-    val x: Float,
-    val y: Float,
-    val z: Float,
-    val r: Float,
-    val g: Float,
-    val b: Float,
-    val alpha: Float,
-    val size: Float
-)
-
-/** One glowing line segment of the figure (bust hoop or hair strand). */
-data class HoloLine(val from: HoloPoint, val to: HoloPoint)
-
-/** One frame of the figure: glowing dots and line segments. */
-data class HoloFrame(val points: List<HoloPoint>, val lines: List<HoloLine>, val glowPulse: Float)
-
 /** The head's rotation, from the clock, the voice level and the gesture. */
-data class HoloHeadAngles(val pitch: Float, val yaw: Float, val roll: Float, val hairBoost: Float)
+data class GirlHeadAngles(val pitch: Float, val yaw: Float, val roll: Float, val hairBoost: Float)
 
 /**
  * The figure's constants — identical to avatar.html, so the page and the
- * native fallback draw the same woman.
+ * native fallback draw the same girl.
  */
-object HoloFigure {
-    /** Head centre (figure units, y up, head top ~+0.55, chest ~-0.55). */
-    const val HEAD_Y = 0.38f
-    const val HEAD_R = 0.155f
-    /** Head rotation pivot. */
+object GirlFigure {
+    /** Head rotation pivot (figure units, y up; head top ~+0.55, chest ~-0.52). */
     const val NECK_Y = 0.22f
-    /** Strands of hair, segments per strand, strand length. */
-    const val HAIR_COUNT = 14
-    const val HAIR_SEGMENTS = 15
-    const val HAIR_LENGTH = 0.52f
-    /** Bust lathe rings [y, radius]. */
-    val BUST_RINGS: List<Pair<Float, Float>> = listOf(
-        0.22f to 0.055f, 0.14f to 0.09f, 0.05f to 0.17f, -0.06f to 0.27f,
-        -0.18f to 0.325f, -0.30f to 0.33f, -0.42f to 0.29f, -0.52f to 0.22f
-    )
-    const val BUST_SEGMENTS = 24
+    /** Front hair strands, points per strand. */
+    const val HAIR_STRANDS = 6
+    const val HAIR_POINTS = 8
 }
+
+/** One frame of the girl avatar: face state + front hair polylines. */
+data class GirlFaceFrame(
+    val angles: GirlHeadAngles,
+    /** 0 = eyes open, 1 = eyes shut. */
+    val blink: Float,
+    /** 0 = lips closed, 1 = fully open. */
+    val mouthOpen: Float,
+    /** -1..1, shoulders rise on the inhale. */
+    val breath: Float,
+    /** 0..1, the glow's slow pulse. */
+    val glowPulse: Float,
+    val talkLevel: Float,
+    /** Front hair strands, each a polyline of (x, y) figure units,
+     * already rotated with the head — the composable just strokes them. */
+    val frontHair: List<List<Pair<Float, Float>>>
+)
 
 /**
  * Rotate a point around the neck pivot: yaw (Y), then pitch (X), then
- * roll (Z). Same order as the page's rotatePoint, so the whole head moves
- * as one in both renderers.
+ * roll (Z). Same order as the page's head-group transform, so the hair
+ * moves with the head in both renderers.
  */
-fun rotateHoloPoint(
+fun rotateGirlPoint(
     x: Float, y: Float, z: Float,
     pitch: Float, yaw: Float, roll: Float
 ): FloatArray {
     val dx = x
-    val dy = y - HoloFigure.NECK_Y
+    val dy = y - GirlFigure.NECK_Y
     val dz = z
     val cy = cos(yaw); val sy = sin(yaw)
     val x1 = dx * cy + dz * sy; val z1 = -dx * sy + dz * cy; val y1 = dy
@@ -609,180 +601,112 @@ fun rotateHoloPoint(
     val y2 = y1 * cx - z1 * sx; val z2 = y1 * sx + z1 * cx; val x2 = x1
     val cz = cos(roll); val sz = sin(roll)
     val x3 = x2 * cz - y2 * sz; val y3 = x2 * sz + y2 * cz; val z3 = z2
-    return floatArrayOf(x3, y3 + HoloFigure.NECK_Y, z3)
+    return floatArrayOf(x3, y3 + GirlFigure.NECK_Y, z3)
 }
 
 /**
- * The gesture envelope: 0 → 1 → 0 over the gesture, fading in over
- * [fadeIn] of the progress and out over [fadeOut]. Same as the page.
+ * The 0.2.51 nod-as-one-dip and wave-as-swaying-hair envelope: ramps up
+ * from 0 to 1 over [rise], holds, then ramps back to 0 over the last
+ * [fall]. The nod/wave call sites use rise = fall = 0.5 (up over the
+ * first half, down over the second).
  */
-fun gestureEnvelope(progress: Float, fadeIn: Float, fadeOut: Float): Float {
-    if (progress < 0f || progress > 1f) return 0f
-    val inn = minOf(1f, progress / fadeIn)
-    val out = minOf(1f, (1f - progress) / fadeOut)
-    return minOf(inn, out)
-}
-
-/**
- * Head angles for one frame: serene, slightly downcast (like Stonic's
- * Soni), drifting slowly; speaking adds a gentle bob; a gesture (wave /
- * nod, [gestureProgress] 0..1) overrides briefly.
- */
-fun holoHeadAngles(
-    tSec: Float,
-    talkLevel: Float,
-    gesture: String?,
-    gestureProgress: Float
-): HoloHeadAngles {
-    var pitch = 0.12f + sin(tSec * 0.35f) * 0.02f
-    var yaw = sin(tSec * 0.22f) * 0.10f
-    var roll = sin(tSec * 0.30f) * 0.015f
-    if (talkLevel > 0.02f) {
-        pitch += talkLevel * 0.06f * (0.5f + 0.5f * sin(tSec * 9f))
-        yaw += talkLevel * 0.03f * sin(tSec * 7.3f)
+fun gestureEnvelope(progress: Float, rise: Float, fall: Float): Float =
+    when {
+        progress <= 0f -> 0f
+        progress >= 1f -> 0f
+        progress <= rise -> progress / rise
+        progress >= 1f - fall -> (1f - progress) / fall
+        else -> 1f
     }
-    var hairBoost = 1f
-    when (gesture) {
-        "nod" -> {
-            // One dip, deepest halfway through: sin(p * PI) is 0 at the
-            // ends and 1 at p = 0.5, so the head bows down mid-nod. (The
-            // old sin(p * PI * 3) tilted the head UP at p = 0.5.)
-            val p = gestureProgress
-            if (p < 1f) pitch += 0.18f * sin(p * PI.toFloat()) * gestureEnvelope(p, 0.15f, 0.25f)
-        }
-        "wave" -> {
-            val p = gestureProgress
-            if (p < 1f) {
-                val env = gestureEnvelope(p, 0.2f, 0.3f)
-                roll += 0.16f * sin(p * PI.toFloat() * 4f) * env
-                hairBoost = 1f + 1.5f * env
-            }
-        }
-    }
-    return HoloHeadAngles(pitch, yaw, roll, hairBoost)
-}
 
 /**
- * One frame of the hologram figure — the Kotlin twin of the page's
- * buildFrame(): head sphere of glowing dots, bright eye clusters, a mouth
- * that opens with the voice, breathing bust rings, and 14 hair strands
- * whose tips drift on sine waves. [tSec] is seconds since the figure
- * started; [talkLevel] is 0..1; [gesture] is "wave" / "nod" / null with
- * [gestureProgress] 0..1.
+ * The head's tilt from the clock, the voice level and the gesture, in the
+ * same numbers as the page's computeGirlState: slow breathing sway, a
+ * slow nod while speaking, and the nod gesture as one dip peaking
+ * mid-gesture. Wave shakes the head slightly and makes the hair flow.
  */
-fun holoFigureFrame(
+fun girlHeadAngles(
     tSec: Float,
     talkLevel: Float,
     gesture: String? = null,
     gestureProgress: Float = 0f
-): HoloFrame {
-    val angles = holoHeadAngles(tSec, talkLevel, gesture, gestureProgress)
-    val pitch = angles.pitch; val yaw = angles.yaw; val roll = angles.roll
-    val hairBoost = angles.hairBoost
-    val glowPulse = 0.5f + 0.5f * sin(tSec * (PI.toFloat() * 2f / 4f))
-    val talkGlow = talkLevel * 0.35f
-    val points = ArrayList<HoloPoint>(440)
-    val lines = ArrayList<HoloLine>(410)
-
-    // Head sphere, rotated as one with the eyes and mouth.
-    var headIndex = 0
-    var lat = -75f
-    while (lat <= 75f) {
-        val latRad = lat * PI.toFloat() / 180f
-        val ringR = HoloFigure.HEAD_R * cos(latRad)
-        val y = HoloFigure.HEAD_Y + HoloFigure.HEAD_R * sin(latRad)
-        var lon = 0f
-        while (lon < 360f) {
-            val lonRad = lon * PI.toFloat() / 180f
-            val base = floatArrayOf(
-                ringR * sin(lonRad), y, ringR * cos(lonRad)
-            )
-            val rp = rotateHoloPoint(base[0], base[1], base[2], pitch, yaw, roll)
-            val bright = 0.35f + 0.35f * (0.5f + 0.5f * sin(latRad))
-            points.add(
-                HoloPoint(
-                    rp[0], rp[1], rp[2], 0.35f, 0.8f, 1.0f,
-                    bright * (0.85f + 0.15f * sin(tSec * 2f + headIndex * 0.7f)) + talkGlow * 0.2f,
-                    3.2f
-                )
-            )
-            headIndex++
-            lon += 18f
-        }
-        lat += 15f
-    }
-
-    // Eyes: two small bright clusters on the face.
-    val eyeOffsets = listOf(
-        0f to 0f, -0.012f to 0f, 0.012f to 0f, 0f to 0.012f, 0f to -0.012f
-    )
-    for (s in listOf(-1f, 1f)) {
-        for ((ox, oy) in eyeOffsets) {
-            val ep = rotateHoloPoint(s * 0.055f + ox, 0.405f + oy, 0.142f, pitch, yaw, roll)
-            points.add(HoloPoint(ep[0], ep[1], ep[2], 0.8f, 0.95f, 1.0f, 0.95f, 6.5f))
+): GirlHeadAngles {
+    val w = (Math.PI.toFloat() * 2f) / 6f
+    val yaw = 0.08f * sin(w * tSec)
+    val basePitch = 0.02f * sin(w * tSec * 0.5f) + talkLevel * 0.08f * sin(tSec * 6f)
+    val roll = 0.015f * sin(w * 0.8f * tSec)
+    var pitch = basePitch
+    var hairBoost = 1f
+    when (gesture) {
+        "nod" -> pitch += 0.18f * sin(gestureProgress * Math.PI.toFloat()) *
+            gestureEnvelope(gestureProgress, 0.5f, 0.5f)
+        "wave" -> {
+            val env = gestureEnvelope(gestureProgress, 0.5f, 0.5f)
+            pitch += 0.12f * sin(gestureProgress * Math.PI.toFloat()) * env
+            hairBoost = 1f + 1.5f * env
         }
     }
-
-    // Mouth: a row of points that opens with the voice — the spread
-    // flutters a little so it reads as speech, not a held-open mouth.
-    val mouthOpen = talkLevel * (0.7f + 0.3f * sin(tSec * 11f)) * 0.03f
-    for (m in -4..4) {
-        val mx = m * 0.011f
-        val my = 0.295f + (if (m % 2 == 0) mouthOpen else -mouthOpen) * 0.5f
-        val mp = rotateHoloPoint(mx, my, 0.148f, pitch, yaw, roll)
-        points.add(
-            HoloPoint(mp[0], mp[1], mp[2], 0.55f, 0.9f, 1.0f, 0.35f + talkLevel * 0.5f, 4.5f)
-        )
-    }
-
-    // Bust: breathing rings of points + line hoops for structure.
-    val breath = sin(tSec * (PI.toFloat() * 2f / 4.5f))
-    for ((ringIndex, ring) in HoloFigure.BUST_RINGS.withIndex()) {
-        val ry = ring.first
-        var rr = ring.second
-        if (ry < 0.05f) rr *= 1f + 0.025f * breath
-        val ringAlpha = 0.30f + 0.18f * (1f - ringIndex.toFloat() / HoloFigure.BUST_RINGS.size)
-        val ringPts = ArrayList<FloatArray>(HoloFigure.BUST_SEGMENTS)
-        for (s in 0 until HoloFigure.BUST_SEGMENTS) {
-            val a = (s.toFloat() / HoloFigure.BUST_SEGMENTS) * PI.toFloat() * 2f
-            val px = sin(a) * rr; val pz = cos(a) * rr
-            ringPts.add(floatArrayOf(px, ry, pz))
-            points.add(
-                HoloPoint(px, ry, pz, 0.35f, 0.8f, 1.0f, ringAlpha + talkGlow * 0.15f, 3.0f)
-            )
-        }
-        for (s in 0 until HoloFigure.BUST_SEGMENTS) {
-            val p0 = ringPts[s]; val p1 = ringPts[(s + 1) % HoloFigure.BUST_SEGMENTS]
-            lines.add(
-                HoloLine(
-                    HoloPoint(p0[0], p0[1], p0[2], 0.35f, 0.8f, 1.0f, ringAlpha * 0.8f, 0f),
-                    HoloPoint(p1[0], p1[1], p1[2], 0.35f, 0.8f, 1.0f, ringAlpha * 0.8f, 0f)
-                )
-            )
-        }
-    }
-
-    // Hair strands: thin glowing ribbons, tips drifting on sine waves.
-    for (h in 0 until HoloFigure.HAIR_COUNT) {
-        val phi = (-115f + (230f * h) / (HoloFigure.HAIR_COUNT - 1)) * PI.toFloat() / 180f
-        val phase = h * 0.9f
-        val bx = sin(phi) * 0.125f; val by = 0.46f; val bz = -cos(phi) * 0.125f
-        var prev: HoloPoint? = null
-        for (k in 0..HoloFigure.HAIR_SEGMENTS) {
-            val kk = k.toFloat() / HoloFigure.HAIR_SEGMENTS
-            val swayX = sin(tSec * 1.4f + phase + k * 0.55f) * 0.035f * kk * hairBoost
-            val swayZ = cos(tSec * 1.1f + phase * 1.7f + k * 0.45f) * 0.02f * kk * hairBoost
-            val vx = bx + sin(phi) * 0.004f * k + swayX
-            val vy = by - HoloFigure.HAIR_LENGTH * kk
-            val vz = bz - cos(phi) * 0.004f * k + swayZ
-            val vr = rotateHoloPoint(vx, vy, vz, pitch, yaw, roll)
-            val aFade = (0.55f * (1f - kk)) * (0.85f + 0.15f * sin(tSec * 2f + phase)) + talkGlow * 0.2f
-            val pt = HoloPoint(vr[0], vr[1], vr[2], 0.45f, 0.85f, 1.0f, aFade, 0f)
-            if (prev != null) lines.add(HoloLine(prev, pt))
-            prev = pt
-        }
-    }
-
-    return HoloFrame(points, lines, glowPulse)
+    return GirlHeadAngles(pitch, yaw, roll, hairBoost)
 }
 
+/** Eyes shut briefly every ~3.8 s: 0 = open, 1 = shut. Same as the page. */
+fun blinkAmount(tSec: Float): Float {
+    val c = tSec % 3.8f
+    if (c < 0.16f) { val u = c / 0.16f; return sin(u * PI.toFloat()) }
+    return 0f
+}
+
+/** Mouth opening 0..1 from the voice level. Same as the page. */
+fun girlMouthOpen(tSec: Float, talkLevel: Float): Float =
+    (talkLevel * (0.7f + 0.3f * sin(tSec * 11f))).coerceIn(0f, 1f)
+
+/**
+ * One frame of the girl avatar — the Kotlin twin of the page's
+ * computeGirlState + drawGirl: head angles, blink, mouth, breath, glow,
+ * and six front hair strands framing the face and falling to mid-chest,
+ * swaying on sine waves. [tSec] is seconds since the figure started;
+ * [talkLevel] is 0..1; [gesture] is "wave" / "nod" / null with
+ * [gestureProgress] 0..1.
+ */
+fun girlFaceFrame(
+    tSec: Float,
+    talkLevel: Float,
+    gesture: String? = null,
+    gestureProgress: Float = 0f
+): GirlFaceFrame {
+    val angles = girlHeadAngles(tSec, talkLevel, gesture, gestureProgress)
+    val pitch = angles.pitch; val yaw = angles.yaw; val roll = angles.roll
+    val hairBoost = angles.hairBoost
+    val blink = blinkAmount(tSec)
+    val mouthOpen = girlMouthOpen(tSec, talkLevel)
+    val breath = sin(tSec * (PI.toFloat() * 2f / 4.5f))
+    val glowPulse = 0.5f + 0.5f * sin(tSec * (PI.toFloat() * 2f / 4f))
+
+    // Front hair: six strands, roots on the hairline, tips at mid-chest,
+    // bowed outward, swaying — the same numbers as the page.
+    val strands = ArrayList<List<Pair<Float, Float>>>(GirlFigure.HAIR_STRANDS)
+    for (side in listOf(-1f, 1f)) {
+        for (i in 0 until 3) {
+            val rootX = side * (0.075f + i * 0.02f)
+            val rootY = 0.48f - i * 0.02f
+            val tipX = side * (0.17f + i * 0.05f)
+            val tipY = -0.32f - i * 0.05f
+            val phase = (side * 3f + i) * 0.9f
+            val midX = (rootX + tipX) / 2f + side * 0.03f +
+                sin(tSec * 1.4f + phase) * 0.02f * hairBoost
+            val midY = (rootY + tipY) / 2f
+            val endX = tipX + sin(tSec * 1.4f + phase + 0.8f) * 0.028f * hairBoost
+            val pts = ArrayList<Pair<Float, Float>>(GirlFigure.HAIR_POINTS)
+            for (k in 0 until GirlFigure.HAIR_POINTS) {
+                val u = k.toFloat() / (GirlFigure.HAIR_POINTS - 1)
+                val iu = 1f - u
+                val qx = iu * iu * rootX + 2f * iu * u * midX + u * u * endX
+                val qy = iu * iu * rootY + 2f * iu * u * midY + u * u * tipY
+                val rp = rotateGirlPoint(qx, qy, 0.05f, pitch, yaw, roll)
+                pts.add(rp[0] to rp[1])
+            }
+            strands.add(pts)
+        }
+    }
+    return GirlFaceFrame(angles, blink, mouthOpen, breath, glowPulse, talkLevel, strands)
+}

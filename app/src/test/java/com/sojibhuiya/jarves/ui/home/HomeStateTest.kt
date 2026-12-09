@@ -482,10 +482,10 @@ class HomeStateTest {
     @Test
     fun `avatar diagnostics says READY with the figure that is showing`() {
         val line = avatarDiagnosticsText(
-            Avatar3dLoadState.READY, "hologram · WebGL2", ""
+            Avatar3dLoadState.READY, "girl · WebGL2", ""
         )
         assertTrue(line.contains("READY"))
-        assertTrue(line.contains("hologram · WebGL2"))
+        assertTrue(line.contains("girl · WebGL2"))
         assertTrue(line.contains("downloads: none"))
     }
 
@@ -538,12 +538,12 @@ class HomeStateTest {
     @Test
     fun `avatar page detail records every fact of the start`() {
         val detail = avatarPageDetail(
-            alive = true, bridge = true, webgl = "WebGL2", frames = 12, figure = "hologram-2d"
+            alive = true, bridge = true, webgl = "WebGL2", frames = 12, figure = "girl-2d"
         )
         assertTrue(detail.contains("JS: alive"))
         assertTrue(detail.contains("bridge: yes"))
         assertTrue(detail.contains("WebGL: WebGL2"))
-        assertTrue(detail.contains("figure: hologram-2d"))
+        assertTrue(detail.contains("figure: girl-2d"))
         assertTrue(detail.contains("frames: 12"))
     }
 
@@ -564,7 +564,7 @@ class HomeStateTest {
     fun `avatar page detail records a missing bridge method`() {
         val detail = avatarPageDetail(
             alive = true, bridge = true, webgl = "WebGL2", frames = 230,
-            figure = "hologram", bridgeMethod = false
+            figure = "girl", bridgeMethod = false
         )
         assertTrue(detail.contains("bridge: yes"))
         assertTrue(detail.contains("method: missing"))
@@ -575,25 +575,25 @@ class HomeStateTest {
     fun `avatar page detail records a working bridge method`() {
         val detail = avatarPageDetail(
             alive = true, bridge = true, webgl = "WebGL2", frames = 12,
-            figure = "hologram", bridgeMethod = true
+            figure = "girl", bridgeMethod = true
         )
         assertTrue(detail.contains("method: ok"))
     }
 
     @Test
     fun `avatar page probe parses all six fields`() {
-        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|hologram|method\"")
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|girl|method\"")
         assertTrue(probe.alive)
         assertTrue(probe.bridge)
         assertTrue(probe.bridgeMethod)
         assertEquals("WebGL2", probe.webgl)
         assertEquals(230, probe.frames)
-        assertEquals("hologram", probe.figure)
+        assertEquals("girl", probe.figure)
     }
 
     @Test
     fun `avatar page probe reads a missing bridge method as false`() {
-        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|hologram|nomethod\"")
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|girl|nomethod\"")
         assertTrue(probe.alive)
         assertTrue(probe.bridge)
         assertFalse(probe.bridgeMethod)
@@ -601,7 +601,7 @@ class HomeStateTest {
 
     @Test
     fun `avatar page probe defaults an old five-field result`() {
-        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|5|hologram\"")
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|5|girl\"")
         assertTrue(probe.alive)
         assertFalse(probe.bridgeMethod)
         assertEquals(5, probe.frames)
@@ -626,45 +626,59 @@ class HomeStateTest {
         assertEquals(0, probe.frames)
     }
 
-    // 0.2.51: the native Canvas 2D figure is pure Kotlin, so its shape is
-    // checked here — the composable only renders it.
+    // 0.2.53: the native Canvas 2D girl is pure Kotlin, so her shape is
+    // checked here — the composable only renders her.
     @Test
-    fun `holo figure has the full head bust and hair`() {
-        val frame = holoFigureFrame(tSec = 0f, talkLevel = 0f)
-        // 220 head dots + 10 eye dots + 9 mouth dots + 192 bust dots.
-        assertEquals(431, frame.points.size)
-        // 192 bust hoop segments + 210 hair segments.
-        assertEquals(402, frame.lines.size)
+    fun `girl face has six hair strands and a closed mouth when quiet`() {
+        val frame = girlFaceFrame(tSec = 0f, talkLevel = 0f)
+        // Six front hair strands framing the face, 8 points each.
+        assertEquals(6, frame.frontHair.size)
+        assertTrue(frame.frontHair.all { it.size == 8 })
+        assertEquals(0f, frame.mouthOpen, 0.0001f)
+        assertTrue(frame.blink in 0f..1f)
     }
 
     @Test
-    fun `holo head rotation is identity at zero angles`() {
-        val rotated = rotateHoloPoint(0.1f, 0.4f, 0.05f, 0f, 0f, 0f)
+    fun `girl eyes are shut mid-blink and open a second later`() {
+        // The blink closes over ~160 ms in a 3.8 s cycle.
+        assertTrue(blinkAmount(0.08f) > 0.9f)
+        assertEquals(0f, blinkAmount(1f), 0.0001f)
+    }
+
+    @Test
+    fun `girl mouth opens with the voice and stays shut when quiet`() {
+        assertEquals(0f, girlMouthOpen(0f, 0f), 0.0001f)
+        assertTrue(girlMouthOpen(1f, 1f) > 0f)
+    }
+
+    @Test
+    fun `girl head rotation is identity at zero angles`() {
+        val rotated = rotateGirlPoint(0.1f, 0.4f, 0.05f, 0f, 0f, 0f)
         assertEquals(0.1f, rotated[0], 0.0001f)
         assertEquals(0.4f, rotated[1], 0.0001f)
         assertEquals(0.05f, rotated[2], 0.0001f)
     }
 
     @Test
-    fun `holo nod gesture raises the head pitch`() {
-        val idle = holoHeadAngles(0f, 0f, null, 0f)
-        val nod = holoHeadAngles(0f, 0f, "nod", 0.5f)
+    fun `girl nod gesture raises the head pitch`() {
+        val idle = girlHeadAngles(0f, 0f, null, 0f)
+        val nod = girlHeadAngles(0f, 0f, "nod", 0.5f)
         assertTrue(nod.pitch > idle.pitch)
     }
 
     @Test
-    fun `holo wave gesture boosts the hair`() {
-        val idle = holoHeadAngles(0f, 0f, null, 0f)
-        val wave = holoHeadAngles(0f, 0f, "wave", 0.5f)
+    fun `girl wave gesture boosts the hair`() {
+        val idle = girlHeadAngles(0f, 0f, null, 0f)
+        val wave = girlHeadAngles(0f, 0f, "wave", 0.5f)
         assertTrue(wave.hairBoost > idle.hairBoost)
     }
 
     @Test
-    fun `holo hair moves over time`() {
-        val first = holoFigureFrame(tSec = 0f, talkLevel = 0f)
-        val later = holoFigureFrame(tSec = 1f, talkLevel = 0f)
-        val hairX = { frame: HoloFrame ->
-            frame.lines.filter { it.from.r == 0.45f }.map { it.from.x }
+    fun `girl hair moves over time`() {
+        val first = girlFaceFrame(tSec = 0f, talkLevel = 0f)
+        val later = girlFaceFrame(tSec = 1f, talkLevel = 0f)
+        val hairX = { frame: GirlFaceFrame ->
+            frame.frontHair.flatten().map { it.first }
         }
         assertEquals(hairX(first).size, hairX(later).size)
         assertTrue(hairX(first) != hairX(later))

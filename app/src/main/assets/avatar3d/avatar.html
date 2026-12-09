@@ -18,48 +18,45 @@
 <canvas id="scene2d"></canvas>
 <script>
 /*
- * 0.2.51: Jarves' avatar, after 0.2.50 timed out on the phone ("Timed out
- * waiting for the 3D avatar to start" — the panel showed the error, but the
- * avatar still never appeared). The phone diagnostics proved the timeout
- * fired with NO earlier signal: no page-load error, no "page did not
- * start", no console error, no WebGL reason. Two silent paths can do that:
+ * 0.2.53: the avatar is a GIRL, not dots. The 0.2.52 phone test proved the
+ * avatar loads (READY, method: ok) — but the user said "আমি তো এমন চাইনি
+ * আমি চাই মেয়ের avatar": he did NOT want the dotted hologram. The dots
+ * for a head, two eye dots and stacked rings for a bust are gone.
  *
- * (a) The page never finished loading. Avatar3dView's shouldOverrideUrl-
- *     Loading returned true for EVERY url — including the initial
- *     loadDataWithBaseURL navigation (https://jarves-avatar.local/). On
- *     older Chromium WebViews (the vivo Y17s ships one) returning true
- *     cancels the main-frame navigation: no page load, no onPageFinished,
- *     no onReceivedError, the script never runs, the 4 s alive check never
- *     schedules. Total silence until the 30 s timeout. This is a guess —
- *     the phone's WebView cannot be reproduced here — so 0.2.51 also makes
- *     every other silent path visible (see Avatar3dView.kt).
- * (b) The script ran but the first frame never completed and never threw
- *     (e.g. getContext hanging on a broken GPU path).
+ * The girl is drawn procedurally (no downloads, no model file, no CDN —
+ * same constraint as 0.2.50/0.2.52): a glowing holographic girl, head +
+ * shoulders, like Stonic's Soni. She has an oval face with a soft
+ * skin-glow, two real eyes (pupils and lashes) that BLINK every few
+ * seconds, eyebrows, a small nose, LIPS that open with the voice level
+ * when she speaks, LONG HAIR (flowing strands framing the face and
+ * falling past the shoulders), a neck, and shoulders/chest.
  *
- * This version guarantees the avatar ALWAYS moves:
- * - The figure is drawn by TWO backends in this file. WebGL first; if it
- *   is unavailable, throws, or produces no frame within 2 s, the page
- *   switches to plain Canvas 2D (no WebGL, no rAF — a setTimeout loop) and
- *   draws the SAME figure. Both backends share buildFrame(), so the hair,
- *   breathing, glow and mouth are identical.
+ * How she is drawn — one shared function, two backends:
+ * - drawGirl(ctx, w, h, state) draws her with plain Canvas 2D shapes
+ *   (gradients, bezier paths, ellipses). No points, no dotted sphere.
+ * - The Canvas 2D backend calls drawGirl directly on the visible canvas.
+ * - The WebGL backend draws her into a small offscreen 2D canvas each
+ *   frame, uploads it as a texture, and paints one full-panel quad.
+ *   Both backends therefore show the SAME girl, and the 0.2.52 ready
+ *   poll (Kotlin marks READY when frames >= 2) works unchanged: the
+ *   WebGL loop still increments frameCount every frame.
  * - If even the page itself never loads, the app shows a native Compose
- *   Canvas 2D figure instead (see HomeScreen.kt) — so a dead WebView can
- *   no longer leave the panel empty.
+ *   Canvas girl instead (see HomeScreen.kt) — so a dead WebView can no
+ *   longer leave the panel empty, and no fallback shows dots either.
  *
- * The figure is a glowing holographic woman (head + shoulders), like
- * Stonic's Soni: hair flows continuously like glowing smoke/light, slow
- * breathing, head tilts slightly, glow pulses softly, never still.
- * Speaking: the glow brightens with the real voice level and the mouth
- * opens. Thinking / quiet are shown by the app's status line; the figure
- * itself just calms back to idle.
+ * Movement (Stonic spec, unchanged): hair flows continuously like
+ * glowing light, slow breathing (shoulders rise/fall), head tilts
+ * slightly, glow pulses softly; speaking = glow brightens with the real
+ * voice level + mouth opens; thinking / quiet come from the app's status
+ * line and the figure calms back to idle; Wave / Nod move the head/hair.
  *
  * Honest limits:
- * - The figure is procedural geometry (points + glowing lines), not a
- *   scanned 3D model — it reads as a hologram, which is Stonic's look,
- *   but it is not Soni herself and there is no phoneme lip-sync: the
- *   mouth opens with voice loudness.
- * - No hair physics: the strands are light ribbons swaying on sine
- *   waves, not simulated hair.
+ * - She is a stylised drawn girl, not a scanned 3D model and not Soni
+ *   herself. There is no phoneme lip-sync: the mouth opens with voice
+ *   loudness. No hair physics: the strands sway on sine waves.
+ * - The WebGL backend is a textured quad, not a 3D mesh — the "3D" is
+ *   the panel's presentation (framed, glowing, head moving in depth
+ *   through the fake yaw/pitch), not a modelled head.
  */
 
 // The native side reads this right after the page finishes: true means
@@ -135,66 +132,24 @@ setTimeout(function () {
 }, 2000);
 
 // ---------------------------------------------------------------- shared
-// Figure geometry + animation state, shared by both renderers. buildFrame()
-// is pure: it returns { points, lines, glowPulse } and touches no GL.
+// Figure geometry + animation state, shared by both renderers.
+// computeGirlState(t) is pure: angles, breath, glow, blink and mouth.
+// drawGirl(ctx, w, h, state) paints her into any 2D context.
 
+// Figure units: y up, head centre (0, 0.38), face top ~+0.53, chest ~-0.52.
 var PANEL_BG = [0.0235, 0.0706, 0.1098, 1.0]; // #06121C, opaque
-
-var HEAD_C = [0, 0.38, 0];   // head centre
-var HEAD_R = 0.155;
-var NECK = [0, 0.22, 0];     // head rotation pivot
-var CYAN = [0.35, 0.8, 1.0];
-var HAIR = [0.45, 0.85, 1.0];
-
-// Rotate a point around the neck pivot: yaw (Y), then pitch (X), then
-// roll (Z). Applied on the CPU to the head, eyes, mouth and hair, so the
-// whole head moves as one.
-function rotatePoint(x, y, z, pitch, yaw, roll) {
-  var dx = x - NECK[0], dy = y - NECK[1], dz = z - NECK[2];
-  var cy = Math.cos(yaw), sy = Math.sin(yaw);
-  var x1 = dx * cy + dz * sy, z1 = -dx * sy + dz * cy, y1 = dy;
-  var cx = Math.cos(pitch), sx = Math.sin(pitch);
-  var y2 = y1 * cx - z1 * sx, z2 = y1 * sx + z1 * cx, x2 = x1;
-  var cz = Math.cos(roll), sz = Math.sin(roll);
-  var x3 = x2 * cz - y2 * sz, y3 = x2 * sz + y2 * cz, z3 = z2;
-  return [x3 + NECK[0], y3 + NECK[1], z3 + NECK[2]];
-}
-
-// Head: a sphere of glowing points. Built once; rotated every frame.
-var headBase = [];
-(function buildHead() {
-  for (var la = -75; la <= 75; la += 15) {
-    var lat = la * Math.PI / 180;
-    var ringR = HEAD_R * Math.cos(lat);
-    var y = HEAD_C[1] + HEAD_R * Math.sin(lat);
-    for (var lo = 0; lo < 360; lo += 18) {
-      var lon = lo * Math.PI / 180;
-      headBase.push([
-        HEAD_C[0] + ringR * Math.sin(lon),
-        y,
-        HEAD_C[2] + ringR * Math.cos(lon),
-        0.35 + 0.35 * (0.5 + 0.5 * Math.sin(lat)) // brighter at the top
-      ]);
-    }
-  }
-})();
-
-// Bust / shoulders: lathe rings [y, radius]. Rebuilt every frame so the
-// chest breathes. Rings below the neck swell slightly on the inhale.
-var BUST_RINGS = [
-  [0.22, 0.055], [0.14, 0.09], [0.05, 0.17], [-0.06, 0.27],
-  [-0.18, 0.325], [-0.30, 0.33], [-0.42, 0.29], [-0.52, 0.22]
-];
-var BUST_SEGMENTS = 24;
-
-// Hair: 14 glowing strands hanging from the back of the head, framing
-// the face. Rebuilt every frame — the tips drift on sine waves, so the
-// hair flows continuously like light / smoke and never stands still.
-var HAIR_COUNT = 14;
-var HAIR_SEGMENTS = 15;
-var HAIR_LENGTH = 0.52;
-
-// ---------------------------------------------------------------- state
+var HEAD_CY = 0.38;
+var NECK_Y = 0.22;
+var SKIN_HI = '#f2fbff';
+var SKIN_MID = '#a8e2ff';
+var SKIN_EDGE = '#4aa8dd';
+var HAIR_HI = '#8fe3ff';
+var HAIR_MID = '#2f9be8';
+var HAIR_DARK = '#0a2f4a';
+var LIP_HI = '#ff9ebb';
+var LIP_LO = '#e85d8a';
+var EYE_IRIS_HI = '#6fd8ff';
+var EYE_IRIS_LO = '#0a5f8f';
 
 var targetTalkLevel = 0; // set from Kotlin, 0..1
 var talkLevel = 0;       // smoothed, per frame
@@ -217,7 +172,7 @@ window.__jarvesAvatarStatus = function () {
     return JSON.stringify({
       alive: true,
       webgl: glVersion,
-      figure: canvas2dActive ? 'hologram-2d' : 'hologram',
+      figure: canvas2dActive ? 'girl-2d' : 'girl',
       renderer: renderer,
       frames: frameCount
     });
@@ -231,7 +186,22 @@ function gestureEnvelope(progress, fadeIn, fadeOut) {
   return Math.min(inn, out);
 }
 
-function buildFrame(t) {
+// Eyes shut briefly every ~3.8 s: 0 = open, 1 = shut. The lid closes
+// and opens over ~160 ms, so it reads as a blink, not a stare.
+function blinkAmount(t) {
+  var c = t % 3.8;
+  if (c < 0.16) return Math.sin((c / 0.16) * Math.PI);
+  return 0;
+}
+
+// Mouth opening 0..1 from the voice level — the spread flutters a
+// little so it reads as speech, not a held-open mouth.
+function mouthOpen01(t) {
+  var m = talkLevel * (0.7 + 0.3 * Math.sin(t * 11));
+  return Math.max(0, Math.min(1, m));
+}
+
+function computeGirlState(t) {
   // Head angles: serene, slightly downcast (like Stonic's Soni), drifting
   // slowly. Speaking adds a gentle bob; gestures override briefly.
   var pitch = 0.12 + Math.sin(t * 0.35) * 0.02;
@@ -260,102 +230,353 @@ function buildFrame(t) {
       }
     }
   }
+  return {
+    pitch: pitch,
+    yaw: yaw,
+    roll: roll,
+    hairBoost: hairBoost,
+    glowPulse: 0.5 + 0.5 * Math.sin(t * (Math.PI * 2 / 4)),
+    talkGlow: talkLevel * 0.35,
+    breath: Math.sin(t * (Math.PI * 2 / 4.5)),
+    blink: blinkAmount(t),
+    mouth: mouthOpen01(t),
+    t: t
+  };
+}
 
-  var glowPulse = 0.5 + 0.5 * Math.sin(t * (Math.PI * 2 / 4));
-  var talkGlow = talkLevel * 0.35;
+// ---------------------------------------------------------------- the girl
+// drawGirl paints the girl into any 2D context. All coordinates are
+// figure units (y up); the function sets its own transform (translate to
+// the panel centre, scale so the figure spans ~85% of the height, y
+// flipped), so callers just pass the canvas size in device pixels.
+// Order: halo -> back hair -> shoulders -> neck -> head (face, cheeks,
+// brows, eyes, nose, lips, hairline, front hair). The head group
+// rotates around the neck pivot, so the whole head moves as one.
 
-  var points = []; // [x,y,z, r,g,b, a, size] x N
-  var lines = [];  // [x,y,z, r,g,b, a] x N
+function drawGirl(ctx, w, h, s) {
+  var S = h * 0.77;
+  var cx = w / 2, cy = h * 0.5;
+  function px(x) { return cx + x * S; }
+  function py(y) { return cy - y * S; }
 
-  function pushPoint(arr, x, y, z, r, g, b, a, size) {
-    arr.push(x, y, z, r, g, b, a, size);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#06121c';
+  ctx.fillRect(0, 0, w, h);
+
+  // Halo behind the head: soft glow, pulsing at idle, bright while speaking.
+  var haloOpacity = 0.22 + s.glowPulse * 0.08 + talkLevel * 0.35;
+  var haloR = 0.5 * (0.9 + s.glowPulse * 0.05 + talkLevel * 0.15) * S;
+  var halo = ctx.createRadialGradient(px(0), py(HEAD_CY), 0, px(0), py(HEAD_CY), haloR);
+  halo.addColorStop(0, 'rgba(120,220,255,' + (0.85 * haloOpacity + 0.2).toFixed(3) + ')');
+  halo.addColorStop(0.4, 'rgba(85,180,255,' + (0.28 * haloOpacity + 0.1).toFixed(3) + ')');
+  halo.addColorStop(1, 'rgba(85,180,255,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(px(0) - haloR, py(HEAD_CY) - haloR, haloR * 2, haloR * 2);
+
+  // ---- back hair: a soft mass behind the head and shoulders, falling
+  // past the shoulders, plus a few long strands that sway.
+  var backHair = ctx.createLinearGradient(0, py(0.34), 0, py(-0.52));
+  backHair.addColorStop(0, 'rgba(43,143,208,0.95)');
+  backHair.addColorStop(1, 'rgba(10,47,74,0.9)');
+  ctx.fillStyle = backHair;
+  ctx.beginPath();
+  ctx.moveTo(px(-0.115), py(0.30));
+  ctx.bezierCurveTo(px(-0.20), py(0.28), px(-0.235), py(0.10), px(-0.24), py(-0.10));
+  ctx.bezierCurveTo(px(-0.245), py(-0.30), px(-0.22), py(-0.45), px(-0.20), py(-0.52));
+  ctx.lineTo(px(0.20), py(-0.52));
+  ctx.bezierCurveTo(px(0.22), py(-0.45), px(0.245), py(-0.30), px(0.24), py(-0.10));
+  ctx.bezierCurveTo(px(0.235), py(0.10), px(0.20), py(0.28), px(0.115), py(0.30));
+  ctx.bezierCurveTo(px(0.06), py(0.34), px(-0.06), py(0.34), px(-0.115), py(0.30));
+  ctx.closePath();
+  ctx.fill();
+  // Long back strands, tips drifting on sine waves.
+  for (var b = 0; b < 4; b++) {
+    var side = (b % 2 === 0) ? -1 : 1;
+    var bx = side * (0.13 + 0.04 * Math.floor(b / 2));
+    var phase = b * 1.3;
+    var sway = Math.sin(s.t * 1.4 + phase) * 0.02 * s.hairBoost;
+    ctx.strokeStyle = 'rgba(120,210,255,0.65)';
+    ctx.lineWidth = Math.max(1, 0.009 * S);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(px(bx), py(0.28));
+    ctx.quadraticCurveTo(px(bx + sway * 2), py(-0.10), px(bx + sway * 3), py(-0.48));
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(200,240,255,0.8)';
+    ctx.lineWidth = Math.max(1, 0.003 * S);
+    ctx.beginPath();
+    ctx.moveTo(px(bx), py(0.28));
+    ctx.quadraticCurveTo(px(bx + sway * 2), py(-0.10), px(bx + sway * 3), py(-0.48));
+    ctx.stroke();
   }
-  function pushLineVert(arr, x, y, z, r, g, b, a) {
-    arr.push(x, y, z, r, g, b, a);
+
+  // ---- shoulders / chest: a curved shape, rising on the inhale, with a
+  // V-neckline so it reads as a girl's top, not an empty dome.
+  var shoulderY = s.breath * 0.008;
+  var shGrad = ctx.createRadialGradient(px(0), py(0.06 + shoulderY), 0, px(0), py(0.06 + shoulderY), 0.36 * S);
+  shGrad.addColorStop(0, 'rgba(190,228,255,0.9)');
+  shGrad.addColorStop(0.55, 'rgba(87,182,232,0.8)');
+  shGrad.addColorStop(1, 'rgba(13,63,97,0.9)');
+  ctx.fillStyle = shGrad;
+  ctx.beginPath();
+  ctx.moveTo(px(-0.30), py(-0.16 + shoulderY));
+  ctx.bezierCurveTo(px(-0.30), py(0.02 + shoulderY), px(-0.18), py(0.075 + shoulderY), px(-0.10), py(0.085 + shoulderY));
+  ctx.lineTo(px(0.10), py(0.085 + shoulderY));
+  ctx.bezierCurveTo(px(0.18), py(0.075 + shoulderY), px(0.30), py(0.02 + shoulderY), px(0.30), py(-0.16 + shoulderY));
+  ctx.bezierCurveTo(px(0.30), py(-0.32), px(0.28), py(-0.42), px(0.26), py(-0.46));
+  ctx.lineTo(px(-0.26), py(-0.46));
+  ctx.bezierCurveTo(px(-0.28), py(-0.42), px(-0.30), py(-0.32), px(-0.30), py(-0.16 + shoulderY));
+  ctx.closePath();
+  ctx.fill();
+  // V-neckline glow.
+  ctx.strokeStyle = 'rgba(191,234,255,0.55)';
+  ctx.lineWidth = Math.max(1, 0.003 * S);
+  ctx.beginPath();
+  ctx.moveTo(px(-0.075), py(0.08 + shoulderY));
+  ctx.lineTo(px(0), py(-0.02 + shoulderY));
+  ctx.lineTo(px(0.075), py(0.08 + shoulderY));
+  ctx.stroke();
+  // Collarbone glow.
+  ctx.strokeStyle = 'rgba(191,234,255,0.5)';
+  ctx.lineWidth = Math.max(1, 0.003 * S);
+  ctx.beginPath();
+  ctx.moveTo(px(-0.09), py(0.055 + shoulderY));
+  ctx.quadraticCurveTo(px(0), py(0.035 + shoulderY), px(0.09), py(0.055 + shoulderY));
+  ctx.stroke();
+
+  // ---- neck, with a soft shadow under the chin.
+  var neckGrad = ctx.createLinearGradient(0, py(0.24), 0, py(0.085));
+  neckGrad.addColorStop(0, '#d8f2ff');
+  neckGrad.addColorStop(1, '#7cc4ea');
+  ctx.fillStyle = neckGrad;
+  ctx.beginPath();
+  ctx.moveTo(px(-0.038), py(0.085));
+  ctx.lineTo(px(0.038), py(0.085));
+  ctx.lineTo(px(0.032), py(0.24));
+  ctx.lineTo(px(-0.032), py(0.24));
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(10,60,90,0.25)';
+  ctx.beginPath();
+  ctx.ellipse(px(0), py(0.235), 0.04 * S, 0.012 * S, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // ---- head group: face + features + front hair, rotating around the
+  // neck pivot so the whole head moves as one.
+  ctx.save();
+  ctx.translate(px(0), py(NECK_Y));
+  ctx.rotate(-s.roll);
+  ctx.translate(s.yaw * 0.03 * S, s.pitch * 0.03 * S);
+  // Local helpers: figure units relative to the neck pivot, y up.
+  function lx(x) { return x * S; }
+  function ly(y) { return -(y - NECK_Y) * S; }
+
+  // Face: oval with a soft skin-glow, wider at the cheekbones, narrower
+  // at the chin.
+  var faceGrad = ctx.createRadialGradient(lx(0), ly(0.40), 0, lx(0), ly(0.40), 0.17 * S);
+  faceGrad.addColorStop(0, '#e8f7ff');
+  faceGrad.addColorStop(0.55, '#8fd4f5');
+  faceGrad.addColorStop(1, '#3a92c8');
+  ctx.fillStyle = faceGrad;
+  ctx.beginPath();
+  ctx.moveTo(lx(0), ly(0.53));
+  ctx.bezierCurveTo(lx(0.07), ly(0.53), lx(0.105), ly(0.48), lx(0.105), ly(0.42));
+  ctx.bezierCurveTo(lx(0.115), ly(0.36), lx(0.10), ly(0.30), lx(0.085), ly(0.275));
+  ctx.bezierCurveTo(lx(0.06), ly(0.245), lx(0.03), ly(0.235), lx(0), ly(0.235));
+  ctx.bezierCurveTo(lx(-0.03), ly(0.235), lx(-0.06), ly(0.245), lx(-0.085), ly(0.275));
+  ctx.bezierCurveTo(lx(-0.10), ly(0.30), lx(-0.115), ly(0.36), lx(-0.105), ly(0.42));
+  ctx.bezierCurveTo(lx(-0.105), ly(0.48), lx(-0.07), ly(0.53), lx(0), ly(0.53));
+  ctx.closePath();
+  ctx.fill();
+  // Rim light around the face.
+  ctx.strokeStyle = 'rgba(191,234,255,0.55)';
+  ctx.lineWidth = Math.max(1, 0.003 * S);
+  ctx.stroke();
+
+  // Cheek blush: a faint rose glow, so she reads as a girl, not a lamp.
+  for (var ch = -1; ch <= 1; ch += 2) {
+    var blush = ctx.createRadialGradient(lx(ch * 0.062), ly(0.335), 0, lx(ch * 0.062), ly(0.335), 0.032 * S);
+    blush.addColorStop(0, 'rgba(255,150,180,0.20)');
+    blush.addColorStop(1, 'rgba(255,150,180,0)');
+    ctx.fillStyle = blush;
+    ctx.beginPath();
+    ctx.arc(lx(ch * 0.062), ly(0.335), 0.032 * S, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  // Head sphere, rotated as one with the eyes and mouth.
-  for (var i = 0; i < headBase.length; i++) {
-    var hb = headBase[i];
-    var rp = rotatePoint(hb[0], hb[1], hb[2], pitch, yaw, roll);
-    var bright = 0.85 + 0.15 * Math.sin(t * 2 + i * 0.7);
-    pushPoint(points, rp[0], rp[1], rp[2],
-      CYAN[0], CYAN[1], CYAN[2],
-      hb[3] * bright + talkGlow * 0.2, 3.2);
+  // Eyebrows: soft arches above the eyes.
+  ctx.strokeStyle = 'rgba(210,240,255,0.85)';
+  ctx.lineWidth = Math.max(1, 0.0045 * S);
+  ctx.lineCap = 'round';
+  for (var br = -1; br <= 1; br += 2) {
+    ctx.beginPath();
+    ctx.moveTo(lx(br * 0.078), ly(0.435));
+    ctx.quadraticCurveTo(lx(br * 0.052), ly(0.452), lx(br * 0.026), ly(0.438));
+    ctx.stroke();
   }
 
-  // Eyes: two small bright clusters on the face.
-  var eyeY = 0.405, eyeZ = 0.142, eyeX = 0.055;
-  var eyeOffsets = [[0, 0], [-0.012, 0], [0.012, 0], [0, 0.012], [0, -0.012]];
-  for (var s = -1; s <= 1; s += 2) {
-    for (var e = 0; e < eyeOffsets.length; e++) {
-      var ep = rotatePoint(s * eyeX + eyeOffsets[e][0], eyeY + eyeOffsets[e][1],
-        eyeZ, pitch, yaw, roll);
-      pushPoint(points, ep[0], ep[1], ep[2], 0.8, 0.95, 1.0, 0.95, 6.5);
+  // Eyes: real eyes — almond sclera, iris, pupil, highlight, lashes —
+  // that blink: the whole eye squashes vertically while the lid closes.
+  // NOTE: inside this translated frame the offsets are RELATIVE to the
+  // eye centre, so they use exx()/eyy() — NOT lx()/ly(), which convert
+  // absolute figure coords and would drop the eyes onto the neck.
+  for (var e = -1; e <= 1; e += 2) {
+    var ex = e * 0.052, ey = 0.405;
+    ctx.save();
+    ctx.translate(lx(ex), ly(ey));
+    ctx.scale(1, 1 - s.blink * 0.93);
+    function exx(v) { return v * S; }
+    function eyy(v) { return -v * S; }
+    // Almond outline (sclera).
+    ctx.fillStyle = '#eefcff';
+    ctx.beginPath();
+    ctx.moveTo(exx(-0.019), eyy(0));
+    ctx.quadraticCurveTo(exx(0), eyy(0.011), exx(0.019), eyy(0));
+    ctx.quadraticCurveTo(exx(0), eyy(-0.008), exx(-0.019), eyy(0));
+    ctx.closePath();
+    ctx.fill();
+    // Iris + pupil + highlight.
+    var iris = ctx.createRadialGradient(exx(0), eyy(0.001), 0, exx(0), eyy(0.001), 0.0115 * S);
+    iris.addColorStop(0, EYE_IRIS_HI);
+    iris.addColorStop(1, EYE_IRIS_LO);
+    ctx.fillStyle = iris;
+    ctx.beginPath();
+    ctx.arc(exx(0), eyy(0.001), 0.0115 * S, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#041e2e';
+    ctx.beginPath();
+    ctx.arc(exx(0), eyy(0.001), 0.0055 * S, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.95)';
+    ctx.beginPath();
+    ctx.arc(exx(-0.004), eyy(0.005), 0.0028 * S, 0, Math.PI * 2);
+    ctx.fill();
+    // Upper lash line + three flicks at the outer corner.
+    ctx.strokeStyle = 'rgba(11,48,72,0.9)';
+    ctx.lineWidth = Math.max(1, 0.0035 * S);
+    ctx.beginPath();
+    ctx.moveTo(exx(-0.019), eyy(0));
+    ctx.quadraticCurveTo(exx(0), eyy(0.012), exx(0.019), eyy(0));
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1, 0.0018 * S);
+    for (var f = 0; f < 3; f++) {
+      var fx0 = 0.019 + f * 0.0015;
+      ctx.beginPath();
+      ctx.moveTo(exx(e * fx0), eyy(0));
+      ctx.lineTo(exx(e * (fx0 + 0.005)), eyy(0.006 - f * 0.004));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Nose: a small soft line, two faint nostril dots.
+  ctx.strokeStyle = 'rgba(143,210,242,0.35)';
+  ctx.lineWidth = Math.max(1, 0.0025 * S);
+  ctx.beginPath();
+  ctx.moveTo(lx(0), ly(0.395));
+  ctx.quadraticCurveTo(lx(0.002), ly(0.375), lx(0.004), ly(0.36));
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(143,210,242,0.3)';
+  ctx.beginPath();
+  ctx.arc(lx(-0.005), ly(0.357), 0.0016 * S, 0, Math.PI * 2);
+  ctx.arc(lx(0.005), ly(0.357), 0.0016 * S, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Lips: a rose mouth whose lower edge drops with the voice level.
+  // The dark interior is clipped to the mouth path, so it only shows
+  // when the mouth is actually open.
+  var open = s.mouth;
+  var lipGrad = ctx.createLinearGradient(0, ly(0.31), 0, ly(0.28));
+  lipGrad.addColorStop(0, LIP_HI);
+  lipGrad.addColorStop(1, LIP_LO);
+  ctx.beginPath();
+  ctx.moveTo(lx(-0.030), ly(0.297));
+  ctx.quadraticCurveTo(lx(-0.015), ly(0.307), lx(0), ly(0.300));
+  ctx.quadraticCurveTo(lx(0.015), ly(0.307), lx(0.030), ly(0.297));
+  ctx.quadraticCurveTo(lx(0.018), ly(0.286 - open * 0.020), lx(0), ly(0.282 - open * 0.022));
+  ctx.quadraticCurveTo(lx(-0.018), ly(0.286 - open * 0.020), lx(-0.030), ly(0.297));
+  ctx.closePath();
+  ctx.fillStyle = lipGrad;
+  ctx.fill();
+  if (open > 0.04) {
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = '#4d0a24';
+    ctx.beginPath();
+    ctx.ellipse(lx(0), ly(0.290 - open * 0.006), 0.024 * S, (0.002 + 0.013 * open) * S, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.strokeStyle = 'rgba(255,179,198,0.7)';
+  ctx.lineWidth = Math.max(1, 0.0015 * S);
+  ctx.stroke();
+
+  // Hairline: a bright band of hair over the forehead, with a centre
+  // parting line so the hair reads as hair, not a hood.
+  var hairCap = ctx.createLinearGradient(0, ly(0.53), 0, ly(0.40));
+  hairCap.addColorStop(0, '#55b8f0');
+  hairCap.addColorStop(1, '#1f7cb8');
+  ctx.fillStyle = hairCap;
+  ctx.beginPath();
+  ctx.moveTo(lx(-0.108), ly(0.42));
+  ctx.quadraticCurveTo(lx(-0.10), ly(0.52), lx(0), ly(0.545));
+  ctx.quadraticCurveTo(lx(0.10), ly(0.52), lx(0.108), ly(0.42));
+  ctx.quadraticCurveTo(lx(0.06), ly(0.46), lx(0), ly(0.465));
+  ctx.quadraticCurveTo(lx(-0.06), ly(0.46), lx(-0.108), ly(0.42));
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(6,18,28,0.6)';
+  ctx.lineWidth = Math.max(1, 0.004 * S);
+  ctx.beginPath();
+  ctx.moveTo(lx(0), ly(0.545));
+  ctx.lineTo(lx(0), ly(0.47));
+  ctx.stroke();
+
+  // Front hair: six strands framing the face, falling to mid-chest.
+  // Each strand is stroked twice — a wide faint ribbon and a bright core —
+  // and sways with the clock, boosted while waving. Roots and tips are
+  // ABSOLUTE figure coords (ly() converts them); the old local values
+  // pushed the tips off the bottom of the panel.
+  for (var side = -1; side <= 1; side += 2) {
+    for (var i = 0; i < 3; i++) {
+      var rootX = side * (0.075 + i * 0.02);
+      var rootY = 0.48 - i * 0.02;
+      var tipX = side * (0.17 + i * 0.05);
+      var tipY = -0.32 - i * 0.05;
+      var phase = (side * 3 + i) * 0.9;
+      var midX = (rootX + tipX) / 2 + side * 0.03 + Math.sin(s.t * 1.4 + phase) * 0.02 * s.hairBoost;
+      var midY = (rootY + tipY) / 2;
+      var endX = tipX + Math.sin(s.t * 1.4 + phase + 0.8) * 0.028 * s.hairBoost;
+      ctx.strokeStyle = 'rgba(47,155,232,0.45)';
+      ctx.lineWidth = Math.max(1, 0.016 * S);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(lx(rootX), ly(rootY));
+      ctx.quadraticCurveTo(lx(midX), ly(midY), lx(endX), ly(tipY));
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(143,227,255,0.9)';
+      ctx.lineWidth = Math.max(1, 0.007 * S);
+      ctx.beginPath();
+      ctx.moveTo(lx(rootX), ly(rootY));
+      ctx.quadraticCurveTo(lx(midX), ly(midY), lx(endX), ly(tipY));
+      ctx.stroke();
     }
   }
 
-  // Mouth: a row of points on the face that opens with the voice — the
-  // spread flutters a little so it reads as speech, not a held-open mouth.
-  var mouthOpen = talkLevel * (0.7 + 0.3 * Math.sin(t * 11)) * 0.03;
-  for (var m = -4; m <= 4; m++) {
-    var mx = m * 0.011;
-    var my = 0.295 + ((m % 2 === 0) ? mouthOpen : -mouthOpen) * 0.5;
-    var mp = rotatePoint(mx, my, 0.148, pitch, yaw, roll);
-    pushPoint(points, mp[0], mp[1], mp[2], 0.55, 0.9, 1.0, 0.35 + talkLevel * 0.5, 4.5);
-  }
-
-  // Bust: breathing rings of points + line hoops for structure.
-  var breath = Math.sin(t * (Math.PI * 2 / 4.5));
-  for (var r = 0; r < BUST_RINGS.length; r++) {
-    var ry = BUST_RINGS[r][0], rr = BUST_RINGS[r][1];
-    if (ry < 0.05) { rr *= 1 + 0.025 * breath; }
-    var ringAlpha = 0.30 + 0.18 * (1 - r / BUST_RINGS.length);
-    var ringPts = [];
-    for (var s2 = 0; s2 < BUST_SEGMENTS; s2++) {
-      var a = (s2 / BUST_SEGMENTS) * Math.PI * 2;
-      var px = Math.sin(a) * rr, pz = Math.cos(a) * rr;
-      ringPts.push([px, ry, pz]);
-      pushPoint(points, px, ry, pz,
-        CYAN[0], CYAN[1], CYAN[2], ringAlpha + talkGlow * 0.15, 3.0);
-    }
-    for (var s3 = 0; s3 < BUST_SEGMENTS; s3++) {
-      var p0 = ringPts[s3], p1 = ringPts[(s3 + 1) % BUST_SEGMENTS];
-      pushLineVert(lines, p0[0], p0[1], p0[2], CYAN[0], CYAN[1], CYAN[2], ringAlpha * 0.8);
-      pushLineVert(lines, p1[0], p1[1], p1[2], CYAN[0], CYAN[1], CYAN[2], ringAlpha * 0.8);
-    }
-  }
-
-  // Hair strands: thin glowing ribbons, tips drifting on sine waves.
-  for (var h = 0; h < HAIR_COUNT; h++) {
-    var phi = (-115 + (230 * h) / (HAIR_COUNT - 1)) * Math.PI / 180;
-    var phase = h * 0.9;
-    var bx = Math.sin(phi) * 0.125, by = 0.46, bz = -Math.cos(phi) * 0.125;
-    var prev = null;
-    for (var k = 0; k <= HAIR_SEGMENTS; k++) {
-      var kk = k / HAIR_SEGMENTS;
-      var swayX = Math.sin(t * 1.4 + phase + k * 0.55) * 0.035 * kk * hairBoost;
-      var swayZ = Math.cos(t * 1.1 + phase * 1.7 + k * 0.45) * 0.02 * kk * hairBoost;
-      var vx = bx + Math.sin(phi) * 0.004 * k + swayX;
-      var vy = by - HAIR_LENGTH * kk;
-      var vz = bz - Math.cos(phi) * 0.004 * k + swayZ;
-      var vr = rotatePoint(vx, vy, vz, pitch, yaw, roll);
-      var aFade = (0.55 * (1 - kk)) * (0.85 + 0.15 * Math.sin(t * 2 + phase)) + talkGlow * 0.2;
-      if (prev) {
-        pushLineVert(lines, prev[0], prev[1], prev[2], HAIR[0], HAIR[1], HAIR[2], prev[3]);
-        pushLineVert(lines, vr[0], vr[1], vr[2], HAIR[0], HAIR[1], HAIR[2], aFade);
-      }
-      prev = [vr[0], vr[1], vr[2], aFade];
-    }
-  }
-
-  return { points: points, lines: lines, glowPulse: glowPulse };
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------- WebGL
-// Hand-written WebGL, no libraries. Weak perspective in the vertex shader
-// — no matrices to get wrong. The figure lives around the origin (head top
-// ~+0.55, chest ~-0.55); uScale fits it to the panel without stretching.
+// 0.2.53: the WebGL backend is now a textured quad, not points and lines.
+// The girl is drawn into a small offscreen 2D canvas each frame (drawGirl),
+// uploaded as a texture, and painted on one full-panel quad. That keeps
+// the WebGL path — and the 0.2.52 ready poll, which counts frames — while
+// both backends show the SAME girl. The offscreen canvas is capped at
+// 448 px: plenty for a glowing hologram, cheap to upload every frame.
+
+var offCanvas = null;
+var offCtx = null;
+var girlTexture = null;
 
 function startWebgl() {
   var canvas = document.getElementById('scene');
@@ -377,6 +598,16 @@ function startWebgl() {
     e.preventDefault();
     if (!readyReported && !canvas2dActive) startCanvas2d('WebGL context was lost');
   });
+
+  // The offscreen canvas the girl is drawn into, once per frame.
+  offCanvas = document.createElement('canvas');
+  offCanvas.width = 448;
+  offCanvas.height = 448;
+  offCtx = offCanvas.getContext('2d');
+  if (!offCtx) {
+    startCanvas2d('Canvas 2D is not available on this device');
+    return;
+  }
 
   function compileShader(type, src) {
     var s = gl.createShader(type);
@@ -401,68 +632,7 @@ function startWebgl() {
     return p;
   }
 
-  var VS_COMMON = [
-    'attribute vec3 aPos;',
-    'attribute vec3 aColor;',
-    'attribute float aAlpha;',
-    'uniform vec2 uScale;',
-    'varying vec3 vColor;',
-    'varying float vAlpha;',
-    'void main() {',
-    '  vec2 p = aPos.xy * uScale;',
-    '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
-    '  gl_Position = vec4(p * persp, 0.0, 1.0);',
-    '  vColor = aColor;',
-    '  vAlpha = aAlpha;',
-    '}'
-  ].join('\n');
-
-  var pointsProgram = makeProgram(
-    [
-      'attribute vec3 aPos;',
-      'attribute vec3 aColor;',
-      'attribute float aAlpha;',
-      'attribute float aSize;',
-      'uniform vec2 uScale;',
-      'uniform float uPointScale;',
-      'varying vec3 vColor;',
-      'varying float vAlpha;',
-      'void main() {',
-      '  vec2 p = aPos.xy * uScale;',
-      '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
-      '  gl_Position = vec4(p * persp, 0.0, 1.0);',
-      '  gl_PointSize = aSize * uPointScale * persp;',
-      '  vColor = aColor;',
-      '  vAlpha = aAlpha;',
-      '}'
-    ].join('\n'),
-    [
-      'precision mediump float;',
-      'varying vec3 vColor;',
-      'varying float vAlpha;',
-      'void main() {',
-      '  vec2 d = gl_PointCoord - vec2(0.5);',
-      '  float dist = length(d);',
-      '  if (dist > 0.5) discard;',
-      '  float fall = 1.0 - dist * 2.0;',
-      '  fall = fall * fall;',
-      '  gl_FragColor = vec4(vColor, vAlpha * fall);',
-      '}'
-    ].join('\n')
-  );
-
-  var linesProgram = makeProgram(
-    VS_COMMON,
-    [
-      'precision mediump float;',
-      'varying vec3 vColor;',
-      'varying float vAlpha;',
-      'void main() {',
-      '  gl_FragColor = vec4(vColor, vAlpha);',
-      '}'
-    ].join('\n')
-  );
-
+  // One textured quad: the girl texture covers the whole panel.
   var quadProgram = makeProgram(
     [
       'attribute vec3 aPos;',
@@ -488,60 +658,25 @@ function startWebgl() {
     ].join('\n')
   );
 
+  girlTexture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, girlTexture);
+  // The canvas top row must map to v = 1 (the quad's top vertices),
+  // or the girl would be upside down.
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  // The texture is opaque (drawGirl fills the background), so normal
+  // alpha blending shows her exactly as drawn.
   gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // additive: hologram glow
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.disable(gl.DEPTH_TEST);
   gl.clearColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], PANEL_BG[3]);
 
-  // Halo texture: a soft radial glow, painted once on a canvas.
-  function makeHaloTexture() {
-    var c = document.createElement('canvas');
-    c.width = 256; c.height = 256;
-    var g = c.getContext('2d');
-    var grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-    grad.addColorStop(0, 'rgba(120,220,255,0.85)');
-    grad.addColorStop(0.4, 'rgba(85,180,255,0.28)');
-    grad.addColorStop(1, 'rgba(85,180,255,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 256, 256);
-    var tex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return tex;
-  }
-
-  var haloTex = makeHaloTexture();
-
-  // Buffers: one interleaved points buffer [x,y,z, r,g,b, a, size],
-  // one interleaved lines buffer [x,y,z, r,g,b, a], one static halo quad.
-  var pointsBuffer = gl.createBuffer();
-  var linesBuffer = gl.createBuffer();
   var quadBuffer = gl.createBuffer();
   var quadIndexBuffer = gl.createBuffer();
-
-  function bindAttribs(program, stride, withSize) {
-    var pos = gl.getAttribLocation(program, 'aPos');
-    var col = gl.getAttribLocation(program, 'aColor');
-    var alp = gl.getAttribLocation(program, 'aAlpha');
-    gl.enableVertexAttribArray(pos);
-    gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, stride, 0);
-    gl.enableVertexAttribArray(col);
-    gl.vertexAttribPointer(col, 3, gl.FLOAT, false, stride, 12);
-    gl.enableVertexAttribArray(alp);
-    gl.vertexAttribPointer(alp, 1, gl.FLOAT, false, stride, 24);
-    if (withSize) {
-      var siz = gl.getAttribLocation(program, 'aSize');
-      gl.enableVertexAttribArray(siz);
-      gl.vertexAttribPointer(siz, 1, gl.FLOAT, false, stride, 28);
-    }
-  }
-
-  var uScale = [1.55, 1.55];
-  var uPointScale = 1;
 
   function resize() {
     var w = window.innerWidth, h = window.innerHeight;
@@ -550,10 +685,6 @@ function startWebgl() {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    var sy = 1.55;
-    var sx = Math.min(2.2, sy * (h / w));
-    uScale = [sx, sy];
-    uPointScale = Math.min(canvas.width, canvas.height) / 380;
   }
   window.addEventListener('resize', resize);
   resize();
@@ -564,9 +695,10 @@ function startWebgl() {
     var t = (performance.now() - startTime) / 1000;
     talkLevel += (targetTalkLevel - talkLevel) * 0.25;
 
-    var frame;
+    var state;
     try {
-      frame = buildFrame(t);
+      state = computeGirlState(t);
+      drawGirl(offCtx, offCanvas.width, offCanvas.height, state);
     } catch (e) {
       // 0.2.51: a broken WebGL frame is not a dead panel — draw in 2D.
       if (!readyReported) startCanvas2d('Avatar failed to start: ' + (e && e.message ? e.message : e));
@@ -574,55 +706,34 @@ function startWebgl() {
     }
 
     gl.clear(gl.COLOR_BUFFER_BIT);
-
-    // Halo behind the head: soft glow, pulsing at idle, bright while speaking.
-    var haloScale = 0.9 + frame.glowPulse * 0.05 + talkLevel * 0.15;
-    var haloOpacity = 0.22 + frame.glowPulse * 0.08 + talkLevel * 0.35;
-    var hs = 0.45 * haloScale, hy = 0.38;
-    var quadVerts = [
-      -hs, hy + hs, -0.25, 0, 1,
-       hs, hy + hs, -0.25, 1, 1,
-       hs, hy - hs, -0.25, 1, 0,
-      -hs, hy - hs, -0.25, 0, 0
-    ];
+    gl.bindTexture(gl.TEXTURE_2D, girlTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, offCanvas);
     gl.useProgram(quadProgram);
     gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(quadVerts), gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1, 1, 0, 0, 1,
+       1, 1, 0, 1, 1,
+       1, -1, 0, 1, 0,
+      -1, -1, 0, 0, 0
+    ]), gl.DYNAMIC_DRAW);
     var qPos = gl.getAttribLocation(quadProgram, 'aPos');
     var qUV = gl.getAttribLocation(quadProgram, 'aUV');
     gl.enableVertexAttribArray(qPos);
     gl.vertexAttribPointer(qPos, 3, gl.FLOAT, false, 20, 0);
     gl.enableVertexAttribArray(qUV);
     gl.vertexAttribPointer(qUV, 2, gl.FLOAT, false, 20, 12);
-    gl.uniform2fv(gl.getUniformLocation(quadProgram, 'uScale'), uScale);
-    gl.uniform1f(gl.getUniformLocation(quadProgram, 'uOpacity'), haloOpacity);
+    gl.uniform2fv(gl.getUniformLocation(quadProgram, 'uScale'), [1, 1]);
+    gl.uniform1f(gl.getUniformLocation(quadProgram, 'uOpacity'), 1);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, haloTex);
+    gl.bindTexture(gl.TEXTURE_2D, girlTexture);
     gl.uniform1i(gl.getUniformLocation(quadProgram, 'uTex'), 0);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIndexBuffer);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.DYNAMIC_DRAW);
     gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
 
-    // Points: the head, eyes, mouth and bust.
-    gl.useProgram(pointsProgram);
-    gl.bindBuffer(gl.ARRAY_BUFFER, pointsBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.points), gl.DYNAMIC_DRAW);
-    bindAttribs(pointsProgram, 32, true);
-    gl.uniform2fv(gl.getUniformLocation(pointsProgram, 'uScale'), uScale);
-    gl.uniform1f(gl.getUniformLocation(pointsProgram, 'uPointScale'), uPointScale);
-    gl.drawArrays(gl.POINTS, 0, frame.points.length / 8);
-
-    // Lines: bust hoops and flowing hair strands.
-    gl.useProgram(linesProgram);
-    gl.bindBuffer(gl.ARRAY_BUFFER, linesBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.lines), gl.DYNAMIC_DRAW);
-    bindAttribs(linesProgram, 28, false);
-    gl.uniform2fv(gl.getUniformLocation(linesProgram, 'uScale'), uScale);
-    gl.drawArrays(gl.LINES, 0, frame.lines.length / 7);
-
     frameCount++;
     if (!readyReported) {
-      readyReported = reportReady('hologram · ' + glVersion);
+      readyReported = reportReady('girl · ' + glVersion);
     }
   }
 
@@ -630,7 +741,7 @@ function startWebgl() {
 }
 
 // ---------------------------------------------------------------- Canvas 2D
-// 0.2.51: the fallback backend. Same figure (shared buildFrame), drawn with
+// 0.2.51: the fallback backend. The SAME girl (drawGirl), drawn with
 // plain Canvas 2D on a SEPARATE canvas — a canvas that already got a WebGL
 // context can never give a 2d one, so the 2D backend has its own element.
 // Driven by setTimeout, NOT requestAnimationFrame: if rAF never fires on
@@ -676,85 +787,18 @@ function tick2d() {
   setTimeout(tick2d, 33); // ~30 fps, setTimeout-driven on purpose
   var t = (performance.now() - startTime) / 1000;
   talkLevel += (targetTalkLevel - talkLevel) * 0.25;
-  var frame;
   try {
-    frame = buildFrame(t);
+    var state = computeGirlState(t);
+    drawGirl(ctx2d, canvas2d.width, canvas2d.height, state);
   } catch (e) {
     if (!readyReported) reportError('Avatar failed to start: ' + (e && e.message ? e.message : e));
     canvas2dActive = false;
     return;
   }
-  drawFrame2d(frame);
   frameCount++;
   if (!readyReported) {
-    readyReported = reportReady('hologram · Canvas 2D');
+    readyReported = reportReady('girl · Canvas 2D');
   }
-}
-
-function drawFrame2d(frame) {
-  var cw = canvas2d.width, ch = canvas2d.height;
-  var ctx = ctx2d;
-  // Figure units -> pixels: the figure spans y -0.55..+0.55, centred.
-  var S = ch * 0.77;
-  var cx = cw / 2, cy = ch * 0.5;
-  function px(x) { return cx + x * S; }
-  function py(y) { return cy - y * S; }
-  function persp(z) { return 1.0 / (1.0 + z * 0.25); }
-  var pointScale = Math.min(cw, ch) / 380;
-
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = 'rgb(6,18,28)';
-  ctx.fillRect(0, 0, cw, ch);
-
-  // Halo behind the head: soft radial glow, pulsing at idle, bright while speaking.
-  var haloScale = 0.9 + frame.glowPulse * 0.05 + talkLevel * 0.15;
-  var haloOpacity = 0.22 + frame.glowPulse * 0.08 + talkLevel * 0.35;
-  var hx = px(0), hy = py(0.38), hr = 0.45 * haloScale * S;
-  var grad = ctx.createRadialGradient(hx, hy, 0, hx, hy, hr);
-  grad.addColorStop(0, 'rgba(120,220,255,' + (0.85 * haloOpacity + 0.2).toFixed(3) + ')');
-  grad.addColorStop(0.4, 'rgba(85,180,255,' + (0.28 * haloOpacity + 0.1).toFixed(3) + ')');
-  grad.addColorStop(1, 'rgba(85,180,255,0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(hx - hr, hy - hr, hr * 2, hr * 2);
-
-  // Additive glow for points and lines, like the WebGL blend mode.
-  ctx.globalCompositeOperation = 'lighter';
-
-  // Points: head, eyes, mouth and bust — glowing dots, brighter at the top.
-  var pts = frame.points;
-  for (var i = 0; i < pts.length; i += 8) {
-    var x = pts[i], y = pts[i + 1], z = pts[i + 2];
-    var r = pts[i + 3], g = pts[i + 4], b = pts[i + 5], a = pts[i + 6];
-    var size = pts[i + 7];
-    var rad = Math.max(0.5, (size * pointScale * persp(z)) / 2);
-    ctx.fillStyle = 'rgba(' + Math.round(r * 255) + ',' + Math.round(g * 255) + ',' +
-      Math.round(b * 255) + ',' + Math.max(0, Math.min(1, a)).toFixed(3) + ')';
-    ctx.beginPath();
-    ctx.arc(px(x), py(y), rad, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Lines: bust hoops and flowing hair strands.
-  var lns = frame.lines;
-  ctx.lineWidth = Math.max(1, pointScale * 0.9);
-  ctx.lineCap = 'round';
-  for (var j = 0; j + 14 <= lns.length; j += 14) {
-    var x0 = lns[j], y0 = lns[j + 1];
-    var r0 = lns[j + 3], g0 = lns[j + 4], b0 = lns[j + 5], a0 = lns[j + 6];
-    var x1 = lns[j + 7], y1 = lns[j + 8];
-    var r1 = lns[j + 10], g1 = lns[j + 11], b1 = lns[j + 12], a1 = lns[j + 13];
-    var gradLine = ctx.createLinearGradient(px(x0), py(y0), px(x1), py(y1));
-    gradLine.addColorStop(0, 'rgba(' + Math.round(r0 * 255) + ',' + Math.round(g0 * 255) + ',' +
-      Math.round(b0 * 255) + ',' + Math.max(0, Math.min(1, a0)).toFixed(3) + ')');
-    gradLine.addColorStop(1, 'rgba(' + Math.round(r1 * 255) + ',' + Math.round(g1 * 255) + ',' +
-      Math.round(b1 * 255) + ',' + Math.max(0, Math.min(1, a1)).toFixed(3) + ')');
-    ctx.strokeStyle = gradLine;
-    ctx.beginPath();
-    ctx.moveTo(px(x0), py(y0));
-    ctx.lineTo(px(x1), py(y1));
-    ctx.stroke();
-  }
-  ctx.globalCompositeOperation = 'source-over';
 }
 
 // ---------------------------------------------------------------- boot
@@ -770,4 +814,3 @@ try {
 </script>
 </body>
 </html>
-
