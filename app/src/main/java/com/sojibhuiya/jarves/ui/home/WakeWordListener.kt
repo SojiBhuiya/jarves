@@ -24,6 +24,12 @@ import android.speech.SpeechRecognizer
  * All SpeechRecognizer calls happen on the main thread, as the platform
  * requires. Callbacks run on the main thread too, so the caller can touch
  * Compose state directly.
+ *
+ * 0.2.48: only one SpeechRecognizer may hold the mic. The listener is
+ * stopped synchronously before a live session starts (MainActivity calls
+ * stop() first thing in startLive) and while the chat popup's mic is on
+ * (MainActivity pauses it via chatMicActive) — otherwise the chat mic hears
+ * nothing (ERROR_NO_MATCH) and the live voice comes through choppy.
  */
 class WakeWordListener(
     context: Context,
@@ -84,7 +90,14 @@ class WakeWordListener(
             override fun onEndOfSpeech() = Unit
 
             override fun onError(error: Int) {
-                if (!running) return
+                // 0.2.48: stopped mid-utterance (a live session or the chat
+                // mic took the mic) — destroy the recogniser at once so it
+                // stops holding the microphone; merely returning would leave
+                // it listening until its own timeout and chop the live audio.
+                if (!running) {
+                    destroyCurrent()
+                    return
+                }
                 // No speech / no match: the room was just quiet — listen again.
                 // Other errors: back off briefly, then listen again. Five
                 // failures in a row means the service is really down.
@@ -93,13 +106,19 @@ class WakeWordListener(
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (!quiet && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
                     running = false
-                    reportUnavailableOnce("Speech recognition failed (error $error)")
+                    reportUnavailableOnce("শোনা যাচ্ছে না — avatar-এ ট্যাপ করে কথা বলো")
                     return
                 }
                 restartDelayed(if (quiet) 0L else RESTART_DELAY_MILLIS)
             }
 
             override fun onResults(results: Bundle?) {
+                // 0.2.48: stopped while a result arrived — free the mic at
+                // once instead of restarting the loop behind the session.
+                if (!running) {
+                    destroyCurrent()
+                    return
+                }
                 consecutiveErrors = 0
                 checkResults(results)
                 if (running) restartDelayed(0L)
@@ -132,10 +151,15 @@ class WakeWordListener(
         }
     }
 
-    private fun restartDelayed(delayMillis: Long) {
+    /** Cancels and destroys the recogniser in flight, freeing the mic now. */
+    private fun destroyCurrent() {
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
+    }
+
+    private fun restartDelayed(delayMillis: Long) {
+        destroyCurrent()
         if (!running) return
         mainHandler.postDelayed({ if (running) startListening() }, delayMillis)
     }

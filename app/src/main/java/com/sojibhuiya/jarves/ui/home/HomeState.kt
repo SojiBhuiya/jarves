@@ -1,5 +1,8 @@
 package com.sojibhuiya.jarves.ui.home
 
+import com.sojibhuiya.jarves.chat.ChatMessage
+import com.sojibhuiya.jarves.chat.Conversation
+
 /**
  * 0.2.47: the new home page — state that is pure Kotlin, so it is unit-tested
  * here and the composables only render it.
@@ -177,4 +180,166 @@ enum class WakeWordSpeech {
     NOTHING,
     NAME_CALLED,
     SILENCE_COMMAND
+}
+
+// ----------------------------------------------------------------------------
+// 0.2.48: avatar idle motion, mic handover, home navigation, chat history.
+// All pure Kotlin, so it is unit-tested in HomeStateTest.
+// ----------------------------------------------------------------------------
+
+/**
+ * 0.2.48: avatar idle-motion tuning. The avatar is a still picture, so the
+ * motion is a slow drift + breathing scale + glow pulse in graphicsLayer —
+ * no layout work, cheap on battery. Slow on purpose: the avatar should feel
+ * alive, not busy.
+ */
+object AvatarMotion {
+    /** Vertical drift of the whole avatar card, in dp, either way. */
+    const val DRIFT_DP = 6f
+    /** One drift up-and-down, in milliseconds. */
+    const val DRIFT_MILLIS = 6000
+    /** Breathing scale: 1.0 is the resting size, 1.03 the inhale. */
+    const val BREATHE_MIN = 1.0f
+    const val BREATHE_MAX = 1.03f
+    /** One breath in-and-out, in milliseconds. */
+    const val BREATHE_MILLIS = 4000
+    /** Border glow alpha: dim at rest, brighter at the pulse peak. */
+    const val GLOW_MIN = 0.25f
+    const val GLOW_MAX = 0.55f
+    /** One glow pulse, in milliseconds. */
+    const val GLOW_MILLIS = 4000
+    /** Hair-sway tilt of the whole avatar card, in degrees, either way. */
+    const val SWAY_DEGREES = 0.7f
+    /** One sway left-and-right, in milliseconds. */
+    const val SWAY_MILLIS = 7000
+}
+
+/**
+ * 0.2.48: who owns the microphone. Android allows only one active
+ * SpeechRecognizer: while the chat popup's mic is on, the wake-word
+ * listener must be fully off — otherwise the chat recogniser hears nothing
+ * (ERROR_NO_MATCH, error 7) and the wake loop steals the mic back. A live
+ * voice session owns the mic too, so neither recogniser runs then.
+ */
+enum class MicOwner {
+    WAKE_LISTENER,
+    CHAT_STT,
+    NONE
+}
+
+class MicHandover(initial: MicOwner = MicOwner.WAKE_LISTENER) {
+
+    var owner: MicOwner = initial
+        private set
+
+    /** Chat mic tapped: the wake listener must stop first. */
+    fun onChatMicStarted() {
+        if (owner == MicOwner.WAKE_LISTENER) owner = MicOwner.CHAT_STT
+    }
+
+    /** Chat speech-to-text finished (result or error): the wake listener may resume. */
+    fun onChatMicEnded() {
+        if (owner == MicOwner.CHAT_STT) owner = MicOwner.WAKE_LISTENER
+    }
+
+    /** A live voice session started: neither recogniser runs. */
+    fun onLiveSessionStarted() {
+        owner = MicOwner.NONE
+    }
+
+    /** A live session ended on its own: back to listening for the name. */
+    fun onLiveSessionEnded() {
+        if (owner == MicOwner.NONE) owner = MicOwner.WAKE_LISTENER
+    }
+
+    /** True while the wake listener should be running. */
+    fun wakeListenerShouldRun(): Boolean = owner == MicOwner.WAKE_LISTENER
+}
+
+/**
+ * 0.2.48: the drawer is gone — Home itself lists where to go. The routes
+ * are the same strings as [com.sojibhuiya.jarves.ui.components.JarvesNavigation]
+ * (HOME / PLUGINS / PROJECTS); MainActivity navigates by setting its screen
+ * to the route, so the values must stay equal to those constants.
+ */
+data class HomeNavDestination(val route: String, val label: String)
+
+fun homeNavDestinations(): List<HomeNavDestination> = listOf(
+    HomeNavDestination(route = "home", label = "Home"),
+    HomeNavDestination(route = "plugins", label = "Plugins"),
+    HomeNavDestination(route = "projects", label = "Projects")
+)
+
+// ----------------------------------------------------------------------------
+// 0.2.48: chat history — the popup's New Chat button and the MEMORY list.
+// ----------------------------------------------------------------------------
+
+/**
+ * Messages the chat popup shows: the active conversation's own turns, in
+ * order. Empty when there is no active conversation or the id is unknown —
+ * the popup then shows an empty fresh chat instead of crashing.
+ */
+fun popupMessages(
+    conversations: List<Conversation>,
+    activeId: String?
+): List<ChatMessage> =
+    conversations.firstOrNull { it.id == activeId }?.messages.orEmpty()
+
+/**
+ * The MEMORY list: every saved chat, newest first. Popup chats are saved
+ * into the same conversation store as voice chats (see
+ * MainActivity.sendChatText), so they appear here with their messages.
+ */
+fun historyForMemory(conversations: List<Conversation>): List<Conversation> =
+    conversations.sortedByDescending { it.updatedAt }
+
+/**
+ * 0.2.48: the chat popup's conversation history, as a pure model of what
+ * MainActivity does with the real (DataStore-backed) repository — the
+ * repository itself cannot run on the JVM, so the transitions are tested
+ * here and the activity mirrors them:
+ *
+ * - "New chat" inside the popup creates a fresh conversation and makes it
+ *   active; the old chats stay in the list, nothing is lost, and new turns
+ *   save to the new chat.
+ * - Reopening an old chat from MEMORY makes it active again with its own
+ *   messages; new turns save to that same chat.
+ */
+class ChatPopupHistory(
+    conversations: List<Conversation>,
+    activeId: String?
+) {
+
+    var conversations: List<Conversation> = conversations
+        private set
+
+    var activeId: String? = activeId
+        private set
+
+    /** Messages the popup shows for the active conversation. */
+    fun activeMessages(): List<ChatMessage> = popupMessages(conversations, activeId)
+
+    /**
+     * A fresh conversation from the popup's New Chat button. Returns false
+     * (and changes nothing) when a chat with that id already exists.
+     */
+    fun newChat(fresh: Conversation): Boolean {
+        if (conversations.any { it.id == fresh.id }) return false
+        conversations = listOf(fresh) + conversations
+        activeId = fresh.id
+        return true
+    }
+
+    /**
+     * Reopen an old chat from MEMORY. Returns false (and changes nothing)
+     * when no saved chat has that id.
+     */
+    fun openChat(id: String): Boolean {
+        if (conversations.none { it.id == id }) return false
+        activeId = id
+        return true
+    }
+
+    /** Every saved chat, newest first, as MEMORY shows them. */
+    fun historyNewestFirst(): List<Conversation> = historyForMemory(conversations)
 }
