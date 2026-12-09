@@ -45,3 +45,63 @@ class MicBeepMuteTest {
         assertFalse(mute.unmute())
     }
 }
+
+/**
+ * 0.2.55: the mute HOLD — the mute is held from a listen start until
+ * the session is actually ready, because the service starts (and beeps)
+ * asynchronously and the old fixed 2 s window restored the streams
+ * before the beep played. Every release path must end the hold, or the
+ * streams could stay muted forever.
+ */
+class BeepMuteHoldTest {
+
+    @Test
+    fun `hold starts unheld and a listen holds it`() {
+        val hold = BeepMuteHold()
+        assertFalse(hold.isHeld)
+        hold.onListenStarted()
+        assertTrue(hold.isHeld)
+    }
+
+    @Test
+    fun `ready releases the hold`() {
+        val hold = BeepMuteHold()
+        hold.onListenStarted()
+        hold.onReadyForSpeech()
+        assertFalse(hold.isHeld)
+    }
+
+    @Test
+    fun `result or error releases the hold`() {
+        val hold = BeepMuteHold()
+        hold.onListenStarted()
+        hold.onListenEnded()
+        assertFalse(hold.isHeld)
+    }
+
+    @Test
+    fun `fallback timeout releases the hold`() {
+        val hold = BeepMuteHold()
+        hold.onListenStarted()
+        hold.onFallbackTimeout()
+        assertFalse(hold.isHeld)
+    }
+
+    @Test
+    fun `stop releases the hold`() {
+        val hold = BeepMuteHold()
+        hold.onListenStarted()
+        hold.onStopped()
+        assertFalse(hold.isHeld)
+    }
+
+    @Test
+    fun `a new listen holds again after a release`() {
+        val hold = BeepMuteHold()
+        hold.onListenStarted()
+        hold.onReadyForSpeech()
+        assertFalse(hold.isHeld)
+        hold.onListenStarted()
+        assertTrue(hold.isHeld)
+    }
+}

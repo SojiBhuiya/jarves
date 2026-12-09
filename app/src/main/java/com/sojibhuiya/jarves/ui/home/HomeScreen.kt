@@ -51,10 +51,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -1257,11 +1258,15 @@ fun MemoryScreen(
  * Compose, no WebView and no WebGL at all. Shown when the 3D WebView
  * failed, so the avatar ALWAYS shows the face: the af92efcc smoke-girl
  * face breathing, drifting and tilting slowly, the glow pulsing and
- * brightening while Jarves speaks, light strands flowing around the
- * face edges, and Wave / Nod working from the Gesture tab. There is no
- * fake blink and no lip-sync: the face is a smoke figure, its eyes and
- * lips are faint. The 0.2.53 drawn girl is gone — the user rejected it
- * and asked for this face back.
+ * brightening while Jarves speaks, and Wave / Nod working from the
+ * Gesture tab. There is no fake blink and no lip-sync: the face is a
+ * smoke figure, its eyes and lips are faint. The 0.2.53 drawn girl is
+ * gone — the user rejected it and asked for this face back.
+ * 0.2.55 (Claude review): the 8 light strands were near-straight bars,
+ * so the face is now drawn warped by the travelling-wave mesh
+ * (drawBitmapMesh — the face stays put, only the hair moves) plus
+ * S-bend light ribbons that follow the hair, the same geometry as the
+ * page, so both renderers agree.
  */
 @Composable
 private fun FaceImage2d(
@@ -1298,6 +1303,10 @@ private fun FaceImage2d(
         }
     }
     val faceBitmap = remember { JarvesAvatarAsset.loadAvatarBitmap() }
+    // 0.2.55: the hair-warp mesh vertices, reused every frame.
+    val meshVerts = remember {
+        FloatArray((FaceFigure.HAIR_MESH_W + 1) * (FaceFigure.HAIR_MESH_H + 1) * 2)
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
         if (faceBitmap != null) {
             // Halo behind the face: soft glow, pulsing at idle, bright
@@ -1322,47 +1331,72 @@ private fun FaceImage2d(
                     center = center
                 )
             }
-            // The face itself, breathing / drifting / tilting as one.
-            Image(
-                bitmap = faceBitmap.asImageBitmap(),
-                contentDescription = "Jarves — tap to talk",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val tSec = clock * 12f
-                        val frame = faceImageFrame(tSec, speakBoost, gesture, gestureAnim.value)
-                        scaleX = frame.scale
-                        scaleY = frame.scale
-                        translationX = frame.driftX * size.width
-                        translationY = frame.driftY * size.height
-                        rotationZ = frame.tiltDeg
-                    }
-            )
-            // Light strands over the face edges, like flowing hair.
+            // The face itself: the bitmap warped by the travelling-wave
+            // mesh (drawBitmapMesh) — the face stays put, only the hair
+            // moves — breathing / drifting / tilting as one.
             Canvas(Modifier.fillMaxSize()) {
                 val tSec = clock * 12f
                 val frame = faceImageFrame(tSec, speakBoost, gesture, gestureAnim.value)
-                for (strand in frame.strands) {
-                    if (strand.size < 2) continue
-                    val path = Path().apply {
-                        moveTo(strand[0].first * size.width, strand[0].second * size.height)
-                        for (i in 1 until strand.size) {
-                            lineTo(strand[i].first * size.width, strand[i].second * size.height)
-                        }
+                val cover = maxOf(size.width / faceBitmap.width, size.height / faceBitmap.height)
+                val dw = faceBitmap.width * cover
+                val dh = faceBitmap.height * cover
+                hairMeshVertices(
+                    tSec,
+                    frame.hairBoost * (1f + frame.talkGlow * 2f),
+                    dw, dh, meshVerts
+                )
+                drawIntoCanvas { c ->
+                    val nc = c.nativeCanvas
+                    nc.save()
+                    nc.translate(
+                        size.width / 2 + frame.driftX * size.width,
+                        size.height / 2 + frame.driftY * size.height
+                    )
+                    nc.rotate(frame.tiltDeg)
+                    nc.scale(frame.scale, frame.scale)
+                    nc.translate(-dw / 2, -dh / 2)
+                    nc.drawBitmapMesh(
+                        faceBitmap,
+                        FaceFigure.HAIR_MESH_W, FaceFigure.HAIR_MESH_H,
+                        meshVerts, 0, null, 0, null
+                    )
+                    nc.restore()
+                }
+            }
+            // Light ribbons over the hair: S-bends, taper, fade, shimmer —
+            // the same geometry as the page (avatar.html: drawRibbons).
+            Canvas(Modifier.fillMaxSize()) {
+                val tSec = clock * 12f
+                val frame = faceImageFrame(tSec, speakBoost, gesture, gestureAnim.value)
+                val cover = maxOf(size.width / faceBitmap.width, size.height / faceBitmap.height)
+                val dw = faceBitmap.width * cover
+                val dh = faceBitmap.height * cover
+                for (ribbon in RIBBONS) {
+                    val pts = ribbonPoints(ribbon, tSec, frame.hairBoost)
+                    val shimmer = 0.55f + 0.45f * sin(tSec * 0.7f + ribbon.ph)
+                    for (i in 0 until pts.size - 1) {
+                        val u = i.toFloat() / (pts.size - 1)
+                        val fade = sin(PI.toFloat() * u) * shimmer
+                        val taper = 1f - u * 0.8f
+                        val ax = size.width / 2 + (pts[i].first - 0.5f) * dw * frame.scale
+                        val ay = size.height / 2 + (pts[i].second - 0.5f) * dh * frame.scale
+                        val bx = size.width / 2 + (pts[i + 1].first - 0.5f) * dw * frame.scale
+                        val by = size.height / 2 + (pts[i + 1].second - 0.5f) * dh * frame.scale
+                        drawLine(
+                            Color(0xFF2F9BE8).copy(alpha = (0.28f * fade).coerceIn(0f, 1f)),
+                            Offset(ax, ay), Offset(bx, by),
+                            strokeWidth = maxOf(1f, 0.016f * size.height * taper),
+                            cap = StrokeCap.Round,
+                            blendMode = BlendMode.Plus
+                        )
+                        drawLine(
+                            Color(0xFF8FE3FF).copy(alpha = (0.7f * fade).coerceIn(0f, 1f)),
+                            Offset(ax, ay), Offset(bx, by),
+                            strokeWidth = maxOf(1f, 0.004f * size.height * taper),
+                            cap = StrokeCap.Round,
+                            blendMode = BlendMode.Plus
+                        )
                     }
-                    drawPath(
-                        path,
-                        Color(0xFF2F9BE8).copy(alpha = 0.45f),
-                        style = Stroke(width = maxOf(1f, 0.012f * size.height), cap = StrokeCap.Round),
-                        blendMode = BlendMode.Plus
-                    )
-                    drawPath(
-                        path,
-                        Color(0xFF8FE3FF).copy(alpha = 0.9f),
-                        style = Stroke(width = maxOf(1f, 0.005f * size.height), cap = StrokeCap.Round),
-                        blendMode = BlendMode.Plus
-                    )
                 }
             }
         } else {

@@ -53,6 +53,18 @@
  * speaking = glow brightens with the real voice level; thinking /
  * quiet come from the app's status line and the figure calms back to
  * idle; Wave / Nod move the face and make the strands flow.
+ *
+ * 0.2.55 (Claude review of 0.2.54): the 8 strands were near-straight
+ * (~7 px bend over ~440 px), all identical, sitting at the panel edges
+ * while the hair is at 0.2-0.75 — so they read as bars, and moving the
+ * whole picture reads as the picture shaking. Now the face stays still
+ * (breathing only) and only the HAIR moves: the same picture warped by
+ * slow travelling waves (48 strips, face area erased so the still face
+ * shows through) plus 6 S-bend light ribbons that follow the hair.
+ * Whole-picture drift/tilt shrank (0.003 / 0.002 / 0.15 deg) so the
+ * movement reads as hair flowing, not picture shaking. Also fixed: the
+ * WebGL offscreen canvas was a fixed 448x448 square stretched onto a
+ * non-square panel, which squashed the face.
  */
 
 // The native side reads this right after the page finishes: true means
@@ -187,10 +199,10 @@ function computeFaceState(t) {
   // Breathing: the face scales 1.0 -> 1.03 over a ~4.5 s breath.
   var scale = 1.0 + 0.03 * (0.5 + 0.5 * Math.sin(t * (Math.PI * 2 / 4.5)));
   // Slow drift: a gentle sway, never still.
-  var driftX = 0.012 * Math.sin(t * (Math.PI * 2 / 6));
-  var driftY = 0.008 * Math.sin(t * (Math.PI * 2 / 4.5));
+  var driftX = 0.003 * Math.sin(t * (Math.PI * 2 / 6)); // 0.2.55: was 0.012
+  var driftY = 0.002 * Math.sin(t * (Math.PI * 2 / 4.5)); // 0.2.55: was 0.008
   // Slight tilt, drifting slowly.
-  var tiltDeg = 0.7 * Math.sin(t * (Math.PI * 2 / 7));
+  var tiltDeg = 0.15 * Math.sin(t * (Math.PI * 2 / 7)); // 0.2.55: was 0.7
   var hairBoost = 1;
   if (activeGesture) {
     if (activeGesture.type === 'nod') {
@@ -225,9 +237,123 @@ function computeFaceState(t) {
 // drawFace paints the approved face into any 2D context. The image is
 // cover-fit into the panel (centred, scaled to fill, cropped a little
 // at the edges), then breathed / drifted / tilted as one. A soft halo
-// glows behind it, and eight glowing light strands drift around the
-// face edges like flowing hair — boosted while waving. No blink, no
-// lips: the face is a smoke figure, its eyes and lips are faint.
+// glows behind it. The face itself stays still apart from breathing;
+// only the HAIR moves — the same picture warped by travelling waves
+// (buildHairLayer) plus S-bend light ribbons (drawRibbons), boosted
+// while waving. No blink, no lips: the face is a smoke figure, its
+// eyes and lips are faint.
+
+// 0.2.55 (Claude review of 0.2.54): the 8 strands were near-straight
+// (~7 px bend over ~440 px), all identical, sitting at the panel edges
+// while the hair is at 0.2-0.75 — so they read as bars, and moving the
+// whole picture reads as the picture shaking. Now the face stays still
+// (breathing only) and only the HAIR moves: the same picture warped by
+// slow travelling waves, with the face area erased so the still face
+// shows through, plus 6 S-bend light ribbons that follow the hair.
+// Warping a flat picture can't give real strand physics, but the hair
+// is smoke-like, so this reads as hair drifting.
+
+// Where the face sits INSIDE the picture (fractions of the picture).
+// Eyeballed from the approved image: tune on the phone. If the face
+// wobbles, make FACE_RX/RY bigger; if the hair barely moves, make them smaller.
+var FACE_CX = 0.59, FACE_CY = 0.36, FACE_RX = 0.10, FACE_RY = 0.17;
+var STRIPS = 48;
+var hairA = null, hairB = null;
+
+function smooth01(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
+
+// The "moving hair" layer: the picture warped by waves, face area erased.
+function buildHairLayer(w, h, dw, dh, s) {
+  if (!hairA) { hairA = document.createElement('canvas'); hairB = document.createElement('canvas'); }
+  if (hairA.width !== w || hairA.height !== h) { hairA.width = hairB.width = w; hairA.height = hairB.height = h; }
+  var a = hairA.getContext('2d'), b = hairB.getContext('2d');
+  var left = (w - dw) / 2, top = (h - dh) / 2;
+  var t = s.t;
+  var amp = s.hairBoost * (1 + s.talkGlow * 2); // flows more while speaking
+
+  // Pass 1: horizontal strips, each shifted sideways by a travelling wave.
+  a.clearRect(0, 0, w, h);
+  for (var j = 0; j < STRIPS; j++) {
+    var sy0 = Math.floor(j * FACE_H / STRIPS);
+    var sy1 = Math.floor((j + 1) * FACE_H / STRIPS);
+    var v = (j + 0.5) / STRIPS;
+    var weight = smooth01((v - 0.1) / 0.8); // top calm, tips free
+    var dx = amp * dw * 0.018 * weight * (Math.sin(v * 7 - t * 1.1) + 0.5 * Math.sin(v * 13 - t * 1.9 + 1.3));
+    a.drawImage(faceImg, 0, sy0, FACE_W, sy1 - sy0,
+      left + dx, top + j * dh / STRIPS, dw, dh / STRIPS + 1);
+  }
+
+  // Pass 2: vertical strips, each shifted up/down a little (the swirl).
+  b.clearRect(0, 0, w, h);
+  for (var k = 0; k < STRIPS; k++) {
+    var x0 = Math.floor(k * w / STRIPS);
+    var x1 = Math.floor((k + 1) * w / STRIPS);
+    var u = (k + 0.5) / STRIPS;
+    var dy = amp * dh * 0.006 * Math.sin(u * 9 - t * 0.9);
+    b.drawImage(hairA, x0, 0, x1 - x0, h, x0, dy, x1 - x0 + 1, h);
+  }
+
+  // Erase the face area (soft edge) so the still face shows through.
+  var fx = left + FACE_CX * dw, fy = top + FACE_CY * dh;
+  var rx = FACE_RX * dw, ry = FACE_RY * dh;
+  b.globalCompositeOperation = 'destination-out';
+  b.save();
+  b.translate(fx, fy);
+  b.scale(1, ry / rx);
+  var g = b.createRadialGradient(0, 0, rx * 0.9, 0, 0, rx * 1.9);
+  g.addColorStop(0, 'rgba(0,0,0,1)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  b.fillStyle = g;
+  b.beginPath(); b.arc(0, 0, rx * 1.9, 0, Math.PI * 2); b.fill();
+  b.restore();
+  b.globalCompositeOperation = 'source-over';
+
+  return hairB;
+}
+
+// Light ribbons that follow the hair: S-bends, taper, fade, shimmer.
+// Start points are in PICTURE fractions: tune to sit on the hair.
+var RIBBONS = [
+  { x: 0.40, y: 0.14, dx: -0.14, dy: 0.46, ph: 0.0 },
+  { x: 0.33, y: 0.26, dx: -0.16, dy: 0.40, ph: 1.4 },
+  { x: 0.27, y: 0.42, dx: -0.12, dy: 0.36, ph: 2.3 },
+  { x: 0.46, y: 0.10, dx: -0.06, dy: 0.22, ph: 3.1 },
+  { x: 0.70, y: 0.22, dx: 0.10, dy: 0.40, ph: 0.8 },
+  { x: 0.74, y: 0.40, dx: 0.12, dy: 0.34, ph: 2.7 }
+];
+
+function drawRibbons(ctx, w, h, dw, dh, s) {
+  var N = 28;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.lineCap = 'round';
+  for (var r = 0; r < RIBBONS.length; r++) {
+    var rb = RIBBONS[r];
+    var len = Math.sqrt(rb.dx * rb.dx + rb.dy * rb.dy);
+    var nx = -rb.dy / len, ny = rb.dx / len; // sideways direction
+    var shimmer = 0.55 + 0.45 * Math.sin(s.t * 0.7 + rb.ph);
+    var prev = null;
+    for (var i = 0; i <= N; i++) {
+      var u = i / N;
+      var wob = 0.035 * s.hairBoost * Math.pow(u, 0.8) * (Math.sin(u * 5.5 - s.t * 1.2 + rb.ph) +
+        0.4 * Math.sin(u * 11 - s.t * 2.1 + rb.ph * 2));
+      var p = { x: w / 2 + (rb.x + rb.dx * u + nx * wob - 0.5) * dw * s.scale, y: h / 2 + (rb.y + rb.dy * u + ny * wob - 0.5) * dh * s.scale };
+      if (prev) {
+        var fade = Math.sin(Math.PI * u) * shimmer; // soft at both ends
+        var taper = 1 - u * 0.8;
+        ctx.strokeStyle = 'rgba(47,155,232,' + (0.28 * fade).toFixed(3) + ')';
+        ctx.lineWidth = Math.max(1, 0.016 * h * taper);
+        ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+        ctx.strokeStyle = 'rgba(143,227,255,' + (0.7 * fade).toFixed(3) + ')';
+        ctx.lineWidth = Math.max(1, 0.004 * h * taper);
+        ctx.beginPath(); ctx.moveTo(prev.x, prev.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      }
+      prev = p;
+    }
+  }
+  ctx.restore();
+}
+
 
 function drawFace(ctx, w, h, s) {
   ctx.globalCompositeOperation = 'source-over';
@@ -246,42 +372,24 @@ function drawFace(ctx, w, h, s) {
   ctx.fillStyle = halo;
   ctx.fillRect(cx - haloR, cy - haloR, haloR * 2, haloR * 2);
 
-  // The face image, cover-fit, breathing / drifting / tilting as one.
+  // The face: a STILL layer (breathing only) with a MOVING hair layer
+  // on top — the same picture warped by travelling waves, face area
+  // erased so the still face shows through. Then the light ribbons.
+  // The same geometry as the native fallback (HomeState.kt), so both
+  // renderers agree.
+  var cover = Math.max(w / FACE_W, h / FACE_H);
+  var dw = FACE_W * cover, dh = FACE_H * cover;
   if (faceLoaded) {
-    var cover = Math.max(w / FACE_W, h / FACE_H);
-    var dw = FACE_W * cover, dh = FACE_H * cover;
+    var hair = buildHairLayer(w, h, dw, dh, s);
     ctx.save();
     ctx.translate(cx + s.driftX * w, cy + s.driftY * h);
     ctx.rotate(s.tiltDeg * Math.PI / 180);
     ctx.scale(s.scale, s.scale);
-    ctx.drawImage(faceImg, -dw / 2, -dh / 2, dw, dh);
+    ctx.drawImage(faceImg, -dw / 2, -dh / 2, dw, dh); // still face + body
+    ctx.drawImage(hair, -cx, -cy); // moving hair on top
     ctx.restore();
   }
-
-  // Light strands: eight glowing strands drifting around the face
-  // edges, swaying on sine waves — the same geometry as the native
-  // fallback (HomeState.kt: faceImageFrame), so both renderers agree.
-  for (var side = -1; side <= 1; side += 2) {
-    for (var i = 0; i < 4; i++) {
-      var baseX = 0.5 + side * (0.36 + i * 0.04);
-      var phase = (side * 3 + i) * 0.9;
-      var midX = baseX + side * 0.02 + Math.sin(s.t * 1.4 + phase) * 0.02 * s.hairBoost;
-      var endX = baseX + Math.sin(s.t * 1.4 + phase + 0.8) * 0.028 * s.hairBoost;
-      ctx.strokeStyle = 'rgba(47,155,232,0.45)';
-      ctx.lineWidth = Math.max(1, 0.012 * h);
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(baseX * w, 0.06 * h);
-      ctx.quadraticCurveTo(midX * w, 0.5 * h, endX * w, 0.94 * h);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(143,227,255,0.9)';
-      ctx.lineWidth = Math.max(1, 0.005 * h);
-      ctx.beginPath();
-      ctx.moveTo(baseX * w, 0.06 * h);
-      ctx.quadraticCurveTo(midX * w, 0.5 * h, endX * w, 0.94 * h);
-      ctx.stroke();
-    }
-  }
+  drawRibbons(ctx, w, h, dw, dh, s);
 }
 
 // ---------------------------------------------------------------- WebGL
@@ -404,6 +512,11 @@ function startWebgl() {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
     gl.viewport(0, 0, canvas.width, canvas.height);
+    // 0.2.55 (Claude review): the offscreen canvas was a fixed 448x448
+    // square stretched onto a non-square panel, which squashed the face.
+    // Match the panel's shape instead.
+    offCanvas.width = 448;
+    offCanvas.height = Math.max(64, Math.round(448 * h / w));
   }
   window.addEventListener('resize', resize);
   resize();
@@ -500,7 +613,10 @@ function resize2d() {
   if (!canvas2d) return;
   var w = window.innerWidth, h = window.innerHeight;
   if (w === 0 || h === 0) return;
-  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // 0.2.55: cap at dpr 1 — the 2D backend now warps the picture every
+  // frame (48 strips x 2 passes + ribbons); on this budget phone the
+  // extra pixels buy nothing and cost frames.
+  var dpr = 1;
   canvas2d.width = Math.round(w * dpr);
   canvas2d.height = Math.round(h * dpr);
 }

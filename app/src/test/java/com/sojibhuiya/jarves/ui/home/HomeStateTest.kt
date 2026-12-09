@@ -630,16 +630,30 @@ class HomeStateTest {
     // checked here — the composable only renders it. There is no blink
     // and no lip-sync on purpose: the face is a smoke figure, its eyes
     // and lips are faint, so the animation is breathing, sway, glow,
-    // flowing light strands, and a speaking glow.
+    // hair warped by travelling waves plus light ribbons, and a
+    // speaking glow. 0.2.55: the 8 strands were near-straight bars
+    // (Claude review) — the mesh and ribbons replace them.
     @Test
-    fun `face image has eight light strands and breathes in range`() {
+    fun `face image breathes in range and its hair mesh moves while the face stays put`() {
         val frame = faceImageFrame(tSec = 0f, talkLevel = 0f)
-        // Eight light strands around the face, 8 points each.
-        assertEquals(8, frame.strands.size)
-        assertTrue(frame.strands.all { it.size == 8 })
         // Breathing scale stays inside 1.0..1.03.
         assertTrue(frame.scale in 1.0f..1.03f)
         assertTrue(frame.glowPulse in 0f..1f)
+        // The hair mesh: (16 + 1) x (24 + 1) vertices, x/y pairs.
+        val verts = FloatArray((FaceFigure.HAIR_MESH_W + 1) * (FaceFigure.HAIR_MESH_H + 1) * 2)
+        hairMeshVertices(0f, 1f, 740f, 705f, verts)
+        // The vertex nearest the face centre does not move: its mask is 0.
+        val faceCol = 9 // nearest grid column to FACE_CX (0.59 * 16 = 9.44)
+        val faceRow = 9 // nearest grid row to FACE_CY (0.36 * 24 = 8.64)
+        val faceIdx = (faceRow * (FaceFigure.HAIR_MESH_W + 1) + faceCol) * 2
+        assertEquals(faceCol / FaceFigure.HAIR_MESH_W.toFloat() * 740f, verts[faceIdx], 0.001f)
+        assertEquals(faceRow / FaceFigure.HAIR_MESH_H.toFloat() * 705f, verts[faceIdx + 1], 0.001f)
+        // A hair vertex far from the face (bottom-left corner) moves over time.
+        val cornerIdx = (FaceFigure.HAIR_MESH_H * (FaceFigure.HAIR_MESH_W + 1)) * 2
+        val later = FloatArray(verts.size)
+        hairMeshVertices(1f, 1f, 740f, 705f, later)
+        assertTrue(verts[cornerIdx] != later[cornerIdx])
+        assertTrue(verts[cornerIdx + 1] != later[cornerIdx + 1])
     }
 
     @Test
@@ -667,21 +681,41 @@ class HomeStateTest {
     }
 
     @Test
-    fun `face wave gesture boosts the light strands`() {
+    fun `face wave gesture boosts the hair flow`() {
         val idle = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = null, gestureProgress = 0f)
         val wave = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = "wave", gestureProgress = 0.5f)
         assertTrue(wave.hairBoost > idle.hairBoost)
     }
 
     @Test
-    fun `face light strands move over time`() {
-        val first = faceImageFrame(tSec = 0f, talkLevel = 0f)
-        val later = faceImageFrame(tSec = 1f, talkLevel = 0f)
-        val strandX = { frame: FaceImageFrame ->
-            frame.strands.flatten().map { it.first }
+    fun `face hair ribbons move over time`() {
+        // Six ribbons, 29 points each (28 segments + 1).
+        assertEquals(6, RIBBONS.size)
+        val first = ribbonPoints(RIBBONS[0], tSec = 0f, boost = 1f)
+        val later = ribbonPoints(RIBBONS[0], tSec = 1f, boost = 1f)
+        assertEquals(29, first.size)
+        assertEquals(29, later.size)
+        assertTrue(first != later)
+    }
+
+    @Test
+    fun `face hair mesh is calm at the top and free at the tips`() {
+        // Top row (v = 0, weight = 0): no sideways shift at any time.
+        val top = FloatArray((FaceFigure.HAIR_MESH_W + 1) * (FaceFigure.HAIR_MESH_H + 1) * 2)
+        hairMeshVertices(1f, 1f, 740f, 705f, top)
+        for (col in 0..FaceFigure.HAIR_MESH_W) {
+            val idx = col * 2
+            assertEquals(col / FaceFigure.HAIR_MESH_W.toFloat() * 740f, top[idx], 0.001f)
         }
-        assertEquals(strandX(first).size, strandX(later).size)
-        assertTrue(strandX(first) != strandX(later))
+        // Speaking boosts the wave: the same vertex moves more with amp 2.
+        val calm = FloatArray(top.size)
+        val loud = FloatArray(top.size)
+        hairMeshVertices(1f, 1f, 740f, 705f, calm)
+        hairMeshVertices(1f, 2f, 740f, 705f, loud)
+        val cornerIdx = (FaceFigure.HAIR_MESH_H * (FaceFigure.HAIR_MESH_W + 1)) * 2
+        val calmShift = kotlin.math.abs(calm[cornerIdx] - 0f * 740f)
+        val loudShift = kotlin.math.abs(loud[cornerIdx] - 0f * 740f)
+        assertTrue(loudShift > calmShift)
     }
 
     @Test

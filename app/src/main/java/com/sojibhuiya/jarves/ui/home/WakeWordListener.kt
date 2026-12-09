@@ -51,6 +51,16 @@ import android.speech.SpeechRecognizer
  * (the beep is not an alarm; muting it could silence a real alarm).
  * The restore is also re-armed on every start, so a fast restart can
  * no longer let an older restore fire in the middle of a new start.
+ *
+ * 0.2.55 (Claude review + the user's own phone test 0): the beep is on
+ * the MEDIA (MUSIC) stream — media volume 0 silenced it completely, and
+ * the ring volume only rose by itself inside the app when a session
+ * started (the service touching volumes, not the beep's stream). So the
+ * 2 s fixed window was the failure: the service starts asynchronously
+ * and beeped after the window had already restored the streams. Now
+ * the mute is HELD until onReadyForSpeech fires (or result/error/
+ * timeout), with a 5 s fallback, and each mute attempt logs whether
+ * the streams actually muted (isStreamMute) into Diagnostics.
  */
 class WakeWordListener(
     context: Context,
@@ -61,9 +71,27 @@ class WakeWordListener(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val beepMute = MicBeepMute()
-    // 0.2.52: the pending beep-stream restore, re-armed on every start so
-    // a fast restart cannot let an older restore fire mid-start.
-    private val restoreBeepRunnable = Runnable { restoreBeepStreams() }
+    // 0.2.55: how long the mute is HELD — pure decision logic, tested in
+    // MicBeepMuteTest. The mute is held from a listen start until the
+    // session is actually ready, because the service starts (and beeps)
+    // asynchronously: the old fixed 2 s window restored the streams
+    // before the beep played on the user's phone.
+    private val beepMuteHold = BeepMuteHold()
+    // 0.2.55: the pending beep-stream restore, re-armed on every start so
+    // a fast restart cannot let an older restore fire mid-start. It is
+    // only the FALLBACK now: the mute is released when onReadyForSpeech
+    // fires, and this fires after 5 s only if ready never comes.
+    private val beepMuteFallbackRunnable = Runnable {
+        beepMuteHold.onFallbackTimeout()
+        restoreBeepStreams()
+    }
+    /** Last mute attempt's per-stream result, for Diagnostics. */
+    private var lastMuteCheck = "no mute yet"
+
+    /** Diagnostics line (Settings → Advanced): is the mute held now, and
+     * did each stream actually mute the last time it was tried. */
+    fun beepMuteStatus(): String =
+        "beep mute: ${if (beepMute.isMuted) "held" else "released"} | $lastMuteCheck"
     private var recognizer: SpeechRecognizer? = null
     private var running = false
     private var reportedUnavailable = false
@@ -87,7 +115,8 @@ class WakeWordListener(
         // 0.2.51: the beep streams are always restored here, before the
         // pending unmute callback is removed — otherwise a stop mid-listen
         // could leave them muted.
-        restoreBeepStreams()
+        beepMuteHold.onStopped()
+        releaseBeepMute()
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
@@ -107,20 +136,32 @@ class WakeWordListener(
         if (!running) return
         val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
         if (recognizer == null) {
-            restoreBeepStreams()
+            beepMuteHold.onListenEnded()
+            releaseBeepMute()
             running = false
             reportUnavailableOnce("Could not start speech recognition")
             return
         }
         this.recognizer = recognizer
         recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = Unit
+            override fun onReadyForSpeech(params: Bundle?) {
+                // 0.2.55: the session is actually ready — the beep already
+                // played (muted). Release the mute now instead of after a
+                // fixed window: the old 2 s timer fired before the async
+                // start on the user's phone, so the beep played unmuted.
+                beepMuteHold.onReadyForSpeech()
+                releaseBeepMute()
+            }
             override fun onBeginningOfSpeech() = Unit
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
 
             override fun onError(error: Int) {
+                // 0.2.55: this listen ended — release the mute (it is
+                // re-muted by restartDelayed for the next listen).
+                beepMuteHold.onListenEnded()
+                releaseBeepMute()
                 // 0.2.48: stopped mid-utterance (a live session or the chat
                 // mic took the mic) — destroy the recogniser at once so it
                 // stops holding the microphone; merely returning would leave
@@ -136,7 +177,7 @@ class WakeWordListener(
                 val quiet = error == SpeechRecognizer.ERROR_NO_MATCH ||
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (!quiet && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
-                    restoreBeepStreams()
+                    releaseBeepMute()
                     running = false
                     reportUnavailableOnce("শোনা যাচ্ছে না — avatar-এ ট্যাপ করে কথা বলো")
                     return
@@ -145,6 +186,10 @@ class WakeWordListener(
             }
 
             override fun onResults(results: Bundle?) {
+                // 0.2.55: this listen ended — release the mute (it is
+                // re-muted by restartDelayed for the next listen).
+                beepMuteHold.onListenEnded()
+                releaseBeepMute()
                 // 0.2.48: stopped while a result arrived — free the mic at
                 // once instead of restarting the loop behind the session.
                 if (!running) {
@@ -173,14 +218,17 @@ class WakeWordListener(
         // mute the beep repeats forever. Restored a moment later, so
         // nothing else the user hears is affected for long.
         muteBeepStreams()
+        beepMuteHold.onListenStarted()
         runCatching { recognizer.startListening(intent) }.onFailure {
-            restoreBeepStreams()
+            beepMuteHold.onListenEnded()
+            releaseBeepMute()
             running = false
             reportUnavailableOnce("Could not start speech recognition")
         }
-        // 0.2.52: re-arm the restore on every start (see the field above).
-        mainHandler.removeCallbacks(restoreBeepRunnable)
-        mainHandler.postDelayed(restoreBeepRunnable, BEEP_MUTE_MILLIS)
+        // 0.2.55: re-arm the FALLBACK on every start — it fires only if
+        // onReadyForSpeech never comes (5 s), not as the restore itself.
+        mainHandler.removeCallbacks(beepMuteFallbackRunnable)
+        mainHandler.postDelayed(beepMuteFallbackRunnable, BEEP_MUTE_FALLBACK_MILLIS)
     }
 
     /**
@@ -199,6 +247,25 @@ class WakeWordListener(
         audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
         audioManager?.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
         audioManager?.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
+        // 0.2.55: record whether each mute actually took effect — the
+        // 0.2.51/0.2.52 mute did nothing on the user's vivo phone and
+        // nothing logged it, so the failure was invisible. Shown in
+        // Diagnostics (Settings → Advanced) via beepMuteStatus().
+        lastMuteCheck = audioManager?.let { am ->
+            "MUSIC=${am.isStreamMute(AudioManager.STREAM_MUSIC)} " +
+                "SYSTEM=${am.isStreamMute(AudioManager.STREAM_SYSTEM)} " +
+                "NOTIF=${am.isStreamMute(AudioManager.STREAM_NOTIFICATION)}"
+        } ?: "(no AudioManager)"
+    }
+
+    /**
+     * 0.2.55: release the beep mute. Always removes the fallback first,
+     * so a stale fallback can never restore a NEW listen's mute early.
+     * Idempotent through [MicBeepMute]: a second release is a no-op.
+     */
+    private fun releaseBeepMute() {
+        mainHandler.removeCallbacks(beepMuteFallbackRunnable)
+        restoreBeepStreams()
     }
 
     private fun restoreBeepStreams() {
@@ -229,6 +296,7 @@ class WakeWordListener(
         // 0.2.51: mute before destroying too — the service can beep when
         // the recogniser stops as well as when it starts.
         muteBeepStreams()
+        beepMuteHold.onListenStarted()
         destroyCurrent()
         if (!running) return
         mainHandler.postDelayed({ if (running) startListening() }, delayMillis)
@@ -238,13 +306,14 @@ class WakeWordListener(
         private const val RESTART_DELAY_MILLIS = 500L
         private const val MAX_CONSECUTIVE_ERRORS = 5
         /**
-         * How long the beep streams stay muted around each listen start.
-         * 0.2.52: 2 s, not 1 s — on a slow phone the recognition service
-         * can start (and beep) after the old window had already restored
-         * the streams. Music dips for up to 2 s per restart cycle; that
-         * is the price of silencing the service beep, and there is no
-         * public no-beep API for SpeechRecognizer.
+         * Fallback: how long the beep streams stay muted if
+         * onReadyForSpeech never fires. 0.2.55: the mute is normally
+         * released when the session is actually ready — a fixed window
+         * restored the streams before the async start on the user's
+         * phone, so the beep played unmuted. 5 s only bounds a stuck
+         * start; music dips for up to 5 s per restart cycle in that case.
+         * There is no public no-beep API for SpeechRecognizer.
          */
-        private const val BEEP_MUTE_MILLIS = 2000L
+        private const val BEEP_MUTE_FALLBACK_MILLIS = 5000L
     }
 }

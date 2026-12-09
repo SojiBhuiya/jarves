@@ -1390,6 +1390,10 @@ private fun AgiApp() {
                                 avatar3dState, avatar3dModel, avatar3dError,
                                 avatar3dController.pageDetail
                             ),
+                            // 0.2.55: the beep-mute status line — a snapshot
+                            // taken when Settings is composed, not live.
+                            beepMuteDiagnostics = wakeListenerRef?.beepMuteStatus()
+                                ?: "beep mute: n/a",
                             onSelectMode = { chosen ->
                                 voiceMode = chosen
                                 modeSettings.save(chosen)
@@ -1615,7 +1619,10 @@ private fun SettingsScreen(
     lastCrash: String = "none",
     // 0.2.50: the 3D avatar diagnostics line (state, figure, exact failure
     // reason) — the only place a failed avatar explains itself.
-    avatarDiagnostics: String = "3D avatar: unknown"
+    avatarDiagnostics: String = "3D avatar: unknown",
+    // 0.2.55: the beep-mute status line (held/released + whether each
+    // stream actually muted) from WakeWordListener.
+    beepMuteDiagnostics: String = "beep mute: n/a"
 ) {
     var editingName by remember(assistantName) { mutableStateOf(assistantName.isBlank()) }
     var draftName by remember(assistantName) { mutableStateOf(assistantName) }
@@ -1629,6 +1636,8 @@ private fun SettingsScreen(
         append(lastAutoTrace).append('\n')
         // 0.2.50: the 3D avatar diagnostics line.
         append(avatarDiagnostics).append('\n')
+        // 0.2.55: the beep-mute status line.
+        append(beepMuteDiagnostics).append('\n')
         append("--- শেষ সেশন ---").append('\n')
         append(lastEndDiagnostics).append('\n')
         // 0.2.34: the last crash lives outside the session block — a crash

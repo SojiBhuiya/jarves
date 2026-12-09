@@ -3,7 +3,9 @@ package com.sojibhuiya.jarves.ui.home
 import com.sojibhuiya.jarves.chat.ChatMessage
 import com.sojibhuiya.jarves.chat.Conversation
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * 0.2.47: the new home page — state that is pure Kotlin, so it is unit-tested
@@ -548,8 +550,11 @@ class ChatPopupHistory(
 // af92efcc mockup, already embedded in JarvesAvatarAsset. The face is a
 // smoke figure in 3/4 profile — its eyes and lips are faint — so there
 // is NO fake blink and NO lip-sync here: the animation is breathing,
-// sway, glow, flowing light strands, and a speaking glow. Pure, so it
-// is unit-tested in HomeStateTest; the composable only renders it.
+// sway, glow, hair warped by travelling waves plus light ribbons, and
+// a speaking glow. 0.2.55 (Claude review): the 8 strands were
+// near-straight bars, so now only the HAIR moves and the face stays
+// still apart from breathing. Pure, so it is unit-tested in
+// HomeStateTest; the composable only renders it.
 // ----------------------------------------------------------------------------
 
 /**
@@ -562,12 +567,18 @@ object FaceFigure {
     const val BREATHE_MAX = 1.03f
     /** One breath in-and-out, in seconds. */
     const val BREATHE_SECONDS = 4.5f
-    /** Light strands drifting around the face, points per strand. */
-    const val STRANDS = 8
-    const val STRAND_POINTS = 8
+    /** Hair-warp mesh: 16 columns x 24 rows for Canvas.drawBitmapMesh. */
+    const val HAIR_MESH_W = 16
+    const val HAIR_MESH_H = 24
+    /** Where the face sits INSIDE the picture (fractions) — same numbers
+     * as avatar.html. Vertices inside this ellipse do not move. */
+    const val FACE_CX = 0.59f
+    const val FACE_CY = 0.36f
+    const val FACE_RX = 0.10f
+    const val FACE_RY = 0.17f
 }
 
-/** One frame of the face-image avatar: transform + glow + light strands. */
+/** One frame of the face-image avatar: transform + glow + hair boost. */
 data class FaceImageFrame(
     /** Breathing scale, 1.0..1.03. */
     val scale: Float,
@@ -582,12 +593,8 @@ data class FaceImageFrame(
     /** Extra glow 0..0.35 from the voice level. */
     val talkGlow: Float,
     val talkLevel: Float,
-    /** Light-strand flow boost (1 idle, up to 2.5 while waving). */
-    val hairBoost: Float,
-    /** Glowing light strands around the face, each a polyline of (x, y)
-     * panel fractions (0..1, y down) — the composable strokes them over
-     * the image. */
-    val strands: List<List<Pair<Float, Float>>>
+    /** Hair-flow boost (1 idle, up to 2.5 while waving). */
+    val hairBoost: Float
 )
 
 /**
@@ -607,12 +614,13 @@ fun gestureEnvelope(progress: Float, rise: Float, fall: Float): Float =
 
 /**
  * One frame of the face-image avatar — the Kotlin twin of the page's
- * computeFaceState + strand geometry: breathing scale, slow drift and
- * tilt, glow pulse, speaking glow, and eight light strands drifting
- * around the face edges, swaying on sine waves. [tSec] is seconds since
- * the figure started; [talkLevel] is 0..1; [gesture] is "wave" / "nod" /
- * null with [gestureProgress] 0..1. Nod dips the face down once,
- * mid-gesture; wave shakes the tilt and makes the strands flow.
+ * computeFaceState: breathing scale, slow drift and tilt, glow pulse,
+ * speaking glow, and the hair boost. [tSec] is seconds since the figure
+ * started; [talkLevel] is 0..1; [gesture] is "wave" / "nod" / null with
+ * [gestureProgress] 0..1. Nod dips the face down once, mid-gesture;
+ * wave shakes the tilt and makes the hair flow (hairMeshVertices /
+ * ribbonPoints below). The hair itself moves through the warp mesh and
+ * the ribbons, not through this frame.
  */
 fun faceImageFrame(
     tSec: Float,
@@ -623,9 +631,11 @@ fun faceImageFrame(
     val twoPi = PI.toFloat() * 2f
     val scale = FaceFigure.BREATHE_MIN + (FaceFigure.BREATHE_MAX - FaceFigure.BREATHE_MIN) *
         (0.5f + 0.5f * sin(tSec * (twoPi / FaceFigure.BREATHE_SECONDS)))
-    val driftX = 0.012f * sin(tSec * (twoPi / 6f))
-    var driftY = 0.008f * sin(tSec * (twoPi / FaceFigure.BREATHE_SECONDS))
-    var tiltDeg = 0.7f * sin(tSec * (twoPi / 7f))
+    // 0.2.55: whole-picture motion shrank (was 0.012 / 0.008 / 0.7) so
+    // the movement reads as hair flowing, not the picture shaking.
+    val driftX = 0.003f * sin(tSec * (twoPi / 6f))
+    var driftY = 0.002f * sin(tSec * (twoPi / FaceFigure.BREATHE_SECONDS))
+    var tiltDeg = 0.15f * sin(tSec * (twoPi / 7f))
     var hairBoost = 1f
     when (gesture) {
         "nod" -> driftY += 0.02f * sin(gestureProgress * PI.toFloat()) *
@@ -638,29 +648,71 @@ fun faceImageFrame(
     }
     val glowPulse = 0.5f + 0.5f * sin(tSec * (twoPi / 4f))
     val talkGlow = talkLevel * 0.35f
+    // 0.2.55: no strands any more — the hair moves through the warp mesh
+    // (hairMeshVertices) and the ribbons (ribbonPoints) below, the same
+    // formulas as the page, so both renderers agree.
+    return FaceImageFrame(
+        scale, driftX, driftY, tiltDeg, glowPulse, talkGlow, talkLevel, hairBoost
+    )
+}
 
-    // Light strands: eight strands at the panel edges, top to bottom,
-    // swaying — the same numbers as the page.
-    val strands = ArrayList<List<Pair<Float, Float>>>(FaceFigure.STRANDS)
-    for (side in listOf(-1f, 1f)) {
-        for (i in 0 until 4) {
-            val baseX = 0.5f + side * (0.36f + i * 0.04f)
-            val phase = (side * 3f + i) * 0.9f
-            val midX = baseX + side * 0.02f +
-                sin(tSec * 1.4f + phase) * 0.02f * hairBoost
-            val endX = baseX + sin(tSec * 1.4f + phase + 0.8f) * 0.028f * hairBoost
-            val pts = ArrayList<Pair<Float, Float>>(FaceFigure.STRAND_POINTS)
-            for (k in 0 until FaceFigure.STRAND_POINTS) {
-                val u = k.toFloat() / (FaceFigure.STRAND_POINTS - 1)
-                val iu = 1f - u
-                val qx = iu * iu * baseX + 2f * iu * u * midX + u * u * endX
-                val qy = iu * iu * 0.06f + 2f * iu * u * 0.5f + u * u * 0.94f
-                pts.add(qx to qy)
-            }
-            strands.add(pts)
+/** Smoothstep 0..1 — the same shape as the page's smooth01. */
+private fun smooth01(x: Float): Float {
+    val c = x.coerceIn(0f, 1f)
+    return c * c * (3f - 2f * c)
+}
+
+/**
+ * Mesh points (x, y pairs) for Canvas.drawBitmapMesh, in a dw x dh
+ * rectangle — the same waves as the page's hair layer (avatar.html:
+ * buildHairLayer). Face vertices stay put (mask = 0); hair vertices
+ * move with the travelling waves. [amp] is hairBoost * (1 + talkGlow
+ * * 2). [out] must hold (HAIR_MESH_W + 1) * (HAIR_MESH_H + 1) * 2 floats.
+ */
+fun hairMeshVertices(tSec: Float, amp: Float, dw: Float, dh: Float, out: FloatArray): FloatArray {
+    var i = 0
+    for (row in 0..FaceFigure.HAIR_MESH_H) {
+        val v = row / FaceFigure.HAIR_MESH_H.toFloat()
+        for (col in 0..FaceFigure.HAIR_MESH_W) {
+            val u = col / FaceFigure.HAIR_MESH_W.toFloat()
+            val ex = (u - FaceFigure.FACE_CX) / FaceFigure.FACE_RX
+            val ey = (v - FaceFigure.FACE_CY) / FaceFigure.FACE_RY
+            val mask = smooth01((sqrt(ex * ex + ey * ey) - 0.9f) / 1.0f)
+            val weight = smooth01((v - 0.1f) / 0.8f)
+            val dx = 0.018f * amp * weight * mask *
+                (sin(v * 7f - tSec * 1.1f) + 0.5f * sin(v * 13f - tSec * 1.9f + 1.3f))
+            val dy = 0.006f * amp * mask * sin(u * 9f - tSec * 0.9f)
+            out[i++] = (u + dx) * dw
+            out[i++] = (v + dy) * dh
         }
     }
-    return FaceImageFrame(
-        scale, driftX, driftY, tiltDeg, glowPulse, talkGlow, talkLevel, hairBoost, strands
-    )
+    return out
+}
+
+/** One light ribbon following the hair — same numbers as avatar.html. */
+data class Ribbon(val x: Float, val y: Float, val dx: Float, val dy: Float, val ph: Float)
+
+val RIBBONS = listOf(
+    Ribbon(0.40f, 0.14f, -0.14f, 0.46f, 0.0f),
+    Ribbon(0.33f, 0.26f, -0.16f, 0.40f, 1.4f),
+    Ribbon(0.27f, 0.42f, -0.12f, 0.36f, 2.3f),
+    Ribbon(0.46f, 0.10f, -0.06f, 0.22f, 3.1f),
+    Ribbon(0.70f, 0.22f, 0.10f, 0.40f, 0.8f),
+    Ribbon(0.74f, 0.40f, 0.12f, 0.34f, 2.7f)
+)
+
+/**
+ * One ribbon's points in PICTURE fractions: same formula as the page's
+ * drawRibbons(). [boost] is the hair boost (1 idle, up to 2.5 waving).
+ */
+fun ribbonPoints(r: Ribbon, tSec: Float, boost: Float, n: Int = 28): List<Pair<Float, Float>> {
+    val len = sqrt(r.dx * r.dx + r.dy * r.dy)
+    val nx = -r.dy / len
+    val ny = r.dx / len
+    return List(n + 1) { i ->
+        val u = i / n.toFloat()
+        val wob = 0.035f * boost * u.pow(0.8f) *
+            (sin(u * 5.5f - tSec * 1.2f + r.ph) + 0.4f * sin(u * 11f - tSec * 2.1f + r.ph * 2f))
+        (r.x + r.dx * u + nx * wob) to (r.y + r.dy * u + ny * wob)
+    }
 }

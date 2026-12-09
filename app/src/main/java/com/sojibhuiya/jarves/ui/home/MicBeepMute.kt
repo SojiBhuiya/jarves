@@ -51,3 +51,46 @@ class MicBeepMute {
         return true
     }
 }
+
+/**
+ * 0.2.55: how long the beep streams stay muted around one listen — pure
+ * decision logic, unit-tested in MicBeepMuteTest. The mute is HELD from
+ * the moment a listen starts until the recognition session is actually
+ * ready (onReadyForSpeech): the service starts — and beeps —
+ * asynchronously, so the old fixed 2 s window restored the streams
+ * before the beep played on the user's phone. A restart releases the
+ * finished listen's hold and immediately holds a new one for the next
+ * listen (WakeWordListener.restartDelayed), so the mute never leaks
+ * across a restart unheld.
+ */
+class BeepMuteHold {
+
+    /** True while a listen's beep mute is being held. */
+    var isHeld: Boolean = false
+        private set
+
+    /** A listen started: hold the mute. */
+    fun onListenStarted() {
+        isHeld = true
+    }
+
+    /** The session is actually ready: the beep already played — release. */
+    fun onReadyForSpeech() {
+        isHeld = false
+    }
+
+    /** A listen ended (result or error): release; the next listen holds again. */
+    fun onListenEnded() {
+        isHeld = false
+    }
+
+    /** The 5 s fallback fired without a ready: release. */
+    fun onFallbackTimeout() {
+        isHeld = false
+    }
+
+    /** Listening stopped entirely: release. */
+    fun onStopped() {
+        isHeld = false
+    }
+}
