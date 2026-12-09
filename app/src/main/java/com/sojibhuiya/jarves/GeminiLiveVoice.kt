@@ -1330,6 +1330,22 @@ internal class GeminiLiveVoice(
         return runCatching { target.send(json) }.getOrDefault(false)
     }
 
+    /**
+     * 0.2.47: sends typed text from the chat popup as a real user turn
+     * ([LiveSessionConfig.turnCompletingClientContentJson] — `turnComplete =
+     * true`, so the model answers it like a spoken turn). The reply arrives
+     * through the same `onTranscript` path as a voice answer.
+     *
+     * @return `false` when the session is not set up yet — the caller keeps
+     *   the text queued and retries once the session reports connected.
+     */
+    fun sendUserText(text: String): Boolean = synchronized(sessionLock) {
+        if (!running.get() || !setupDone.get()) return false
+        val target = socket ?: return false
+        val frame = LiveSessionConfig.turnCompletingClientContentJson(text)
+        runCatching { target.send(frame) }.getOrDefault(false)
+    }
+
     /** Creates the per-session search runner. No-op when no backend was injected (voice only). */
     private fun startSearchRunner() {
         searchRunner?.shutdown()
