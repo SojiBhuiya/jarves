@@ -40,6 +40,17 @@ import android.speech.SpeechRecognizer
  * [MicBeepMute]); the mute is always restored on stop(), so the streams
  * can never be left muted. Muting changes nothing about what the
  * recogniser hears — it still hears "Jarves" exactly as before.
+ *
+ * 0.2.52: the 0.2.51 mute did NOT silence the beep on the user's vivo
+ * phone. Two causes are covered now: the beep stream varies by ROM, so
+ * NOTIFICATION is muted too (the stream vivo's system sounds use), and
+ * the mute window grows to 2 s, because on a slow phone the service can
+ * start — and beep — after the old 1 s window had already restored the
+ * streams. Deliberately NOT muted: VOICE_CALL (muting it would chop an
+ * active phone call's audio, and a UI beep never plays on it) and ALARM
+ * (the beep is not an alarm; muting it could silence a real alarm).
+ * The restore is also re-armed on every start, so a fast restart can
+ * no longer let an older restore fire in the middle of a new start.
  */
 class WakeWordListener(
     context: Context,
@@ -50,6 +61,9 @@ class WakeWordListener(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val beepMute = MicBeepMute()
+    // 0.2.52: the pending beep-stream restore, re-armed on every start so
+    // a fast restart cannot let an older restore fire mid-start.
+    private val restoreBeepRunnable = Runnable { restoreBeepStreams() }
     private var recognizer: SpeechRecognizer? = null
     private var running = false
     private var reportedUnavailable = false
@@ -164,25 +178,34 @@ class WakeWordListener(
             running = false
             reportUnavailableOnce("Could not start speech recognition")
         }
-        mainHandler.postDelayed({ restoreBeepStreams() }, BEEP_MUTE_MILLIS)
+        // 0.2.52: re-arm the restore on every start (see the field above).
+        mainHandler.removeCallbacks(restoreBeepRunnable)
+        mainHandler.postDelayed(restoreBeepRunnable, BEEP_MUTE_MILLIS)
     }
 
     /**
-     * 0.2.51: mute the streams the recognition beep plays on (MUSIC +
-     * SYSTEM). The beep is played by the recognition service, not by this
-     * app — muting the streams is the only way to silence it, and it does
-     * not affect what the recogniser hears.
+     * 0.2.51: mute the streams the recognition beep plays on. The beep is
+     * played by the recognition service, not by this app — muting the
+     * streams is the only way to silence it, and it does not affect what
+     * the recogniser hears.
+     * 0.2.52: NOTIFICATION joins MUSIC + SYSTEM — the beep stream varies
+     * by ROM, and the 0.2.51 pair did not silence it on this vivo phone.
+     * VOICE_CALL and ALARM are deliberately NOT muted (see the class
+     * comment): one would chop a live call, the other could silence a
+     * real alarm, and a UI beep plays on neither.
      */
     private fun muteBeepStreams() {
         if (!beepMute.mute()) return
         audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
         audioManager?.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+        audioManager?.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
     }
 
     private fun restoreBeepStreams() {
         if (!beepMute.unmute()) return
         audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
         audioManager?.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
+        audioManager?.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
     }
 
     private fun checkResults(results: Bundle?) {
@@ -214,7 +237,14 @@ class WakeWordListener(
     companion object {
         private const val RESTART_DELAY_MILLIS = 500L
         private const val MAX_CONSECUTIVE_ERRORS = 5
-        /** How long the beep streams stay muted around each listen start. */
-        private const val BEEP_MUTE_MILLIS = 1000L
+        /**
+         * How long the beep streams stay muted around each listen start.
+         * 0.2.52: 2 s, not 1 s — on a slow phone the recognition service
+         * can start (and beep) after the old window had already restored
+         * the streams. Music dips for up to 2 s per restart cycle; that
+         * is the price of silencing the service beep, and there is no
+         * public no-beep API for SpeechRecognizer.
+         */
+        private const val BEEP_MUTE_MILLIS = 2000L
     }
 }

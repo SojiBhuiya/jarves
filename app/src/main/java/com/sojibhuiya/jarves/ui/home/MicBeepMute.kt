@@ -11,10 +11,12 @@ package com.sojibhuiya.jarves.ui.home
  * service play its mic-on beep, so the user hears the beep again and
  * again, every little while, for as long as the app listens.
  *
- * The fix: mute the streams the beep plays on (MUSIC + SYSTEM) around
- * each startListening(), and restore them a moment later. This class is
- * only the bookkeeping — pure Kotlin, unit-tested in MicBeepMuteTest —
- * so the mute / unmute calls can never go out of balance:
+ * The fix: mute the streams the beep plays on (MUSIC + SYSTEM, and
+ * NOTIFICATION since 0.2.52 — the beep stream varies by ROM, and the
+ * 0.2.51 pair did not silence it on the user's vivo phone) around each
+ * startListening(), and restore them a moment later. This class is only
+ * the bookkeeping — pure Kotlin, unit-tested in MicBeepMuteTest — so
+ * the mute / unmute calls can never go out of balance:
  * - mute() returns true only the first time: a second mute while already
  *   muted does nothing, so the stream is never muted twice.
  * - unmute() returns true only when this class muted the stream: it never

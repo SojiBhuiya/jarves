@@ -62,6 +62,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   (alive? bridge present? which WebGL? how many frames?), and the
  *   result is kept in [Avatar3dController.pageDetail] so Diagnostics can
  *   say exactly where the start stopped instead of only "timed out".
+ *
+ * 0.2.52: the 0.2.51 phone test proved the page can render (230 frames,
+ * WebGL2, bridge present) yet never call back — the JS -> Kotlin bridge
+ * call is the one link that never lands, and the page's try/catch
+ * swallows the failure, so the 30 s timeout fired with the figure
+ * already drawing. Kotlin no longer waits only for the bridge: after
+ * the page finishes it polls the page status it can already read, and
+ * a page that is drawing frames IS ready ([pollReady] below). The
+ * bridge call stays as the fast path. The probe also records whether
+ * the bridge METHOD (onReady) is a function, not just whether the
+ * bridge object exists, so the next Diagnostics can tell those two
+ * apart ([parseAvatarPageProbe]).
  */
 class Avatar3dController {
 
@@ -229,33 +241,51 @@ fun Avatar3dView(
                         // bridge missing, WebGL missing, or frames stuck
                         // at zero.
                         view.postDelayed({
-                            view.evaluateJavascript(
-                                "(function(){ var a = (window.__jarvesAvatarAlive === true) ? 'alive' : 'dead'; " +
-                                    "var b = (typeof window.JarvesAvatar !== 'undefined') ? 'bridge' : 'nobridge'; " +
-                                    "var w = 'none'; var f = 0; var fig = 'none'; " +
-                                    "try { var s = window.__jarvesAvatarStatus ? JSON.parse(window.__jarvesAvatarStatus()) : null; " +
-                                    "if (s) { w = s.webgl || 'none'; f = s.frames || 0; fig = s.figure || 'none'; } } catch (e) {} " +
-                                    "return a + '|' + b + '|' + w + '|' + f + '|' + fig; })()"
-                            ) { result ->
-                                val probe = result
-                                    ?.trim()?.removeSurrounding("\"")
-                                    ?.split("|") ?: emptyList()
-                                val alive = probe.getOrNull(0) == "alive"
-                                val bridge = probe.getOrNull(1) == "bridge"
-                                val webgl = probe.getOrNull(2) ?: "none"
-                                val frames = probe.getOrNull(3)?.toIntOrNull() ?: 0
-                                val figure = probe.getOrNull(4) ?: "none"
+                            view.evaluateJavascript(PAGE_STATUS_JS) { result ->
+                                val probe = parseAvatarPageProbe(result)
                                 controller.pageDetail = avatarPageDetail(
-                                    alive, bridge, webgl, frames, figure
+                                    probe.alive, probe.bridge, probe.webgl,
+                                    probe.frames, probe.figure, probe.bridgeMethod
                                 )
-                                if (!alive) {
+                                if (!probe.alive) {
                                     reportErrorOnce(
-                                        "Avatar page did not start (JS: ${if (alive) "alive" else "dead"}, " +
-                                            "bridge: ${if (bridge) "yes" else "no"})"
+                                        "Avatar page did not start (JS: ${if (probe.alive) "alive" else "dead"}, " +
+                                            "bridge: ${if (probe.bridge) "yes" else "no"})"
                                     )
                                 }
                             }
                         }, ALIVE_CHECK_DELAY_MILLIS)
+                        // 0.2.52: the ready poll — see the file header.
+                        // A page that is drawing frames is ready, even
+                        // when its bridge call never lands. The poll stops
+                        // as soon as anything reports, when the view is
+                        // released, or after 10 s (the 30 s timeout in
+                        // MainActivity then owns the failure).
+                        fun pollReady(roundsLeft: Int) {
+                            if (reported.get() || controller.webView !== view || roundsLeft <= 0) return
+                            view.evaluateJavascript(PAGE_STATUS_JS) { result ->
+                                if (reported.get() || controller.webView !== view) return@evaluateJavascript
+                                val probe = parseAvatarPageProbe(result)
+                                controller.pageDetail = avatarPageDetail(
+                                    probe.alive, probe.bridge, probe.webgl,
+                                    probe.frames, probe.figure, probe.bridgeMethod
+                                )
+                                if (probe.frames >= READY_MIN_FRAMES) {
+                                    val model = if (probe.figure == "hologram-2d") {
+                                        "hologram · Canvas 2D"
+                                    } else {
+                                        "hologram · ${probe.webgl}"
+                                    }
+                                    reportReadyOnce(model)
+                                } else if (roundsLeft > 1) {
+                                    view.postDelayed(
+                                        { pollReady(roundsLeft - 1) },
+                                        READY_POLL_MILLIS
+                                    )
+                                }
+                            }
+                        }
+                        view.postDelayed({ pollReady(READY_POLL_ROUNDS) }, READY_POLL_MILLIS)
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -300,3 +330,26 @@ fun Avatar3dView(
 
 private const val PAGE_LOAD_TIMEOUT_MILLIS = 8_000L
 private const val ALIVE_CHECK_DELAY_MILLIS = 4_000L
+/** 0.2.52: how often Kotlin asks the page whether it is drawing. */
+private const val READY_POLL_MILLIS = 500L
+/** 0.2.52: how many poll rounds run before giving up (10 s). */
+private const val READY_POLL_ROUNDS = 20
+/** 0.2.52: frames drawn means the page is rendering — that IS ready. */
+private const val READY_MIN_FRAMES = 2
+
+/**
+ * 0.2.52: the page status probe, shared by the 4 s alive check and the
+ * ready poll. Returns "alive|bridge|WebGL2|230|hologram|method" — the
+ * last field is whether the JarvesAvatar bridge METHOD (onReady) is a
+ * function, not just whether the bridge object exists. The 0.2.51 phone
+ * test proved the object exists while the ready call never lands, so
+ * Diagnostics must tell those two apart.
+ */
+private const val PAGE_STATUS_JS =
+    "(function(){ var a = (window.__jarvesAvatarAlive === true) ? 'alive' : 'dead'; " +
+        "var b = (typeof window.JarvesAvatar !== 'undefined') ? 'bridge' : 'nobridge'; " +
+        "var m = (window.JarvesAvatar && typeof window.JarvesAvatar.onReady === 'function') ? 'method' : 'nomethod'; " +
+        "var w = 'none'; var f = 0; var fig = 'none'; " +
+        "try { var s = window.__jarvesAvatarStatus ? JSON.parse(window.__jarvesAvatarStatus()) : null; " +
+        "if (s) { w = s.webgl || 'none'; f = s.frames || 0; fig = s.figure || 'none'; } } catch (e) {} " +
+        "return a + '|' + b + '|' + w + '|' + f + '|' + fig + '|' + m; })()"

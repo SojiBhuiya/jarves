@@ -283,45 +283,57 @@ fun JarvesHomeScreen(
             )
             // 0.2.51: if the 3D cannot start, the avatar still moves — a
             // native Compose Canvas 2D hologram (the same figure the page
-            // draws, pure Kotlin in HomeState.kt) fills the panel, with the
-            // plain reason and a retry on top. A dead WebView can no longer
-            // leave the panel empty: the 0.2.50 phone test showed only the
-            // error, and the user still had no avatar at all. This block
-            // sits above the tap layer so the button can be tapped.
+            // draws, pure Kotlin in HomeState.kt) fills the panel. A dead
+            // WebView can no longer leave the panel empty: the 0.2.50
+            // phone test showed only the error, and the user still had no
+            // avatar at all. This block sits above the tap layer so the
+            // button can be tapped.
+            // 0.2.52: the figure shows cleanly and the retry sits BELOW
+            // it — in 0.2.51 the error text was printed over the dotted
+            // figure, which read as a broken panel. The figure area is a
+            // plain Canvas, so taps there still reach the tap layer under
+            // it; only the button below consumes its own taps.
             if (avatar3dState == Avatar3dLoadState.FAILED) {
-                Hologram2dFigure(
-                    talkLevel = talkLevel,
-                    gesture = avatarGesture,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Column(
-                    Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "3D avatar could not start",
-                        color = Color(0xFFFF9D9D),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = avatar3dError.ifBlank { "Unknown reason" },
-                        color = JarvesColors.TextSecondary,
-                        fontSize = 13.sp,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    TextButton(onClick = onRetryAvatar3d) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        Hologram2dFigure(
+                            talkLevel = talkLevel,
+                            gesture = avatarGesture,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(
-                            text = "Try again",
-                            color = JarvesColors.Accent,
-                            fontSize = 15.sp,
+                            text = "3D avatar could not start",
+                            color = Color(0xFFFF9D9D),
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold
                         )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = avatar3dError.ifBlank { "Unknown reason" },
+                            color = JarvesColors.TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        TextButton(onClick = onRetryAvatar3d) {
+                            Text(
+                                text = "Try again",
+                                color = JarvesColors.Accent,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }

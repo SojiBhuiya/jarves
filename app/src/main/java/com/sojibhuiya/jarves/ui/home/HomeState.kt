@@ -399,20 +399,62 @@ fun avatarDiagnosticsText(
 }
 
 /**
+ * 0.2.52: one reading of the avatar page status probe (see PAGE_STATUS_JS
+ * in Avatar3dView.kt). Pure data, so the phone's Diagnostics line and the
+ * ready poll argue from the same facts. [bridgeMethod] is whether the
+ * JarvesAvatar bridge METHOD (onReady) is a function — different from
+ * [bridge], which is only whether the bridge object exists. The 0.2.51
+ * phone test proved the object exists while the ready call never lands,
+ * so the two must never again be confused.
+ */
+data class AvatarPageProbe(
+    val alive: Boolean = false,
+    val bridge: Boolean = false,
+    val bridgeMethod: Boolean = false,
+    val webgl: String = "none",
+    val frames: Int = 0,
+    val figure: String = "none"
+)
+
+/**
+ * 0.2.52: parses the probe's pipe string
+ * ("alive|bridge|WebGL2|230|hologram|method") into [AvatarPageProbe].
+ * evaluateJavascript hands the value back JSON-quoted, so the quotes
+ * are stripped first. A null, empty or short result parses to defaults
+ * (an old five-field probe reads as bridgeMethod = false).
+ */
+fun parseAvatarPageProbe(result: String?): AvatarPageProbe {
+    val probe = result?.trim()?.removeSurrounding("\"")?.split("|") ?: return AvatarPageProbe()
+    return AvatarPageProbe(
+        alive = probe.getOrNull(0) == "alive",
+        bridge = probe.getOrNull(1) == "bridge",
+        webgl = probe.getOrNull(2) ?: "none",
+        frames = probe.getOrNull(3)?.toIntOrNull() ?: 0,
+        figure = probe.getOrNull(4) ?: "none",
+        bridgeMethod = probe.getOrNull(5) == "method"
+    )
+}
+
+/**
  * 0.2.51: the avatar page watchdog's exact position, for Diagnostics.
  * [alive] is whether the page's script ran, [bridge] whether the
  * JarvesAvatar JS bridge is present, [webgl] which WebGL the page got
  * ("WebGL2", "WebGL", "none"), [frames] how many frames the page drew,
  * [figure] which figure is showing ("hologram", "hologram-2d", "none").
+ * 0.2.52: [bridgeMethod] is whether the bridge METHOD (onReady) is a
+ * function — the 0.2.51 phone test proved the object can exist while
+ * the ready call never lands.
  */
 fun avatarPageDetail(
     alive: Boolean,
     bridge: Boolean,
     webgl: String,
     frames: Int,
-    figure: String
+    figure: String,
+    bridgeMethod: Boolean = true
 ): String = "page: finished · JS: ${if (alive) "alive" else "dead"} · " +
-    "bridge: ${if (bridge) "yes" else "no"} · WebGL: $webgl · " +
+    "bridge: ${if (bridge) "yes" else "no"} · " +
+    "method: ${if (bridgeMethod) "ok" else "missing"} · WebGL: $webgl · " +
     "figure: $figure · frames: $frames"
 
 /** The two tabs under the avatar panel, like Stonic's Visual Hub / Gesture. */

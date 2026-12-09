@@ -556,6 +556,76 @@ class HomeStateTest {
         assertTrue(detail.contains("bridge: no"))
     }
 
+    // 0.2.52: the ready signal never arrived on the 0.2.51 phone test even
+    // though the page rendered 230 frames — the bridge OBJECT existed
+    // while the ready call never landed. Diagnostics must tell the object
+    // apart from the METHOD, and the probe parser must read both.
+    @Test
+    fun `avatar page detail records a missing bridge method`() {
+        val detail = avatarPageDetail(
+            alive = true, bridge = true, webgl = "WebGL2", frames = 230,
+            figure = "hologram", bridgeMethod = false
+        )
+        assertTrue(detail.contains("bridge: yes"))
+        assertTrue(detail.contains("method: missing"))
+        assertTrue(detail.contains("frames: 230"))
+    }
+
+    @Test
+    fun `avatar page detail records a working bridge method`() {
+        val detail = avatarPageDetail(
+            alive = true, bridge = true, webgl = "WebGL2", frames = 12,
+            figure = "hologram", bridgeMethod = true
+        )
+        assertTrue(detail.contains("method: ok"))
+    }
+
+    @Test
+    fun `avatar page probe parses all six fields`() {
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|hologram|method\"")
+        assertTrue(probe.alive)
+        assertTrue(probe.bridge)
+        assertTrue(probe.bridgeMethod)
+        assertEquals("WebGL2", probe.webgl)
+        assertEquals(230, probe.frames)
+        assertEquals("hologram", probe.figure)
+    }
+
+    @Test
+    fun `avatar page probe reads a missing bridge method as false`() {
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|230|hologram|nomethod\"")
+        assertTrue(probe.alive)
+        assertTrue(probe.bridge)
+        assertFalse(probe.bridgeMethod)
+    }
+
+    @Test
+    fun `avatar page probe defaults an old five-field result`() {
+        val probe = parseAvatarPageProbe("\"alive|bridge|WebGL2|5|hologram\"")
+        assertTrue(probe.alive)
+        assertFalse(probe.bridgeMethod)
+        assertEquals(5, probe.frames)
+    }
+
+    @Test
+    fun `avatar page probe defaults a null result`() {
+        val probe = parseAvatarPageProbe(null)
+        assertFalse(probe.alive)
+        assertFalse(probe.bridge)
+        assertFalse(probe.bridgeMethod)
+        assertEquals("none", probe.webgl)
+        assertEquals(0, probe.frames)
+        assertEquals("none", probe.figure)
+    }
+
+    @Test
+    fun `avatar page probe parses a dead script`() {
+        val probe = parseAvatarPageProbe("\"dead|nobridge|none|0|none|nomethod\"")
+        assertFalse(probe.alive)
+        assertFalse(probe.bridge)
+        assertEquals(0, probe.frames)
+    }
+
     // 0.2.51: the native Canvas 2D figure is pure Kotlin, so its shape is
     // checked here — the composable only renders it.
     @Test

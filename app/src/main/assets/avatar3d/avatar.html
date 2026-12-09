@@ -67,17 +67,41 @@
 window.__jarvesAvatarAlive = true;
 
 var readyReported = false;
+var bridgeWarned = false;
 var frameCount = 0;
 var glVersion = 'none';
 var canvas2dActive = false;
 var renderer = 'webgl'; // 'webgl' | 'canvas2d'
 
+// 0.2.52: returns true only when the bridge call actually went through.
+// Before this, readyReported was set true BEFORE the call and the
+// try/catch swallowed any failure — so on the 0.2.51 phone the page
+// rendered 230 frames while Kotlin timed out waiting for a ready that
+// was never delivered, with no signal at all. Now a failed call leaves
+// readyReported false and the next frame tries again, and a missing
+// bridge method is warned once (warn, not error — a console error
+// would trip the native error watchdog and falsely fail the load).
 function reportReady(label) {
   try {
-    if (window.JarvesAvatar && window.JarvesAvatar.onReady) {
+    if (window.JarvesAvatar && typeof window.JarvesAvatar.onReady === 'function') {
       window.JarvesAvatar.onReady(label);
+      return true;
     }
-  } catch (e) { /* native side may be gone; the avatar still renders */ }
+    if (!bridgeWarned) {
+      bridgeWarned = true;
+      if (typeof console !== 'undefined' && console.warn) {
+        console.warn('JarvesAvatar bridge: onReady is not a function');
+      }
+    }
+  } catch (e) {
+    if (!bridgeWarned) {
+      bridgeWarned = true;
+      if (typeof console !== 'undefined' && console.warn) {
+        console.warn('JarvesAvatar bridge: onReady threw: ' + (e && e.message ? e.message : e));
+      }
+    }
+  }
+  return false;
 }
 
 function reportError(message) {
@@ -598,8 +622,7 @@ function startWebgl() {
 
     frameCount++;
     if (!readyReported) {
-      readyReported = true;
-      reportReady('hologram · ' + glVersion);
+      readyReported = reportReady('hologram · ' + glVersion);
     }
   }
 
@@ -664,8 +687,7 @@ function tick2d() {
   drawFrame2d(frame);
   frameCount++;
   if (!readyReported) {
-    readyReported = true;
-    reportReady('hologram · Canvas 2D');
+    readyReported = reportReady('hologram · Canvas 2D');
   }
 }
 
