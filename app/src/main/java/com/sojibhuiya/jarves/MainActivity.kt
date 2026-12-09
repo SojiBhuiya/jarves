@@ -37,15 +37,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -144,7 +141,6 @@ import com.sojibhuiya.jarves.ui.components.JarvesIconTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesNavigation
 import com.sojibhuiya.jarves.ui.components.JarvesTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesTextField
-import com.sojibhuiya.jarves.ui.components.NavigationDrawer
 import com.sojibhuiya.jarves.ui.components.SectionLabel
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.home.ChatPopupDialog
@@ -152,6 +148,7 @@ import com.sojibhuiya.jarves.ui.home.HomePopup
 import com.sojibhuiya.jarves.ui.home.JarvesHomeScreen
 import com.sojibhuiya.jarves.ui.home.MemoryScreen
 import com.sojibhuiya.jarves.ui.home.WakeWordListener
+import com.sojibhuiya.jarves.ui.home.popupMessages
 import com.sojibhuiya.jarves.ui.home.WakeWordSpeech
 import com.sojibhuiya.jarves.ui.home.WakeWordStateMachine
 import com.sojibhuiya.jarves.ui.home.YourWorldDialog
@@ -217,6 +214,13 @@ private fun AgiApp() {
     var wakeListenerAvailable by remember { mutableStateOf(true) }
     var pendingChatText by remember { mutableStateOf<String?>(null) }
     var isForeground by remember { mutableStateOf(true) }
+    // 0.2.48: the chat popup's mic owns the mic — while it is on, the wake
+    // listener stays stopped (see the wake LaunchedEffect below).
+    var chatMicActive by remember { mutableStateOf(false) }
+    // 0.2.48: the wake listener is created after startLive() in this file,
+    // so startLive() stops it through this holder instead of calling it
+    // forward (Kotlin local functions cannot be called before declaration).
+    var wakeListenerRef: WakeWordListener? = null
 
     /** Keeps the Compose-visible wake state in sync with the state machine. */
     fun refreshWakeState() {
@@ -416,16 +420,14 @@ private fun AgiApp() {
     var pendingSources by remember { mutableStateOf<List<ChatSource>>(emptyList()) }
     var flushJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-
-    // Android Back: close the drawer first, then walk back up the screen stack.
+    // Android Back: walk back up the screen stack. (0.2.48: the drawer is
+    // gone, so there is no drawer to close first.)
     BackHandler(
-        enabled = drawerState.isOpen || screen != JarvesNavigation.HOME ||
+        enabled = screen != JarvesNavigation.HOME ||
             (screen == JarvesNavigation.CHATS && selectedConversationId != null) ||
             screen == JarvesNavigation.PROJECTS
     ) {
         when {
-            drawerState.isOpen -> scope.launch { drawerState.close() }
             screen == JarvesNavigation.CHATS && selectedConversationId != null -> {
                 // 0.2.46: back from a chat inside a project returns to that
                 // project's chat list — a general chat just closes to the list.
@@ -759,6 +761,12 @@ private fun AgiApp() {
     }
 
     fun startLive() {
+        // 0.2.48: stop the wake listener NOW, before the async credential
+        // work — its recogniser holds the mic, and the live session's
+        // AudioRecord starting into that is what made voice choppy and
+        // slow. Waiting for `engine` to become non-null left the mic
+        // contested for the whole credential-resolution window.
+        wakeListenerRef?.stop()
         if (engine != null || connecting) return
         if (!geminiEnabled) { status = "API Providers থেকে Gemini চালু করুন"; return }
         if (!hasKey) { status = "API Providers থেকে Gemini Key যোগ করুন"; return }
@@ -1028,7 +1036,7 @@ private fun AgiApp() {
                 wakeListenerAvailable = false
                 status = message
             }
-        )
+        ).also { wakeListenerRef = it }
     }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1051,8 +1059,10 @@ private fun AgiApp() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted) {
-        if (screen == JarvesNavigation.HOME && engine == null && micPermissionGranted && isForeground) {
+    LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted, chatMicActive) {
+        // 0.2.48: the chat popup's mic owns the mic while it is on — the
+        // wake listener stays stopped until speech-to-text ends.
+        if (screen == JarvesNavigation.HOME && engine == null && micPermissionGranted && isForeground && !chatMicActive) {
             wakeMachine.onAppOpened()
             refreshWakeState()
             if (wakeMachine.shouldListen()) {
@@ -1094,39 +1104,6 @@ private fun AgiApp() {
     val background = Brush.verticalGradient(listOf(Color(0xFF071321), Color(0xFF02060D)))
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF55D9FF), background = Color(0xFF02060D))) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF02060D)) {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                gesturesEnabled = true,
-                scrimColor = Color.Black.copy(alpha = 0.55f),
-                drawerContent = {
-                    NavigationDrawer(
-                        assistantName = assistantName,
-                        currentRoute = screen,
-                        onNavigate = { route ->
-                            screen = route
-                            scope.launch { drawerState.close() }
-                        },
-                        onClose = { scope.launch { drawerState.close() } },
-                        // 0.2.43: sidebar — New Chat, recent chats, Projects.
-                        onNewChat = {
-                            scope.launch { drawerState.close() }
-                            startNewChat()
-                        },
-                        conversations = conversations,
-                        selectedConversationId = selectedConversationId,
-                        onSelectConversation = { id ->
-                            selectedConversationId = id
-                            activeConversationId = id
-                        },
-                        onRenameConversation = { id, name -> renameConversation(id, name) },
-                        onDeleteConversation = { id -> deleteConversation(id) },
-                        projects = projects,
-                        selectedProjectId = selectedProjectId,
-                        onSelectProject = { id -> selectedProjectId = id },
-                        onNewProject = { projectCreateDialogOpen = true }
-                    )
-                }
-            ) {
                 Box(Modifier.fillMaxSize().background(background)) {
                     when {
                         prefs == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -1234,7 +1211,8 @@ private fun AgiApp() {
                             conversations = conversations,
                             projects = projects,
                             onOpenChat = { id -> continueChat(id) },
-                            onBack = { screen = JarvesNavigation.HOME }
+                            onBack = { screen = JarvesNavigation.HOME },
+                            onNewChat = { startNewChat() }
                         )
                         screen == JarvesNavigation.SETTINGS -> SettingsScreen(
                             assistantName = assistantNameInput.ifBlank { assistantName },
@@ -1347,7 +1325,8 @@ private fun AgiApp() {
                             status = status,
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
-                            onOpenDrawer = { scope.launch { drawerState.open() } },
+                            currentRoute = screen,
+                            onNavigate = { route -> screen = route },
                             onVoiceClick = {
                                 if (engine != null) {
                                     flushTranscript(fromUser = true)
@@ -1375,12 +1354,24 @@ private fun AgiApp() {
                             onDismiss = { homePopup = HomePopup.NONE }
                         )
                         HomePopup.CHAT -> ChatPopupDialog(
-                            messages = conversations.firstOrNull { it.id == activeConversationId }
-                                ?.messages.orEmpty(),
+                            messages = popupMessages(conversations, activeConversationId),
                             liveConnected = connected,
                             onSend = { text -> sendChatText(text) },
                             onOpenLink = { url -> openBrowserPage(url) },
-                            onDismiss = { homePopup = HomePopup.NONE }
+                            onDismiss = {
+                                // 0.2.48: dismissing mid-dictation hands the
+                                // mic back to the wake listener.
+                                chatMicActive = false
+                                homePopup = HomePopup.NONE
+                            },
+                            // 0.2.48: New Chat inside the popup — a fresh
+                            // conversation, old chats stay saved in MEMORY.
+                            onNewChat = { startNewChat() },
+                            onChatMicStart = {
+                                wakeListener.stop()
+                                chatMicActive = true
+                            },
+                            onChatMicEnd = { chatMicActive = false }
                         )
                         HomePopup.NONE -> Unit
                     }
@@ -1411,7 +1402,6 @@ private fun AgiApp() {
                         )
                     }
                 }
-            }
         }
     }
 }
@@ -2073,3 +2063,4 @@ internal fun projectIdOfOpenChat(
     conversationId: String?
 ): String? =
     conversationId?.let { id -> conversations.firstOrNull { it.id == id }?.projectId }
+
