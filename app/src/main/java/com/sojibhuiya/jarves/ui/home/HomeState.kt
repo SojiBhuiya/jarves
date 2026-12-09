@@ -3,7 +3,6 @@ package com.sojibhuiya.jarves.ui.home
 import com.sojibhuiya.jarves.chat.ChatMessage
 import com.sojibhuiya.jarves.chat.Conversation
 import kotlin.math.PI
-import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -550,11 +549,15 @@ class ChatPopupHistory(
 // af92efcc mockup, already embedded in JarvesAvatarAsset. The face is a
 // smoke figure in 3/4 profile — its eyes and lips are faint — so there
 // is NO fake blink and NO lip-sync here: the animation is breathing,
-// sway, glow, hair warped by travelling waves plus light ribbons, and
-// a speaking glow. 0.2.55 (Claude review): the 8 strands were
+// sway, glow, hair warped by travelling waves, the chest scarf swaying
+// gently, and a speaking glow. 0.2.55 (Claude review): the 8 strands were
 // near-straight bars, so now only the HAIR moves and the face stays
-// still apart from breathing. Pure, so it is unit-tested in
-// HomeStateTest; the composable only renders it.
+// still apart from breathing. 0.2.56: the 0.2.55 phone test said the
+// ribbons read as extra hair lines on the head and the waves rippled
+// the body like water, so the ribbons are gone, the warp is masked to
+// the hair zone (faded out at the shoulder line, v = 0.55), and the
+// scarf sways gently on its own — cloth in a light breeze. Pure, so
+// it is unit-tested in HomeStateTest; the composable only renders it.
 // ----------------------------------------------------------------------------
 
 /**
@@ -576,6 +579,13 @@ object FaceFigure {
     const val FACE_CY = 0.36f
     const val FACE_RX = 0.10f
     const val FACE_RY = 0.17f
+    /** 0.2.56: the shoulder line (picture fraction) — the travelling-wave
+     * warp fades out at this line, so the body below it never ripples. */
+    const val SHOULDER_V = 0.55f
+    /** 0.2.56: the chest scarf band (picture fractions) — it sways gently
+     * on its own, like cloth in a light breeze, no travelling waves. */
+    const val SCARF_V0 = 0.55f
+    const val SCARF_V1 = 0.92f
 }
 
 /** One frame of the face-image avatar: transform + glow + hair boost. */
@@ -618,9 +628,9 @@ fun gestureEnvelope(progress: Float, rise: Float, fall: Float): Float =
  * speaking glow, and the hair boost. [tSec] is seconds since the figure
  * started; [talkLevel] is 0..1; [gesture] is "wave" / "nod" / null with
  * [gestureProgress] 0..1. Nod dips the face down once, mid-gesture;
- * wave shakes the tilt and makes the hair flow (hairMeshVertices /
- * ribbonPoints below). The hair itself moves through the warp mesh and
- * the ribbons, not through this frame.
+ * wave shakes the tilt and makes the hair flow (hairMeshVertices
+ * below). The hair itself moves through the warp mesh, not through
+ * this frame.
  */
 fun faceImageFrame(
     tSec: Float,
@@ -649,8 +659,10 @@ fun faceImageFrame(
     val glowPulse = 0.5f + 0.5f * sin(tSec * (twoPi / 4f))
     val talkGlow = talkLevel * 0.35f
     // 0.2.55: no strands any more — the hair moves through the warp mesh
-    // (hairMeshVertices) and the ribbons (ribbonPoints) below, the same
-    // formulas as the page, so both renderers agree.
+    // (hairMeshVertices) below, the same formulas as the page, so both
+    // renderers agree. 0.2.56: the ribbons are gone too, and the warp is
+    // masked to the hair zone — the body below the shoulders stays still
+    // and the scarf sways gently on its own.
     return FaceImageFrame(
         scale, driftX, driftY, tiltDeg, glowPulse, talkGlow, talkLevel, hairBoost
     )
@@ -668,6 +680,12 @@ private fun smooth01(x: Float): Float {
  * buildHairLayer). Face vertices stay put (mask = 0); hair vertices
  * move with the travelling waves. [amp] is hairBoost * (1 + talkGlow
  * * 2). [out] must hold (HAIR_MESH_W + 1) * (HAIR_MESH_H + 1) * 2 floats.
+ *
+ * 0.2.56: the warp is masked to the hair zone only — hairMaskV fades it
+ * out between v = 0.40 and the shoulder line (SHOULDER_V), so the body
+ * below the shoulders never ripples. The chest scarf band (SCARF_V0..
+ * SCARF_V1) sways gently on its own: a slow sideways drift, no
+ * travelling waves, no ripple — cloth in a light breeze.
  */
 fun hairMeshVertices(tSec: Float, amp: Float, dw: Float, dh: Float, out: FloatArray): FloatArray {
     var i = 0
@@ -679,40 +697,16 @@ fun hairMeshVertices(tSec: Float, amp: Float, dw: Float, dh: Float, out: FloatAr
             val ey = (v - FaceFigure.FACE_CY) / FaceFigure.FACE_RY
             val mask = smooth01((sqrt(ex * ex + ey * ey) - 0.9f) / 1.0f)
             val weight = smooth01((v - 0.1f) / 0.8f)
-            val dx = 0.018f * amp * weight * mask *
-                (sin(v * 7f - tSec * 1.1f) + 0.5f * sin(v * 13f - tSec * 1.9f + 1.3f))
-            val dy = 0.006f * amp * mask * sin(u * 9f - tSec * 0.9f)
+            val hairMaskV = smooth01((FaceFigure.SHOULDER_V - v) / 0.15f)
+            val scarfBand = smooth01((v - FaceFigure.SCARF_V0) / 0.08f) *
+                (1f - smooth01((v - FaceFigure.SCARF_V1) / 0.08f))
+            val dx = 0.018f * amp * weight * mask * hairMaskV *
+                (sin(v * 7f - tSec * 1.1f) + 0.5f * sin(v * 13f - tSec * 1.9f + 1.3f)) +
+                0.004f * scarfBand * sin(tSec * (PI.toFloat() * 2f / 9f) + v * 1.5f)
+            val dy = 0.006f * amp * mask * hairMaskV * sin(u * 9f - tSec * 0.9f)
             out[i++] = (u + dx) * dw
             out[i++] = (v + dy) * dh
         }
     }
     return out
-}
-
-/** One light ribbon following the hair — same numbers as avatar.html. */
-data class Ribbon(val x: Float, val y: Float, val dx: Float, val dy: Float, val ph: Float)
-
-val RIBBONS = listOf(
-    Ribbon(0.40f, 0.14f, -0.14f, 0.46f, 0.0f),
-    Ribbon(0.33f, 0.26f, -0.16f, 0.40f, 1.4f),
-    Ribbon(0.27f, 0.42f, -0.12f, 0.36f, 2.3f),
-    Ribbon(0.46f, 0.10f, -0.06f, 0.22f, 3.1f),
-    Ribbon(0.70f, 0.22f, 0.10f, 0.40f, 0.8f),
-    Ribbon(0.74f, 0.40f, 0.12f, 0.34f, 2.7f)
-)
-
-/**
- * One ribbon's points in PICTURE fractions: same formula as the page's
- * drawRibbons(). [boost] is the hair boost (1 idle, up to 2.5 waving).
- */
-fun ribbonPoints(r: Ribbon, tSec: Float, boost: Float, n: Int = 28): List<Pair<Float, Float>> {
-    val len = sqrt(r.dx * r.dx + r.dy * r.dy)
-    val nx = -r.dy / len
-    val ny = r.dx / len
-    return List(n + 1) { i ->
-        val u = i / n.toFloat()
-        val wob = 0.035f * boost * u.pow(0.8f) *
-            (sin(u * 5.5f - tSec * 1.2f + r.ph) + 0.4f * sin(u * 11f - tSec * 2.1f + r.ph * 2f))
-        (r.x + r.dx * u + nx * wob) to (r.y + r.dy * u + ny * wob)
-    }
 }

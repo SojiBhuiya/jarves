@@ -630,9 +630,11 @@ class HomeStateTest {
     // checked here — the composable only renders it. There is no blink
     // and no lip-sync on purpose: the face is a smoke figure, its eyes
     // and lips are faint, so the animation is breathing, sway, glow,
-    // hair warped by travelling waves plus light ribbons, and a
+    // hair warped by travelling waves, the scarf swaying gently, and a
     // speaking glow. 0.2.55: the 8 strands were near-straight bars
-    // (Claude review) — the mesh and ribbons replace them.
+    // (Claude review) — the mesh replaces them. 0.2.56: the ribbons
+    // are gone, the warp is masked to the hair zone, and the scarf
+    // sways gently on its own.
     @Test
     fun `face image breathes in range and its hair mesh moves while the face stays put`() {
         val frame = faceImageFrame(tSec = 0f, talkLevel = 0f)
@@ -648,12 +650,12 @@ class HomeStateTest {
         val faceIdx = (faceRow * (FaceFigure.HAIR_MESH_W + 1) + faceCol) * 2
         assertEquals(faceCol / FaceFigure.HAIR_MESH_W.toFloat() * 740f, verts[faceIdx], 0.001f)
         assertEquals(faceRow / FaceFigure.HAIR_MESH_H.toFloat() * 705f, verts[faceIdx + 1], 0.001f)
-        // A hair vertex far from the face (bottom-left corner) moves over time.
-        val cornerIdx = (FaceFigure.HAIR_MESH_H * (FaceFigure.HAIR_MESH_W + 1)) * 2
+        // A hair vertex in the hair zone (row 10, col 2) moves over time.
+        val hairIdx = (10 * (FaceFigure.HAIR_MESH_W + 1) + 2) * 2
         val later = FloatArray(verts.size)
         hairMeshVertices(1f, 1f, 740f, 705f, later)
-        assertTrue(verts[cornerIdx] != later[cornerIdx])
-        assertTrue(verts[cornerIdx + 1] != later[cornerIdx + 1])
+        assertTrue(verts[hairIdx] != later[hairIdx])
+        assertTrue(verts[hairIdx + 1] != later[hairIdx + 1])
     }
 
     @Test
@@ -688,14 +690,54 @@ class HomeStateTest {
     }
 
     @Test
-    fun `face hair ribbons move over time`() {
-        // Six ribbons, 29 points each (28 segments + 1).
-        assertEquals(6, RIBBONS.size)
-        val first = ribbonPoints(RIBBONS[0], tSec = 0f, boost = 1f)
-        val later = ribbonPoints(RIBBONS[0], tSec = 1f, boost = 1f)
-        assertEquals(29, first.size)
-        assertEquals(29, later.size)
-        assertTrue(first != later)
+    fun `face hair mesh does not ripple the body below the shoulder line`() {
+        // 0.2.56: the 0.2.55 phone test showed the waves rippling the body
+        // like a reflection on water. Below the shoulder line the warp is
+        // masked out — the bottom row (v = 1) never moves at all, even at
+        // full wave boost.
+        val verts = FloatArray((FaceFigure.HAIR_MESH_W + 1) * (FaceFigure.HAIR_MESH_H + 1) * 2)
+        val later = FloatArray(verts.size)
+        hairMeshVertices(0f, 1f, 740f, 705f, verts)
+        hairMeshVertices(2f, 2.5f, 740f, 705f, later)
+        for (col in 0..FaceFigure.HAIR_MESH_W) {
+            val idx = (FaceFigure.HAIR_MESH_H * (FaceFigure.HAIR_MESH_W + 1) + col) * 2
+            assertEquals(col / FaceFigure.HAIR_MESH_W.toFloat() * 740f, verts[idx], 0.001f)
+            assertEquals(705f, verts[idx + 1], 0.001f)
+            assertEquals(verts[idx], later[idx], 0.001f)
+            assertEquals(verts[idx + 1], later[idx + 1], 0.001f)
+        }
+    }
+
+    @Test
+    fun `face scarf sways gently and the hair moves more than the scarf`() {
+        // 0.2.56: the chest scarf (v 0.55–0.92) sways like cloth in a light
+        // breeze — a slow sideways drift, never more than 0.004 of the
+        // width, and no vertical ripple at all. The hair moves further.
+        val dw = 740f
+        val dh = 705f
+        val size = (FaceFigure.HAIR_MESH_W + 1) * (FaceFigure.HAIR_MESH_H + 1) * 2
+        val scarfIdx = (18 * (FaceFigure.HAIR_MESH_W + 1) + 8) * 2
+        val hairIdx = (10 * (FaceFigure.HAIR_MESH_W + 1) + 2) * 2
+        var scarfMaxShift = 0f
+        var hairMaxShift = 0f
+        var scarfFirstX = 0f
+        var scarfLaterX = 0f
+        for (step in 0..12) {
+            val t = step * 0.25f
+            val verts = FloatArray(size)
+            hairMeshVertices(t, 1f, dw, dh, verts)
+            val scarfShift = kotlin.math.abs(verts[scarfIdx] - 8f / 16f * dw)
+            val hairShift = kotlin.math.abs(verts[hairIdx] - 2f / 16f * dw)
+            scarfMaxShift = maxOf(scarfMaxShift, scarfShift)
+            hairMaxShift = maxOf(hairMaxShift, hairShift)
+            // No vertical ripple on the scarf: its y never moves.
+            assertEquals(18f / 24f * dh, verts[scarfIdx + 1], 0.001f)
+            if (step == 0) scarfFirstX = verts[scarfIdx]
+            if (step == 8) scarfLaterX = verts[scarfIdx]
+        }
+        assertTrue(scarfMaxShift <= 0.0045f * dw)
+        assertTrue(scarfFirstX != scarfLaterX) // it does sway
+        assertTrue(hairMaxShift > scarfMaxShift)
     }
 
     @Test
@@ -707,14 +749,16 @@ class HomeStateTest {
             val idx = col * 2
             assertEquals(col / FaceFigure.HAIR_MESH_W.toFloat() * 740f, top[idx], 0.001f)
         }
-        // Speaking boosts the wave: the same vertex moves more with amp 2.
+        // Speaking boosts the wave: the same hair vertex moves more with amp 2.
         val calm = FloatArray(top.size)
         val loud = FloatArray(top.size)
         hairMeshVertices(1f, 1f, 740f, 705f, calm)
         hairMeshVertices(1f, 2f, 740f, 705f, loud)
-        val cornerIdx = (FaceFigure.HAIR_MESH_H * (FaceFigure.HAIR_MESH_W + 1)) * 2
-        val calmShift = kotlin.math.abs(calm[cornerIdx] - 0f * 740f)
-        val loudShift = kotlin.math.abs(loud[cornerIdx] - 0f * 740f)
+        // A hair vertex in the hair zone (row 10, col 2): base x is 92.5.
+        val hairIdx = (10 * (FaceFigure.HAIR_MESH_W + 1) + 2) * 2
+        val calmShift = kotlin.math.abs(calm[hairIdx] - 2f / 16f * 740f)
+        val loudShift = kotlin.math.abs(loud[hairIdx] - 2f / 16f * 740f)
+        assertTrue(calmShift > 0f)
         assertTrue(loudShift > calmShift)
     }
 

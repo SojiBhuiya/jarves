@@ -48,7 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -83,8 +82,6 @@ import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
 import com.sojibhuiya.jarves.ui.theme.JarvesTypography
-import kotlin.math.PI
-import kotlin.math.sin
 
 /**
  * 0.2.47: the new home page, built from the approved mockup.
@@ -1264,9 +1261,11 @@ fun MemoryScreen(
  * gone — the user rejected it and asked for this face back.
  * 0.2.55 (Claude review): the 8 light strands were near-straight bars,
  * so the face is now drawn warped by the travelling-wave mesh
- * (drawBitmapMesh — the face stays put, only the hair moves) plus
- * S-bend light ribbons that follow the hair, the same geometry as the
- * page, so both renderers agree.
+ * (drawBitmapMesh — the face stays put, only the hair moves), the
+ * same geometry as the page, so both renderers agree.
+ * 0.2.56: the ribbons are gone (they read as extra hair lines on the
+ * head), the warp is masked to the hair zone so the body never
+ * ripples, and the chest scarf sways gently on its own.
  */
 @Composable
 private fun FaceImage2d(
@@ -1361,42 +1360,6 @@ private fun FaceImage2d(
                         meshVerts, 0, null, 0, null
                     )
                     nc.restore()
-                }
-            }
-            // Light ribbons over the hair: S-bends, taper, fade, shimmer —
-            // the same geometry as the page (avatar.html: drawRibbons).
-            Canvas(Modifier.fillMaxSize()) {
-                val tSec = clock * 12f
-                val frame = faceImageFrame(tSec, speakBoost, gesture, gestureAnim.value)
-                val cover = maxOf(size.width / faceBitmap.width, size.height / faceBitmap.height)
-                val dw = faceBitmap.width * cover
-                val dh = faceBitmap.height * cover
-                for (ribbon in RIBBONS) {
-                    val pts = ribbonPoints(ribbon, tSec, frame.hairBoost)
-                    val shimmer = 0.55f + 0.45f * sin(tSec * 0.7f + ribbon.ph)
-                    for (i in 0 until pts.size - 1) {
-                        val u = i.toFloat() / (pts.size - 1)
-                        val fade = sin(PI.toFloat() * u) * shimmer
-                        val taper = 1f - u * 0.8f
-                        val ax = size.width / 2 + (pts[i].first - 0.5f) * dw * frame.scale
-                        val ay = size.height / 2 + (pts[i].second - 0.5f) * dh * frame.scale
-                        val bx = size.width / 2 + (pts[i + 1].first - 0.5f) * dw * frame.scale
-                        val by = size.height / 2 + (pts[i + 1].second - 0.5f) * dh * frame.scale
-                        drawLine(
-                            Color(0xFF2F9BE8).copy(alpha = (0.28f * fade).coerceIn(0f, 1f)),
-                            Offset(ax, ay), Offset(bx, by),
-                            strokeWidth = maxOf(1f, 0.016f * size.height * taper),
-                            cap = StrokeCap.Round,
-                            blendMode = BlendMode.Plus
-                        )
-                        drawLine(
-                            Color(0xFF8FE3FF).copy(alpha = (0.7f * fade).coerceIn(0f, 1f)),
-                            Offset(ax, ay), Offset(bx, by),
-                            strokeWidth = maxOf(1f, 0.004f * size.height * taper),
-                            cap = StrokeCap.Round,
-                            blendMode = BlendMode.Plus
-                        )
-                    }
                 }
             }
         } else {
