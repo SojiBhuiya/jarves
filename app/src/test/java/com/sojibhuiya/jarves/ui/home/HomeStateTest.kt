@@ -219,13 +219,98 @@ class HomeStateTest {
         assertTrue(handover.wakeListenerShouldRun())
     }
 
-    // ---- 0.2.48: home navigation (no drawer) -------------------------------
+    // ---- 0.2.49: system modules order (no separate nav box) ----------------
 
     @Test
-    fun `home nav is Home, Plugins, Projects in that order`() {
-        val dests = homeNavDestinations()
-        assertEquals(listOf("home", "plugins", "projects"), dests.map { it.route })
-        assertEquals(listOf("Home", "Plugins", "Projects"), dests.map { it.label })
+    fun `system modules order is Memory, Skills, Projects, Chat, Setting`() {
+        // PROJECTS sits directly below SKILLS in the SYSTEM MODULES box.
+        // Plugins lives inside SKILLS; the 0.2.48 HomeNavSection is gone.
+        assertEquals(
+            listOf("MEMORY", "SKILLS", "PROJECTS", "CHAT", "SETTING"),
+            systemModuleOrder()
+        )
+    }
+
+    // ---- 0.2.49: the 3D avatar voice state ---------------------------------
+
+    @Test
+    fun `speaking wins while response audio is flowing`() {
+        val state = avatarVoiceState(
+            connected = true, connecting = false, wakeState = WakeWordState.AWAKE,
+            nowMillis = 10_000L, lastUserSpeechMillis = 9_500L, lastResponseAudioMillis = 9_900L
+        )
+        assertEquals(AvatarVoiceState.SPEAKING, state)
+    }
+
+    @Test
+    fun `listening while the user is speaking and no reply has come yet`() {
+        val state = avatarVoiceState(
+            connected = true, connecting = false, wakeState = WakeWordState.AWAKE,
+            nowMillis = 10_000L, lastUserSpeechMillis = 9_500L, lastResponseAudioMillis = 0L
+        )
+        assertEquals(AvatarVoiceState.LISTENING, state)
+    }
+
+    @Test
+    fun `thinking after the user stopped and before any reply audio`() {
+        // User stopped 2 s ago, no response audio at all for this turn.
+        val state = avatarVoiceState(
+            connected = true, connecting = false, wakeState = WakeWordState.AWAKE,
+            nowMillis = 10_000L, lastUserSpeechMillis = 8_000L, lastResponseAudioMillis = 0L
+        )
+        assertEquals(AvatarVoiceState.THINKING, state)
+    }
+
+    @Test
+    fun `idle when connected but nobody has spoken yet`() {
+        val state = avatarVoiceState(
+            connected = true, connecting = false, wakeState = WakeWordState.AWAKE,
+            nowMillis = 10_000L, lastUserSpeechMillis = 0L, lastResponseAudioMillis = 0L
+        )
+        assertEquals(AvatarVoiceState.IDLE, state)
+    }
+
+    @Test
+    fun `connecting reads as thinking, and a silenced app reads as idle`() {
+        assertEquals(
+            AvatarVoiceState.THINKING,
+            avatarVoiceState(
+                connected = false, connecting = true, wakeState = WakeWordState.LISTENING,
+                nowMillis = 10_000L, lastUserSpeechMillis = 0L, lastResponseAudioMillis = 0L
+            )
+        )
+        assertEquals(
+            AvatarVoiceState.LISTENING,
+            avatarVoiceState(
+                connected = false, connecting = false, wakeState = WakeWordState.LISTENING,
+                nowMillis = 10_000L, lastUserSpeechMillis = 0L, lastResponseAudioMillis = 0L
+            )
+        )
+        assertEquals(
+            AvatarVoiceState.IDLE,
+            avatarVoiceState(
+                connected = false, connecting = false, wakeState = WakeWordState.SILENCED,
+                nowMillis = 10_000L, lastUserSpeechMillis = 0L, lastResponseAudioMillis = 0L
+            )
+        )
+    }
+
+    @Test
+    fun `voice status text matches Stonic's wording`() {
+        assertEquals("Jarves is speaking", avatarVoiceStatusText(AvatarVoiceState.SPEAKING, WakeWordState.AWAKE))
+        assertEquals("Jarves is thinking", avatarVoiceStatusText(AvatarVoiceState.THINKING, WakeWordState.AWAKE))
+        assertEquals("Listening for “Jarves”…", avatarVoiceStatusText(AvatarVoiceState.LISTENING, WakeWordState.LISTENING))
+        assertEquals("Silent — say “Jarves” to wake", avatarVoiceStatusText(AvatarVoiceState.IDLE, WakeWordState.SILENCED))
+        assertEquals("Tap the avatar to talk", avatarVoiceStatusText(AvatarVoiceState.IDLE, WakeWordState.LISTENING))
+    }
+
+    @Test
+    fun `only wave and nod are gestures, and the panel has two tabs`() {
+        assertTrue(isAvatarGesture("wave"))
+        assertTrue(isAvatarGesture("nod"))
+        assertFalse(isAvatarGesture("dance"))
+        assertFalse(isAvatarGesture(""))
+        assertEquals(listOf(AvatarTab.VISUAL_HUB, AvatarTab.GESTURE), AvatarTab.entries.toList())
     }
 
     // ---- 0.2.48: avatar idle motion ----------------------------------------
@@ -239,6 +324,18 @@ class HomeStateTest {
         assertTrue(AvatarMotion.GLOW_MIN >= 0f && AvatarMotion.GLOW_MAX <= 1f)
         assertTrue(AvatarMotion.SWAY_DEGREES <= 1f)
         assertTrue(AvatarMotion.SWAY_MILLIS >= 3000)
+    }
+
+    // 0.2.49: the Stonic-style panel — the light sweep is slow, the side
+    // glows pulse, and the speaking boost is a real extra glow, not a flash.
+    @Test
+    fun `avatar sweep and side glows are slow and the speak boost stays inside the glow range`() {
+        assertTrue(AvatarMotion.SWEEP_MILLIS >= 6000)
+        assertTrue(AvatarMotion.SIDE_GLOW_MILLIS >= 4000)
+        assertTrue(AvatarMotion.SIDE_GLOW_MAX > AvatarMotion.SIDE_GLOW_MIN)
+        assertTrue(AvatarMotion.SIDE_GLOW_MAX <= 0.25f)
+        assertTrue(AvatarMotion.SPEAK_GLOW_BOOST > 0f)
+        assertTrue(AvatarMotion.GLOW_MAX + AvatarMotion.SPEAK_GLOW_BOOST <= 1f)
     }
 
     // ---- 0.2.48: friendly speech errors -------------------------------------

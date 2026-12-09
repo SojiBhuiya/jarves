@@ -3,9 +3,11 @@ package com.sojibhuiya.jarves.ui.home
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,24 +31,36 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -54,7 +68,6 @@ import com.sojibhuiya.jarves.chat.ChatMessage
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.chat.Project
 import com.sojibhuiya.jarves.ui.components.JarvesBackRow
-import com.sojibhuiya.jarves.ui.components.JarvesNavigation
 import com.sojibhuiya.jarves.ui.components.JarvesCard
 import com.sojibhuiya.jarves.ui.components.JarvesIcon
 import com.sojibhuiya.jarves.ui.components.JarvesIconButton
@@ -68,14 +81,23 @@ import com.sojibhuiya.jarves.ui.theme.JarvesTypography
  * 0.2.47: the new home page, built from the approved mockup.
  *
  * - No title text at the top and no drawer any more (0.2.48: the drawer is
- *   gone — Home itself lists where to go, see the nav section below).
- * - The approved avatar fills the upper space. Tapping it starts / stops the
- *   live voice session, like the old voice orb. If the avatar bytes ever fail
- *   to decode, the old orb is shown instead — a bad asset never blanks Home.
- * - Bottom-left: the SYSTEM MODULES box (MEMORY / SKILLS / CHAT / SETTING).
- * - Bottom-right: the small YOUR WORLD bar — tapping it opens the feed popup.
- * - One status line at the very bottom: it is the only place that says
- *   whether Jarves is listening for its name, silent, or live.
+ *   gone).
+ * - 0.2.49: the avatar is a REAL 3D figure (WebView + Three.js — see
+ *   Avatar3dView), head + shoulders in a framed panel with sci-fi corner
+ *   brackets, like Stonic's Soni. The flat picture stays behind it as a
+ *   poster while the 3D loads, and stays for good if the 3D page or every
+ *   model fails — Home never goes blank. Tapping the panel starts / stops
+ *   the live voice session, like the old voice orb. If the avatar bytes
+ *   ever fail to decode, the old orb is shown instead.
+ * - Under the panel, Stonic-style: a status line ("Jarves is speaking"
+ *   with audio bars, "Jarves is thinking" with a spinner, listening /
+ *   silent), then the Visual Hub / Gesture tabs.
+ * - Bottom-left: the SYSTEM MODULES box (MEMORY / SKILLS / PROJECTS / CHAT /
+ *   SETTING — 0.2.49: PROJECTS sits directly below SKILLS, no separate nav
+ *   box). Bottom-right: the small YOUR WORLD bar — tapping it opens the
+ *   feed popup.
+ * - One status line at the very bottom: the only place that says whether
+ *   Jarves is listening for its name, silent, or live.
  */
 @Composable
 fun JarvesHomeScreen(
@@ -86,11 +108,21 @@ fun JarvesHomeScreen(
     status: String,
     wakeState: WakeWordState,
     wakeListenerAvailable: Boolean,
-    currentRoute: String,
-    onNavigate: (String) -> Unit,
+    // 0.2.49: the 3D avatar — its load state, the WebView controller, the
+    // live voice level (0..1) and the derived voice state for the status
+    // line, plus the Your World items for the Visual Hub tab.
+    avatar3dState: Avatar3dLoadState,
+    avatar3dController: Avatar3dController,
+    onAvatar3dReady: (String) -> Unit,
+    onAvatar3dError: (String) -> Unit,
+    talkLevel: Float,
+    voiceState: AvatarVoiceState,
+    yourWorldItems: List<YourWorldItem>,
+    onGesture: (String) -> Unit,
     onVoiceClick: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenSkills: () -> Unit,
+    onOpenProjects: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenYourWorld: () -> Unit
@@ -136,59 +168,203 @@ fun JarvesHomeScreen(
         ),
         label = "sway"
     )
+    // 0.2.49: Stonic-style life — a slow light sweep travels across the
+    // figure, side glows pulse in opposite phase (the hair shimmer), and
+    // the border glow brightens while Jarves is speaking (connected).
+    val sweep by avatarMotion.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(AvatarMotion.SWEEP_MILLIS),
+            RepeatMode.Restart
+        ),
+        label = "sweep"
+    )
+    val sideGlowLeft by avatarMotion.animateFloat(
+        initialValue = AvatarMotion.SIDE_GLOW_MIN,
+        targetValue = AvatarMotion.SIDE_GLOW_MAX,
+        animationSpec = infiniteRepeatable(
+            tween(AvatarMotion.SIDE_GLOW_MILLIS, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "sideGlowLeft"
+    )
+    val sideGlowRight by avatarMotion.animateFloat(
+        initialValue = AvatarMotion.SIDE_GLOW_MAX,
+        targetValue = AvatarMotion.SIDE_GLOW_MIN,
+        animationSpec = infiniteRepeatable(
+            tween(AvatarMotion.SIDE_GLOW_MILLIS, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "sideGlowRight"
+    )
+    // 0.2.49: the border glow follows the LIVE voice level now, not just
+    // "connected" — it brightens and pulses with the speech, like Stonic's
+    // figure. The level is smoothed here so the glow follows speech instead
+    // of jumping with every audio chunk.
+    val speakBoost by animateFloatAsState(
+        targetValue = talkLevel.coerceIn(0f, 1f),
+        animationSpec = tween(150),
+        label = "speakBoost"
+    )
+    val borderAlpha =
+        (glow + AvatarMotion.SPEAK_GLOW_BOOST * speakBoost).coerceIn(0.15f, 1f)
+    var panelWidthPx by remember { mutableFloatStateOf(0f) }
+
+    // The selected panel tab lives here (Visual Hub / Gesture) — it is
+    // only home-page chrome, so MainActivity does not own it.
+    var avatarTab by remember { mutableStateOf(AvatarTab.VISUAL_HUB) }
 
     Column(Modifier.fillMaxSize()) {
-        // The avatar takes the whole upper space.
+        // The avatar takes the whole upper space, inside a Stonic-style
+        // framed panel: cut corners, a glowing border and sci-fi corner
+        // brackets, like Stonic's character panel — not the plain rounded
+        // card of 0.2.47/0.2.48.
         val avatarBitmap = remember { JarvesAvatarAsset.loadAvatarBitmap() }
         Box(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
-                .graphicsLayer {
+                .clip(StonicPanelShape)
+                .background(Color(0xFF06121C))
+                .border(1.5.dp, JarvesColors.Accent.copy(alpha = borderAlpha), StonicPanelShape)
+                .onSizeChanged { panelWidthPx = it.width.toFloat() },
+            contentAlignment = Alignment.Center
+        ) {
+            // 0.2.49: the 3D figure renders on top of the flat picture.
+            // The picture is the poster: it shows while the 3D loads, and
+            // it stays if the 3D page or every model fails. The WebView is
+            // transparent until the first 3D frame paints, so the poster
+            // shows through meanwhile; once the figure is READY the poster
+            // is removed and the opaque 3D canvas covers the panel.
+            if (avatar3dState != Avatar3dLoadState.FAILED) {
+                Avatar3dView(
+                    controller = avatar3dController,
+                    onReady = onAvatar3dReady,
+                    onError = onAvatar3dError,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            if (avatar3dState != Avatar3dLoadState.READY) {
+                // The poster's own gentle motion (drift + breathing + sway)
+                // lives on the picture only — the 3D figure has its own
+                // life, and a native WebView must not be transformed every
+                // frame. The motion constants are the 0.2.48/0.2.49 ones.
+                val posterMotion = Modifier.graphicsLayer {
                     translationY = driftY
                     scaleX = breathe
                     scaleY = breathe
                     rotationZ = sway
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            if (avatarBitmap != null) {
-                Image(
-                    bitmap = avatarBitmap.asImageBitmap(),
-                    contentDescription = "Jarves — tap to talk",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(20.dp))
-                        .border(
-                            1.dp,
-                            if (wakeState == WakeWordState.LISTENING || wakeState == WakeWordState.SILENCED) {
-                                JarvesColors.Accent.copy(alpha = glow)
-                            } else {
-                                JarvesColors.Border
-                            },
-                            RoundedCornerShape(20.dp)
-                        )
-                        .clickable(onClickLabel = "Talk to Jarves", onClick = onVoiceClick)
-                )
-            } else {
-                // Fallback: the old voice orb, so a bad asset never blanks Home.
-                Box(
-                    Modifier
-                        .size(166.dp)
-                        .background(if (connected) Color(0xFF12465A) else Color(0xFF0D2940), CircleShape)
-                        .clickable(onClick = onVoiceClick),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        if (connected) "◉" else if (connecting) "…" else "◎",
-                        color = Color(0xFF55D9FF),
-                        fontSize = 76.sp
+                }
+                if (avatarBitmap != null) {
+                    Image(
+                        bitmap = avatarBitmap.asImageBitmap(),
+                        contentDescription = "Jarves — tap to talk",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(posterMotion)
                     )
+                } else {
+                    // Fallback: the old voice orb, so a bad asset never blanks Home.
+                    Box(
+                        Modifier
+                            .size(166.dp)
+                            .then(posterMotion)
+                            .background(if (connected) Color(0xFF12465A) else Color(0xFF0D2940), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            if (connected) "◉" else if (connecting) "…" else "◎",
+                            color = Color(0xFF55D9FF),
+                            fontSize = 76.sp
+                        )
+                    }
                 }
             }
+            // Tap anywhere on the panel to talk — one transparent layer,
+            // so it works whether the 3D figure or the flat picture shows.
+            // (The WebView swallows touches, so the panel itself must own
+            // the tap.)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable(onClickLabel = "Talk to Jarves", onClick = onVoiceClick)
+            )
+            // Light sweep: a bright band travelling across the figure.
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .fillMaxHeight()
+                    .fillMaxWidth(0.45f)
+                    .graphicsLayer {
+                        translationX = (sweep * 2f - 1f) * panelWidthPx
+                    }
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                JarvesColors.Accent.copy(alpha = 0.10f + 0.08f * speakBoost),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            // Side glows: left and right shimmer in opposite phase.
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .width(96.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                JarvesColors.Accent.copy(alpha = sideGlowLeft),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .width(96.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                JarvesColors.Accent.copy(alpha = sideGlowRight)
+                            )
+                        )
+                    )
+            )
+            // Sci-fi corner brackets, like Stonic's panel frame.
+            PanelCornerBrackets(Modifier.fillMaxSize())
         }
+        // Status line under the panel, Stonic-style: "Jarves is speaking"
+        // with audio bars, "Jarves is thinking" with a spinner, listening
+        // or silent otherwise. The figure calms back to idle when quiet.
+        AvatarStatusRow(
+            voiceState = voiceState,
+            wakeState = wakeState,
+            talkLevel = talkLevel,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp)
+        )
+        // The two tabs under the panel: Visual Hub and Gesture.
+        AvatarTabsRow(
+            selected = avatarTab,
+            onSelect = { avatarTab = it },
+            yourWorldItems = yourWorldItems,
+            onOpenYourWorld = onOpenYourWorld,
+            onGesture = onGesture,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+        )
         // Bottom row: modules box on the left, Your World bar on the right.
         Row(
             Modifier
@@ -200,6 +376,7 @@ fun JarvesHomeScreen(
             SystemModulesBox(
                 onOpenMemory = onOpenMemory,
                 onOpenSkills = onOpenSkills,
+                onOpenProjects = onOpenProjects,
                 onOpenChat = onOpenChat,
                 onOpenSettings = onOpenSettings,
                 modifier = Modifier.weight(1f)
@@ -209,15 +386,6 @@ fun JarvesHomeScreen(
                 modifier = Modifier.weight(1f)
             )
         }
-        // 0.2.48: the drawer is gone — Home itself lists where to go:
-        // Home, then Plugins below it, then Projects below that.
-        HomeNavSection(
-            currentRoute = currentRoute,
-            onNavigate = onNavigate,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp)
-        )
         // One-line status: the only place that says what Jarves is doing.
         Text(
             text = homeStatusLine(
@@ -237,6 +405,255 @@ fun JarvesHomeScreen(
                 .fillMaxWidth()
                 .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 14.dp)
         )
+    }
+}
+
+/**
+ * 0.2.49: Stonic-style panel — cut corners like Stonic's character panel,
+ * instead of the plain rounded card.
+ */
+private object StonicPanelShape : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density
+    ): Outline {
+        val cut = with(density) { 18.dp.toPx() }
+        val path = Path().apply {
+            moveTo(cut, 0f)
+            lineTo(size.width - cut, 0f)
+            lineTo(size.width, cut)
+            lineTo(size.width, size.height - cut)
+            lineTo(size.width - cut, size.height)
+            lineTo(cut, size.height)
+            lineTo(0f, size.height - cut)
+            lineTo(0f, cut)
+            close()
+        }
+        return Outline.Generic(path)
+    }
+}
+
+/**
+ * 0.2.49: the status line under the avatar panel, Stonic-style.
+ *
+ * - SPEAKING: "Jarves is speaking" + animated audio bars (their height
+ *   follows the live voice level).
+ * - THINKING: "Jarves is thinking" + a spinner.
+ * - LISTENING / IDLE: listening for the name, silent, or tap to talk.
+ * When told to be quiet the speaking indicator stops and the figure calms
+ * back to idle — the state machine makes that automatic (see
+ * avatarVoiceState).
+ */
+@Composable
+private fun AvatarStatusRow(
+    voiceState: AvatarVoiceState,
+    wakeState: WakeWordState,
+    talkLevel: Float,
+    modifier: Modifier = Modifier
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = avatarVoiceStatusText(voiceState, wakeState),
+            color = when (voiceState) {
+                AvatarVoiceState.SPEAKING -> Color(0xFF66D9A8)
+                AvatarVoiceState.THINKING -> JarvesColors.Accent
+                else -> JarvesColors.TextSecondary
+            },
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (voiceState == AvatarVoiceState.SPEAKING) {
+            Spacer(Modifier.width(10.dp))
+            AudioBars(talkLevel = talkLevel)
+        }
+        if (voiceState == AvatarVoiceState.THINKING) {
+            Spacer(Modifier.width(10.dp))
+            CircularProgressIndicator(
+                modifier = Modifier.size(14.dp),
+                color = JarvesColors.Accent,
+                strokeWidth = 2.dp
+            )
+        }
+    }
+}
+
+/** Five bars that dance with the voice level while Jarves speaks. */
+@Composable
+private fun AudioBars(talkLevel: Float, modifier: Modifier = Modifier) {
+    val bars = rememberInfiniteTransition(label = "audioBars")
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom
+    ) {
+        for (i in 0 until 5) {
+            val bounce by bars.animateFloat(
+                initialValue = 0.3f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    tween(280 + i * 70, easing = FastOutSlowInEasing),
+                    RepeatMode.Reverse
+                ),
+                label = "bar$i"
+            )
+            val height = (4 + 12 * bounce * (0.35f + 0.65f * talkLevel.coerceIn(0f, 1f))).dp
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(height)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(JarvesColors.Accent)
+            )
+        }
+    }
+}
+
+/**
+ * 0.2.49: the two tabs under the avatar panel, like Stonic's Visual Hub /
+ * Gesture.
+ *
+ * - Visual Hub shows the three Your World items as compact chips; tapping
+ *   one opens the Your World popup (the feed itself is still demo).
+ * - Gesture has two real buttons: Wave and Nod send a one-shot gesture
+ *   into the 3D scene. They do nothing while the flat picture is showing
+ *   (no figure to move) — the buttons stay, so the layout does not jump.
+ */
+@Composable
+private fun AvatarTabsRow(
+    selected: AvatarTab,
+    onSelect: (AvatarTab) -> Unit,
+    yourWorldItems: List<YourWorldItem>,
+    onOpenYourWorld: () -> Unit,
+    onGesture: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AvatarTabButton(
+                label = "Visual Hub",
+                selected = selected == AvatarTab.VISUAL_HUB,
+                onClick = { onSelect(AvatarTab.VISUAL_HUB) }
+            )
+            AvatarTabButton(
+                label = "Gesture",
+                selected = selected == AvatarTab.GESTURE,
+                onClick = { onSelect(AvatarTab.GESTURE) }
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Box(Modifier.fillMaxWidth().height(38.dp), contentAlignment = Alignment.CenterStart) {
+            when (selected) {
+                AvatarTab.VISUAL_HUB -> Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    yourWorldItems.take(3).forEach { item ->
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(JarvesColors.SurfaceMuted)
+                                .border(1.dp, JarvesColors.Border, RoundedCornerShape(16.dp))
+                                .clickable(onClickLabel = "Open Your World", onClick = onOpenYourWorld)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = item.title,
+                                color = JarvesColors.TextSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                AvatarTab.GESTURE -> Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GestureButton(label = "Wave", onClick = { onGesture("wave") })
+                    GestureButton(label = "Nod", onClick = { onGesture("nod") })
+                    Text(
+                        text = "Tap to make the avatar move",
+                        color = JarvesColors.TextMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvatarTabButton(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) JarvesColors.ButtonPrimary else JarvesColors.Surface)
+            .border(
+                1.dp,
+                if (selected) JarvesColors.Accent else JarvesColors.Border,
+                RoundedCornerShape(16.dp)
+            )
+            .clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) JarvesColors.TextPrimary else JarvesColors.TextSecondary,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun GestureButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(JarvesColors.ButtonPrimary)
+            .border(1.dp, JarvesColors.ButtonPrimaryBorder, RoundedCornerShape(16.dp))
+            .clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = label,
+            color = JarvesColors.TextPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+/** Sci-fi corner brackets for the avatar panel, like Stonic's frame. */
+@Composable
+private fun PanelCornerBrackets(modifier: Modifier = Modifier) {
+    val color = JarvesColors.Accent
+    Canvas(modifier.padding(6.dp)) {
+        val arm = 22.dp.toPx()
+        val sw = 2.dp.toPx()
+        val w = size.width
+        val h = size.height
+        // Top-left.
+        drawLine(color, Offset(0f, arm), Offset(0f, 0f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(0f, 0f), Offset(arm, 0f), strokeWidth = sw, cap = StrokeCap.Round)
+        // Top-right.
+        drawLine(color, Offset(w - arm, 0f), Offset(w, 0f), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(w, 0f), Offset(w, arm), strokeWidth = sw, cap = StrokeCap.Round)
+        // Bottom-left.
+        drawLine(color, Offset(0f, h - arm), Offset(0f, h), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(0f, h), Offset(arm, h), strokeWidth = sw, cap = StrokeCap.Round)
+        // Bottom-right.
+        drawLine(color, Offset(w - arm, h), Offset(w, h), strokeWidth = sw, cap = StrokeCap.Round)
+        drawLine(color, Offset(w, h), Offset(w, h - arm), strokeWidth = sw, cap = StrokeCap.Round)
     }
 }
 
@@ -261,60 +678,11 @@ fun homeStatusLine(
     else -> "Tap the avatar to talk"
 }
 
-/**
- * 0.2.48: Home's own navigation — the drawer is gone. Home is the current
- * page; Plugins and Projects below it open those screens. The rows come
- * from [homeNavDestinations] so the list is the same everywhere.
- */
-@Composable
-private fun HomeNavSection(
-    currentRoute: String,
-    onNavigate: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier
-            .clip(RoundedCornerShape(JarvesDimens.CardRadius))
-            .background(JarvesColors.Surface)
-            .border(1.dp, JarvesColors.Border, RoundedCornerShape(JarvesDimens.CardRadius))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        homeNavDestinations().forEach { dest ->
-            val selected = currentRoute == dest.route
-            val icon = when (dest.route) {
-                JarvesNavigation.PLUGINS -> JarvesIcons.Puzzle
-                JarvesNavigation.PROJECTS -> JarvesIcons.Folder
-                else -> JarvesIcons.Bot
-            }
-            val tint = if (selected) JarvesColors.Accent else JarvesColors.TextSecondary
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
-                    .clickable(onClickLabel = dest.label, onClick = { onNavigate(dest.route) })
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                JarvesIcon(icon, contentDescription = null, tint = tint, size = 16.dp)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = dest.label,
-                    color = tint,
-                    fontSize = 13.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
 @Composable
 private fun SystemModulesBox(
     onOpenMemory: () -> Unit,
     onOpenSkills: () -> Unit,
+    onOpenProjects: () -> Unit,
     onOpenChat: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -332,30 +700,43 @@ private fun SystemModulesBox(
             style = JarvesTypography.SectionHeader,
             modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
         )
-        ModuleRow(
-            icon = JarvesIcons.History,
-            label = "MEMORY",
-            tint = Color(0xFF55D9FF),
-            onClick = onOpenMemory
-        )
-        ModuleRow(
-            icon = JarvesIcons.Puzzle,
-            label = "SKILLS",
-            tint = Color(0xFF66D9A8),
-            onClick = onOpenSkills
-        )
-        ModuleRow(
-            icon = JarvesIcons.MessageCircle,
-            label = "CHAT",
-            tint = JarvesColors.Accent,
-            onClick = onOpenChat
-        )
-        ModuleRow(
-            icon = JarvesIcons.Settings,
-            label = "SETTING",
-            tint = Color(0xFFB39DDB),
-            onClick = onOpenSettings
-        )
+        // 0.2.49: PROJECTS sits directly below SKILLS — the order is
+        // MEMORY, SKILLS, PROJECTS, CHAT, SETTING (see systemModuleOrder).
+        // Plugins lives inside SKILLS; there is no separate nav box.
+        systemModuleOrder().forEach { label ->
+            when (label) {
+                "MEMORY" -> ModuleRow(
+                    icon = JarvesIcons.History,
+                    label = "MEMORY",
+                    tint = Color(0xFF55D9FF),
+                    onClick = onOpenMemory
+                )
+                "SKILLS" -> ModuleRow(
+                    icon = JarvesIcons.Puzzle,
+                    label = "SKILLS",
+                    tint = Color(0xFF66D9A8),
+                    onClick = onOpenSkills
+                )
+                "PROJECTS" -> ModuleRow(
+                    icon = JarvesIcons.Folder,
+                    label = "PROJECTS",
+                    tint = Color(0xFFFFB74D),
+                    onClick = onOpenProjects
+                )
+                "CHAT" -> ModuleRow(
+                    icon = JarvesIcons.MessageCircle,
+                    label = "CHAT",
+                    tint = JarvesColors.Accent,
+                    onClick = onOpenChat
+                )
+                "SETTING" -> ModuleRow(
+                    icon = JarvesIcons.Settings,
+                    label = "SETTING",
+                    tint = Color(0xFFB39DDB),
+                    onClick = onOpenSettings
+                )
+            }
+        }
     }
 }
 

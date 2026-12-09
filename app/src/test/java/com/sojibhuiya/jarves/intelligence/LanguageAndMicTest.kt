@@ -96,10 +96,25 @@ class LanguageAndMicTest {
     // ---- mic sensitivity -------------------------------------------------------------
 
     @Test
-    fun lowIsTheDefaultAndSendsTheDocumentedConservativeValues() {
-        assertEquals(MicSensitivity.LOW, MicSensitivity.DEFAULT)
+    fun balancedIsTheDefaultAndEndsTurnsEagerly() {
+        // 0.2.49: the default changed from LOW to BALANCED — the 0.2.48 phone
+        // report showed turns closing slowly. Start detection stays LOW (no
+        // accidental turns from nearby voices) but the turn ends eagerly
+        // (END_HIGH, 500 ms silence) so the reply starts sooner.
+        assertEquals(MicSensitivity.BALANCED, MicSensitivity.DEFAULT)
 
         val config = (setup(VoiceSearchMode.AUTO)[RealtimeKey] as Map<*, *>)
+        val vad = config["automaticActivityDetection"] as Map<*, *>
+        assertEquals(false, vad["disabled"])
+        assertEquals("START_SENSITIVITY_LOW", vad["startOfSpeechSensitivity"])
+        assertEquals("END_SENSITIVITY_HIGH", vad["endOfSpeechSensitivity"])
+        assertEquals(100, (vad["prefixPaddingMs"] as Number).toInt())
+        assertEquals("500–800 ms is the documented useful range", 500, (vad["silenceDurationMs"] as Number).toInt())
+    }
+
+    @Test
+    fun lowStillSendsTheDocumentedConservativeValues() {
+        val config = (setup(VoiceSearchMode.AUTO, MicSensitivity.LOW)[RealtimeKey] as Map<*, *>)
         val vad = config["automaticActivityDetection"] as Map<*, *>
         assertEquals(false, vad["disabled"])
         assertEquals("START_SENSITIVITY_LOW", vad["startOfSpeechSensitivity"])
@@ -171,14 +186,14 @@ class LanguageAndMicTest {
     }
 
     @Test
-    fun theMicChoiceSurvivesARestartAndFallsBackToLow() {
+    fun theMicChoiceSurvivesARestartAndFallsBackToBalanced() {
         val store = InMemoryMicSensitivityStore()
-        assertEquals(MicSensitivity.LOW, MicSensitivitySettings(store).current())
+        assertEquals(MicSensitivity.BALANCED, MicSensitivitySettings(store).current())
 
         MicSensitivitySettings(store).save(MicSensitivity.HIGH)
         assertEquals(MicSensitivity.HIGH, MicSensitivitySettings(store).current())
 
-        assertEquals(MicSensitivity.LOW, MicSensitivitySettings(InMemoryMicSensitivityStore("junk")).current())
+        assertEquals(MicSensitivity.BALANCED, MicSensitivitySettings(InMemoryMicSensitivityStore("junk")).current())
         assertEquals(MicSensitivity.NORMAL, MicSensitivitySettings(InMemoryMicSensitivityStore("normal")).current())
     }
 

@@ -32,6 +32,19 @@ enum class MicSensitivity(
         detail = "কম সংবেদনশীল — পাশের শব্দ বা দূরের কণ্ঠে সহজে সাড়া দেবে না"
     ),
 
+    /**
+     * 0.2.49: quicker turn-taking. Start detection stays LOW (few accidental
+     * turns from nearby voices — the 0.2.7 problem), but the turn ends
+     * eagerly once real speech stops (END_HIGH, 500 ms of silence — the
+     * documented 500–800 ms band). This is the default because the 0.2.48
+     * phone report showed turns closing slowly: with LOW the server waits
+     * longer after the user stops speaking before it starts answering.
+     */
+    BALANCED(
+        label = "Balanced",
+        detail = "ভারসাম্য — পাশের শব্দে সাড়া দেবে না, তবে কথা শেষ হলে তাড়াতাড়ি উত্তর দেবে"
+    ),
+
     /** Exactly the server defaults (no `realtimeInputConfig` sent at all). */
     NORMAL(
         label = "Normal",
@@ -59,6 +72,15 @@ enum class MicSensitivity(
                 "silenceDurationMs" to 800
             )
         )
+        BALANCED -> linkedMapOf(
+            "automaticActivityDetection" to linkedMapOf<String, Any?>(
+                "disabled" to false,
+                "startOfSpeechSensitivity" to START_LOW,
+                "endOfSpeechSensitivity" to END_HIGH,
+                "prefixPaddingMs" to 100,
+                "silenceDurationMs" to 500
+            )
+        )
         HIGH -> linkedMapOf(
             "automaticActivityDetection" to linkedMapOf<String, Any?>(
                 "disabled" to false,
@@ -71,8 +93,8 @@ enum class MicSensitivity(
     }
 
     companion object {
-        /** Conservative by default: the user hears random answers from noise far more often than lag. */
-        val DEFAULT: MicSensitivity = LOW
+        /** 0.2.49: BALANCED by default — turns end quickly, but nearby voices still do not start one. */
+        val DEFAULT: MicSensitivity = BALANCED
 
         const val START_LOW = "START_SENSITIVITY_LOW"
         const val START_HIGH = "START_SENSITIVITY_HIGH"

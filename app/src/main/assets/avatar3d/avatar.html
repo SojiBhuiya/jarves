@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Jarves 3D Avatar</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: transparent;
+  }
+  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+/*
+ * 0.2.49: Jarves' real 3D avatar, built to match the Stonic reel frame by
+ * frame (see MEMORY.md, 2026-12-09 15:40):
+ *
+ * - A glowing holographic female figure, head + shoulders, in a framed panel.
+ * - IDLE: hair flows continuously like glowing smoke/light, slow breathing,
+ *   head tilts very slightly, glow pulses softly. It never stands still.
+ * - SPEAKING: the figure's glow brightens and pulses with the voice
+ *   (Kotlin feeds the live audio level through __jarvesSetTalkLevel).
+ * - THINKING / QUIET are shown by the app's status line under the panel
+ *   (spinner / calm idle); the figure itself just calms back to idle.
+ *
+ * Honest limits of this first 3D version:
+ * - The model is a ready-made low-poly woman, not Stonic's Soni herself.
+ * - The hair that flows is a set of procedural glowing strands added around
+ *   the model's own hair — the model's hair mesh has no strand bones, so
+ *   the flow is light, not simulated hair physics.
+ * - There is no phoneme lip-sync. Talking moves the mouth only when the
+ *   loaded model has a mouth morph (Ready Player Me does); otherwise the
+ *   head bobs and the glow pulses with the voice level.
+ */
+
+// ---------------------------------------------------------------- models
+
+// Tried in order. The first is a realistic modern woman (Ready Player Me
+// demo avatar, free to use, with ARKit + Oculus Visemes morph targets for
+// mouth movement); the second is a verified low-poly young woman with a
+// real Idle animation clip (polyfork, free, no signup). If both fail, the
+// app falls back to the flat picture — Home never goes blank.
+const MODELS = [
+  {
+    label: 'rpm',
+    url: 'https://models.readyplayer.me/62f56aaf3e172e00545c2502.glb' +
+      '?morphTargets=ARKit,Oculus%20Visemes&textureAtlas=1024'
+  },
+  {
+    label: 'jogger',
+    url: 'https://polyfork.dev/cdn/riverside-jogger-base.glb'
+  }
+];
+const LOAD_TIMEOUT_MS = 12000;
+const PANEL_BG = 0x06121c;
+
+// ---------------------------------------------------------------- bridge
+
+function reportReady(modelLabel) {
+  try {
+    if (window.JarvesAvatar && window.JarvesAvatar.onReady) {
+      window.JarvesAvatar.onReady(modelLabel);
+    }
+  } catch (e) { /* the native side may be gone; the avatar still renders */ }
+}
+
+function reportError(message) {
+  try {
+    if (window.JarvesAvatar && window.JarvesAvatar.onError) {
+      window.JarvesAvatar.onError(String(message));
+    }
+  } catch (e) { /* nothing else to do */ }
+}
+
+// ---------------------------------------------------------------- renderer
+
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({
+    canvas: document.getElementById('scene'),
+    antialias: true,
+    alpha: true
+  });
+} catch (e) {
+  reportError('WebGL is not available on this device');
+  throw e;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.15;
+
+const scene = new THREE.Scene();
+scene.background = null;
+
+const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
+
+// Lights: dim blue ambient, a soft key light, a cyan glow light in front
+// (its intensity follows the voice — the figure brightens while speaking),
+// and a cool rim light from behind for the hologram edge.
+scene.add(new THREE.AmbientLight(0x8fb8d8, 0.55));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.1);
+keyLight.position.set(0.6, 1.4, 1.6);
+scene.add(keyLight);
+const glowLight = new THREE.PointLight(0x55d9ff, 1.4, 6, 1.2);
+glowLight.position.set(0, 0.4, 1.1);
+scene.add(glowLight);
+const rimLight = new THREE.DirectionalLight(0x55d9ff, 0.9);
+rimLight.position.set(-0.8, 0.9, -1.2);
+scene.add(rimLight);
+
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  if (w === 0 || h === 0) return;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------------------------------------------------------------- state
+
+let model = null;        // the loaded figure (THREE.Group)
+let mixer = null;        // plays the Idle clip when the model has one
+let headBone = null, neckBone = null, spineBone = null;
+let rightShoulder = null, rightForeArm = null;
+let mouthMeshes = [];    // { mesh, mouthOpen, jawOpen } for talking
+let hairStrands = [];    // { mesh, base, phase, baseOpacity }
+let halo = null;         // soft glow sprite behind the head
+let targetTalkLevel = 0; // set from Kotlin, 0..1
+let talkLevel = 0;       // smoothed, per frame
+let activeGesture = null; // { type, startMs }
+let readyReported = false;
+const clock = new THREE.Clock();
+
+// Called from Kotlin ~10x a second while Jarves is speaking: the live
+// audio level (0 = silent, 1 = loud). Drives the glow, the mouth and the
+// head bob. When Jarves is quiet the level is 0 and the figure is idle.
+window.__jarvesSetTalkLevel = function (v) {
+  const n = Number(v);
+  targetTalkLevel = isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+};
+
+// Called from Kotlin when the user taps Wave / Nod under the panel.
+window.__jarvesGesture = function (name) {
+  if (name !== 'wave' && name !== 'nod') return;
+  activeGesture = { type: name, startMs: performance.now() };
+};
+
+// ---------------------------------------------------------------- hair
+
+// A soft vertical gradient (opaque at the top, fading to nothing at the
+// tip) painted on a canvas, used as the strands' alpha map.
+function makeStrandTexture() {
+  const c = document.createElement('canvas');
+  c.width = 4; c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.7, 'rgba(255,255,255,0.55)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 4, 64);
+  const tex = new THREE.CanvasTexture(c);
+  return tex;
+}
+
+// A radial glow for the halo sprite behind the head.
+function makeHaloTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  grad.addColorStop(0, 'rgba(120,220,255,0.85)');
+  grad.addColorStop(0.4, 'rgba(85,180,255,0.28)');
+  grad.addColorStop(1, 'rgba(85,180,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+
+// Glowing hair strands, like light/smoke: thin ribbons hanging from the
+// head, swaying all the time. They are parented to the head bone, so they
+// follow the head, and their tips drift with sine waves — the hair never
+// stands still. The model's own hair mesh stays underneath for the mass.
+function addHairStrands(head, strandTexture) {
+  const COUNT = 12;
+  const LENGTH = 0.55;
+  for (let i = 0; i < COUNT; i++) {
+    const angle = (-120 + (240 * i) / (COUNT - 1)) * Math.PI / 180;
+    const geo = new THREE.PlaneGeometry(0.028, LENGTH, 1, 12);
+    geo.translate(0, -LENGTH / 2, 0); // top of the ribbon at the attach point
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x66d9ff,
+      map: strandTexture,
+      transparent: true,
+      opacity: 0.4,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const strand = new THREE.Mesh(geo, mat);
+    // Around the back of the head (the head faces +Z; hair is at -Z).
+    strand.position.set(Math.sin(angle) * 0.095, 0.07, -Math.cos(angle) * 0.095);
+    strand.rotation.y = angle;
+    head.add(strand);
+    hairStrands.push({
+      mesh: strand,
+      base: strand.geometry.attributes.position.array.slice(),
+      phase: i * 0.9,
+      baseOpacity: 0.32 + (i % 3) * 0.09
+    });
+  }
+}
+
+function animateHairStrands(t) {
+  for (const s of hairStrands) {
+    const pos = s.mesh.geometry.attributes.position;
+    const base = s.base;
+    // Rows run down the ribbon (12 segments -> 13 rows, 2 verts each).
+    for (let r = 0; r <= 12; r++) {
+      const k = r / 12; // 0 at the top (attached), 1 at the tip
+      const swayX = Math.sin(t * 1.4 + s.phase + r * 0.55) * 0.035 * k;
+      const swayZ = Math.cos(t * 1.1 + s.phase * 1.7 + r * 0.45) * 0.02 * k;
+      for (let v = 0; v < 2; v++) {
+        const idx = (r * 2 + v) * 3;
+        pos.array[idx] = base[idx] + swayX;
+        pos.array[idx + 1] = base[idx + 1];
+        pos.array[idx + 2] = base[idx + 2] + swayZ;
+      }
+    }
+    pos.needsUpdate = true;
+    // Shimmer: each strand breathes in brightness, and all of them glow
+    // brighter while Jarves speaks.
+    s.mesh.material.opacity = s.baseOpacity *
+      (0.85 + 0.15 * Math.sin(t * 2 + s.phase)) + talkLevel * 0.25;
+  }
+}
+
+// ---------------------------------------------------------------- load
+
+function findBone(root, name) {
+  let found = null;
+  root.traverse(function (o) { if (!found && o.name === name) found = o; });
+  return found;
+}
+
+// Frame head + shoulders: the panel shows the figure from the top of the
+// head to mid-chest, like Stonic's panel — the rest of the body is out of
+// frame below the panel.
+function frameHeadAndShoulders(root) {
+  const box = new THREE.Box3().setFromObject(root);
+  const center = box.getCenter(new THREE.Vector3());
+  root.position.x -= center.x;
+  root.position.z -= center.z;
+  const headTop = box.max.y;
+  const regionHeight = 0.62; // head + shoulders, in metres
+  const targetY = headTop - regionHeight / 2;
+  const dist = (regionHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12;
+  camera.position.set(0, targetY + 0.02, dist);
+  camera.lookAt(0, targetY, 0);
+  camera.updateProjectionMatrix();
+  return headTop;
+}
+
+function hidePropNodes(root) {
+  // The polyfork Athena carries a spear, a shield and a helmet; a home
+  // avatar should not hold weapons. Hide any such attach/prop nodes when
+  // they exist — harmless for models that have none.
+  root.traverse(function (o) {
+    const n = (o.name || '').toLowerCase();
+    if (n.indexOf('spear') !== -1 || n.indexOf('shield') !== -1 ||
+        n.indexOf('helmet') !== -1) {
+      o.visible = false;
+    }
+  });
+}
+
+function collectMouthMeshes(root) {
+  mouthMeshes = [];
+  root.traverse(function (o) {
+    if (o.isMesh && o.morphTargetDictionary) {
+      const d = o.morphTargetDictionary;
+      const mouthOpen = ('mouthOpen' in d) ? d.mouthOpen : -1;
+      const jawOpen = ('jawOpen' in d) ? d.jawOpen : -1;
+      if (mouthOpen >= 0 || jawOpen >= 0) {
+        mouthMeshes.push({ mesh: o, mouthOpen: mouthOpen, jawOpen: jawOpen });
+      }
+    }
+  });
+}
+
+function onModelLoaded(gltf, label) {
+  model = gltf.scene;
+  hidePropNodes(model);
+  scene.add(model);
+
+  headBone = findBone(model, 'Head');
+  neckBone = findBone(model, 'Neck');
+  spineBone = findBone(model, 'Spine') || findBone(model, 'Spine1');
+  rightShoulder = findBone(model, 'RightShoulder');
+  rightForeArm = findBone(model, 'RightForeArm');
+  collectMouthMeshes(model);
+
+  // The Idle clip is the model's own breathing / sway. Ready Player Me
+  // models have no clips, so they breathe procedurally instead (below).
+  if (gltf.animations && gltf.animations.length > 0) {
+    const idle = THREE.AnimationClip.findByName(gltf.animations, 'Idle') ||
+      gltf.animations[0];
+    mixer = new THREE.AnimationMixer(model);
+    mixer.clipAction(idle).play();
+  }
+
+  const headTop = frameHeadAndShoulders(model);
+
+  // Halo: a soft glow behind the head, pulsing with the idle glow and
+  // brightening while Jarves speaks.
+  if (headBone) {
+    halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: makeHaloTexture(),
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    }));
+    halo.scale.set(0.95, 0.95, 1);
+    halo.position.set(0, headTop - 0.18, -0.3);
+    scene.add(halo);
+    addHairStrands(headBone, makeStrandTexture());
+  }
+
+  // From here the canvas is opaque panel-dark, so it covers the flat
+  // picture poster the app shows behind the WebView while loading.
+  scene.background = new THREE.Color(PANEL_BG);
+  resize();
+  if (!readyReported) {
+    readyReported = true;
+    reportReady(label);
+  }
+}
+
+function tryLoadModel(index) {
+  if (index >= MODELS.length) {
+    reportError('All avatar models failed to load');
+    return;
+  }
+  const entry = MODELS[index];
+  let settled = false;
+  const timer = setTimeout(function () {
+    if (settled) return;
+    settled = true;
+    tryLoadModel(index + 1);
+  }, LOAD_TIMEOUT_MS);
+  new GLTFLoader().load(
+    entry.url,
+    function (gltf) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        onModelLoaded(gltf, entry.label);
+      } catch (e) {
+        reportError('Avatar failed to start: ' + (e && e.message ? e.message : e));
+      }
+    },
+    undefined,
+    function () {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      tryLoadModel(index + 1);
+    }
+  );
+}
+
+window.addEventListener('error', function (e) {
+  if (!readyReported) reportError(e && e.message ? e.message : 'Avatar page error');
+});
+
+tryLoadModel(0);
+
+// ---------------------------------------------------------------- loop
+
+// Smooth in/out envelope for one-shot gestures.
+function gestureEnvelope(progress, fadeIn, fadeOut) {
+  if (progress < 0 || progress > 1) return 0;
+  const inn = Math.min(1, progress / fadeIn);
+  const out = Math.min(1, (1 - progress) / fadeOut);
+  return Math.min(inn, out);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  // Smooth the voice level so the glow and mouth follow speech instead of
+  // jumping with every audio chunk.
+  talkLevel += (targetTalkLevel - talkLevel) * 0.25;
+
+  if (mixer) mixer.update(dt);
+
+  // Idle — breathing, head tilt, glow pulse. The Idle clip already
+  // breathes when the model has one; the procedural parts below are the
+  // slow head drift and the glow, which the clip does not do.
+  if (headBone) {
+    // Serene and slightly downcast, like Stonic's Soni: the head rests
+    // tilted a little down, drifting slowly side to side.
+    let pitch = 0.12 + Math.sin(t * 0.35) * 0.02;
+    let yaw = Math.sin(t * 0.22) * 0.10;
+    let roll = Math.sin(t * 0.30) * 0.015;
+    // Speaking: the head bobs gently with the voice.
+    if (talkLevel > 0.02) {
+      pitch += talkLevel * 0.06 * (0.5 + 0.5 * Math.sin(t * 9));
+      yaw += talkLevel * 0.03 * Math.sin(t * 7.3);
+    }
+    // Gestures override the head after the clip, for their duration.
+    if (activeGesture && activeGesture.type === 'nod') {
+      const p = (performance.now() - activeGesture.startMs) / 1200;
+      if (p >= 1) { activeGesture = null; }
+      else { pitch += 0.18 * Math.sin(p * Math.PI * 3) * gestureEnvelope(p, 0.15, 0.25); }
+    }
+    headBone.rotation.set(pitch, yaw, roll);
+  }
+  if (spineBone && !mixer) {
+    // No Idle clip (Ready Player Me): breathe procedurally — the chest
+    // rises and falls slowly, so the figure never stands still.
+    spineBone.rotation.x = Math.sin(t * (Math.PI * 2 / 4.5)) * 0.03;
+  }
+  if (activeGesture && activeGesture.type === 'wave') {
+    const p = (performance.now() - activeGesture.startMs) / 1800;
+    if (p >= 1) { activeGesture = null; }
+    else {
+      const env = gestureEnvelope(p, 0.2, 0.3);
+      if (rightShoulder) rightShoulder.rotation.z = -1.8 * env;
+      if (rightForeArm) rightForeArm.rotation.z = Math.sin(p * Math.PI * 6) * 0.45 * env;
+    }
+  }
+
+  // The mouth: when the model has a mouth/jaw morph (Ready Player Me with
+  // ARKit/Oculus Visemes), open it with the voice level, fluttering a
+  // little so it reads as speech rather than a held-open mouth.
+  if (mouthMeshes.length > 0) {
+    const open = talkLevel * (0.7 + 0.3 * Math.sin(t * 11));
+    for (const m of mouthMeshes) {
+      if (m.mouthOpen >= 0) m.mesh.morphTargetInfluences[m.mouthOpen] = open;
+      if (m.jawOpen >= 0) m.mesh.morphTargetInfluences[m.jawOpen] = open * 0.7;
+    }
+  }
+
+  animateHairStrands(t);
+
+  // The glow: soft pulse at idle, bright while speaking. The light in
+  // front of the figure and the halo behind the head both follow it.
+  const glowPulse = 0.5 + 0.5 * Math.sin(t * (Math.PI * 2 / 4));
+  glowLight.intensity = 1.2 + glowPulse * 0.5 + talkLevel * 2.5;
+  if (halo) {
+    halo.material.opacity = 0.22 + glowPulse * 0.08 + talkLevel * 0.35;
+    const s = 0.9 + glowPulse * 0.05 + talkLevel * 0.15;
+    halo.scale.set(s, s, 1);
+  }
+
+  renderer.render(scene, camera);
+}
+animate();
+</script>
+</body>
+</html>

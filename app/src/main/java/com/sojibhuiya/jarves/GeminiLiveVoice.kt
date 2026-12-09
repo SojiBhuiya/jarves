@@ -417,6 +417,23 @@ internal class GeminiLiveVoice(
     @Volatile private var newerQuestionSinceToolCall = false
     @Volatile private var firstAudioAfterToolCallMarked = false
     @Volatile private var awaitingFirstAudioForResult = false
+    /** 0.2.49: voice-latency marks — when the last user speech ended and when the first response audio arrived. */
+    @Volatile private var lastUserSpeechMillis = 0L
+    @Volatile private var lastResponseAudioDelayMillis: Long? = null
+    @Volatile private var firstAudioOutMillis: Long? = null
+    /** 0.2.49: when the last response-audio chunk was played (drives the avatar's speaking state). */
+    @Volatile private var lastResponseAudioMillis = 0L
+    /** 0.2.49: smoothed loudness of the response audio, 0..1 (drives the avatar's glow and mouth). */
+    @Volatile private var lastPlaybackRms = 0f
+
+    /**
+     * 0.2.49: the avatar's voice state is computed from these three numbers
+     * (see ui.home.avatarVoiceState): when the user last spoke, when the
+     * last response audio played, and how loud it is right now.
+     */
+    fun lastUserSpeechMillis(): Long = lastUserSpeechMillis
+    fun lastResponseAudioMillis(): Long = lastResponseAudioMillis
+    fun playbackLevel(): Float = lastPlaybackRms
     @Volatile private var currentResultCallId: String = ""
     @Volatile private var lastResultReminder: String = "none"
     /** callId -> the order the question was asked, so two results keep the user's order (task C4). */
@@ -606,6 +623,11 @@ internal class GeminiLiveVoice(
         newerQuestionSinceToolCall = false
         firstAudioAfterToolCallMarked = false
         awaitingFirstAudioForResult = false
+        lastUserSpeechMillis = 0L
+        lastResponseAudioDelayMillis = null
+        firstAudioOutMillis = null
+        lastResponseAudioMillis = 0L
+        lastPlaybackRms = 0f
         currentResultCallId = ""
         lastResultReminder = "none"
         searchOrder.clear()
@@ -912,6 +934,11 @@ internal class GeminiLiveVoice(
                                 // said belongs to the previous one and is flushed as its own message.
                                 flushAssistantTurn()
                                 turnUserSpeech.append(' ').append(chunk)
+                                // 0.2.49: voice latency — the last chunk of user
+                                // speech is the reference the reply delay is
+                                // measured from; a new turn clears the old one.
+                                lastUserSpeechMillis = now()
+                                lastResponseAudioDelayMillis = null
                                 onTranscript(chunk, false)
                                 // The user is now talking about something else while a search is
                                 // still running: the result that arrives later must name its own
@@ -947,6 +974,20 @@ internal class GeminiLiveVoice(
                                 modelGenerating = true
                                 searchTurnGuard.onModelSpoke()
                                 injectionLedger.onModelSpoke(System.currentTimeMillis())
+                                // 0.2.49: voice latency — how long the reply
+                                // took to start after the user stopped speaking,
+                                // and how long after session start the first
+                                // audio came out. Both land in the diagnostics
+                                // (Settings → Advanced → Diagnostics), so the
+                                // phone test can show numbers instead of guesses.
+                                if (firstAudioOutMillis == null) {
+                                    firstAudioOutMillis = now()
+                                    searchTimeline.mark(now(), "first audio out ${now() - sessionTimeline.sessionStartMillis}ms after session start")
+                                }
+                                if (lastUserSpeechMillis > 0L && lastResponseAudioDelayMillis == null) {
+                                    lastResponseAudioDelayMillis = now() - lastUserSpeechMillis
+                                    searchTimeline.mark(now(), "first response audio ${lastResponseAudioDelayMillis}ms after user speech")
+                                }
                                 // Task B evidence: did the model speak *before* the result came, or
                                 // only alongside it? This mark is what the phone report needs.
                                 if (!firstAudioAfterToolCallMarked && toolCallCount > 0) {
@@ -1195,6 +1236,20 @@ internal class GeminiLiveVoice(
         }
     }
 
+    /**
+     * 0.2.49: how long the reply took to start — the 0.2.48 phone test asked
+     * for numbers, not guesses. "n/a" when no user speech or no response
+     * audio has been seen yet in this session.
+     */
+    private fun voiceLatencyLine(): String {
+        val response = lastResponseAudioDelayMillis?.let { "${it}ms" } ?: "n/a"
+        val firstOut = if (firstAudioOutMillis != null && sessionTimeline.sessionStartMillis > 0L) {
+            "${firstAudioOutMillis!! - sessionTimeline.sessionStartMillis}ms"
+        } else "n/a"
+        return "Voice latency: first response audio after user speech: $response | " +
+            "first audio out after session start: $firstOut"
+    }
+
     private fun diagnosticSummary(): String {
         val chunks = audioChunksSent.get()
         val bytes = audioBytesSent.get()
@@ -1217,6 +1272,7 @@ internal class GeminiLiveVoice(
             "Last query: $lastToolQuery | Last search: $lastSearchOutcome | " +
             "Last search model: $lastSearchModel | ${searchBackend?.describe() ?: "Search models: none"} | " +
             "Mic sensitivity: ${micSensitivity.label} | Audio effects: ${audioEffectsSummary()} | " +
+            voiceLatencyLine() + " | " +
             "build: $FIX_TAG (${BuildConfig.VERSION_CODE})" + "\n" + lastAutoTrace +
             "\nSearch timeline: " + searchTimeline.text() +
             "\nPending results: " + (pendingResults.questions().ifEmpty { listOf("none") }.joinToString(" | ")) +
@@ -2124,12 +2180,45 @@ internal class GeminiLiveVoice(
         ).toString()
     }
 
+    /**
+     * 0.2.49: loudness of one 16-bit mono PCM chunk, 0 (silent) to 1 (full
+     * scale). Root-mean-square over the samples — a cheap, honest measure
+     * of how loud Jarves is right now, for the avatar's glow and mouth.
+     */
+    private fun playbackRms(pcm: ByteArray): Float {
+        if (pcm.size < 2) return 0f
+        var sum = 0.0
+        var count = 0
+        var i = 0
+        while (i + 1 < pcm.size) {
+            val sample = (pcm[i].toInt() and 0xFF) or (pcm[i + 1].toInt() shl 8)
+            val v = sample / 32768.0
+            sum += v * v
+            count++
+            i += 2
+        }
+        if (count == 0) return 0f
+        return Math.sqrt(sum / count).toFloat().coerceIn(0f, 1f)
+    }
+
     private fun startAudioPlayback() {
         if (!playbackActive.compareAndSet(false, true)) return
         playbackThread = Thread({
             try {
                 while (running.get() && playbackActive.get()) {
-                    val pcm = playbackQueue.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                    val pcm = playbackQueue.poll(100, TimeUnit.MILLISECONDS)
+                    if (pcm == null) {
+                        // No audio right now — let the voice level fall back
+                        // to idle so the avatar calms down between sentences.
+                        lastPlaybackRms *= 0.7f
+                        continue
+                    }
+                    // 0.2.49: the avatar's speaking glow and mouth follow
+                    // the real loudness of what Jarves is saying. RMS over
+                    // the 16-bit mono chunk, smoothed so one loud sample
+                    // does not spike the figure.
+                    lastPlaybackRms = maxOf(playbackRms(pcm), lastPlaybackRms * 0.85f)
+                    lastResponseAudioMillis = now()
                     try {
                         var track = player
                         if (track == null) {
@@ -2144,7 +2233,12 @@ internal class GeminiLiveVoice(
                                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                                     .setSampleRate(OUTPUT_RATE)
                                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-                                .setBufferSizeInBytes(maxOf(minBuffer * 2, OUTPUT_RATE))
+                                // 0.2.49: a full second of buffer (was half a
+                                // second) so bursty model audio does not
+                                // underrun and stutter. The first chunk still
+                                // plays as soon as it arrives — the buffer
+                                // only smooths the gaps between bursts.
+                                .setBufferSizeInBytes(maxOf(minBuffer * 2, OUTPUT_RATE * 2))
                                 .setTransferMode(AudioTrack.MODE_STREAM).build()
                             player = track
                             track.play()

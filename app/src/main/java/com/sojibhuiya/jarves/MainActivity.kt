@@ -143,11 +143,15 @@ import com.sojibhuiya.jarves.ui.components.JarvesTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesTextField
 import com.sojibhuiya.jarves.ui.components.SectionLabel
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
+import com.sojibhuiya.jarves.ui.home.Avatar3dController
+import com.sojibhuiya.jarves.ui.home.Avatar3dLoadState
+import com.sojibhuiya.jarves.ui.home.AvatarVoiceState
 import com.sojibhuiya.jarves.ui.home.ChatPopupDialog
 import com.sojibhuiya.jarves.ui.home.HomePopup
 import com.sojibhuiya.jarves.ui.home.JarvesHomeScreen
 import com.sojibhuiya.jarves.ui.home.MemoryScreen
 import com.sojibhuiya.jarves.ui.home.WakeWordListener
+import com.sojibhuiya.jarves.ui.home.avatarVoiceState
 import com.sojibhuiya.jarves.ui.home.popupMessages
 import com.sojibhuiya.jarves.ui.home.WakeWordSpeech
 import com.sojibhuiya.jarves.ui.home.WakeWordStateMachine
@@ -221,6 +225,64 @@ private fun AgiApp() {
     // so startLive() stops it through this holder instead of calling it
     // forward (Kotlin local functions cannot be called before declaration).
     var wakeListenerRef: WakeWordListener? = null
+
+    // ---- 0.2.49: the real 3D avatar — the WebView controller, whether the
+    // figure rendered yet, which model loaded, the live voice level (0..1)
+    // and the derived voice state for the status line under the panel.
+    val avatar3dController = remember { Avatar3dController() }
+    var avatar3dState by remember { mutableStateOf(Avatar3dLoadState.LOADING) }
+    var avatar3dModel by remember { mutableStateOf("") }
+    var talkLevel by remember { mutableStateOf(0f) }
+    var avatarVoice by remember { mutableStateOf(AvatarVoiceState.IDLE) }
+
+    // 0.2.49: if the 3D page never reports back (no network, WebGL missing,
+    // both models failed), stop waiting after 30 s and keep the flat
+    // picture — the page has its own per-model timeouts, this is the outer
+    // bound so Home never waits forever.
+    LaunchedEffect(avatar3dState) {
+        if (avatar3dState == Avatar3dLoadState.LOADING) {
+            kotlinx.coroutines.delay(30_000)
+            if (avatar3dState == Avatar3dLoadState.LOADING) {
+                avatar3dState = Avatar3dLoadState.FAILED
+            }
+        }
+    }
+
+    // 0.2.49: the avatar's voice — about 7 times a second, read the real
+    // audio level and the speech timestamps from the engine, derive the
+    // voice state (speaking / thinking / listening / idle) and feed the
+    // level into the 3D page so the glow and mouth follow the voice. With
+    // no session the level is 0 and the state comes from the wake machine.
+    LaunchedEffect(engine, connected, connecting, wakeState) {
+        while (true) {
+            val eng = engine
+            if (eng != null && connected) {
+                val level = eng.playbackLevel()
+                talkLevel = level
+                avatar3dController.setTalkLevel(level)
+                avatarVoice = avatarVoiceState(
+                    connected = true,
+                    connecting = false,
+                    wakeState = wakeState,
+                    nowMillis = System.currentTimeMillis(),
+                    lastUserSpeechMillis = eng.lastUserSpeechMillis(),
+                    lastResponseAudioMillis = eng.lastResponseAudioMillis()
+                )
+            } else {
+                talkLevel = 0f
+                avatar3dController.setTalkLevel(0f)
+                avatarVoice = avatarVoiceState(
+                    connected = false,
+                    connecting = connecting,
+                    wakeState = wakeState,
+                    nowMillis = System.currentTimeMillis(),
+                    lastUserSpeechMillis = 0L,
+                    lastResponseAudioMillis = 0L
+                )
+            }
+            kotlinx.coroutines.delay(150)
+        }
+    }
 
     /** Keeps the Compose-visible wake state in sync with the state machine. */
     fun refreshWakeState() {
@@ -1059,10 +1121,16 @@ private fun AgiApp() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted, chatMicActive) {
+    LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted, chatMicActive, connecting) {
         // 0.2.48: the chat popup's mic owns the mic while it is on — the
         // wake listener stays stopped until speech-to-text ends.
-        if (screen == JarvesNavigation.HOME && engine == null && micPermissionGranted && isForeground && !chatMicActive) {
+        // 0.2.49: the listener must also stay stopped while a session is
+        // being connected. startLive() stops it synchronously, but `engine`
+        // stays null for the whole async credential-resolution window — any
+        // key change in that window (permission result, wake state) used to
+        // restart the listener and hand the mic back to it just as the live
+        // session's AudioRecord started, which is what made voice choppy.
+        if (screen == JarvesNavigation.HOME && engine == null && !connecting && micPermissionGranted && isForeground && !chatMicActive) {
             wakeMachine.onAppOpened()
             refreshWakeState()
             if (wakeMachine.shouldListen()) {
@@ -1325,8 +1393,26 @@ private fun AgiApp() {
                             status = status,
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
-                            currentRoute = screen,
-                            onNavigate = { route -> screen = route },
+                            // 0.2.49: the 3D avatar — its load state, the
+                            // WebView controller, the live voice level and
+                            // voice state, and the Your World items for the
+                            // Visual Hub tab. onAvatar3dReady records which
+                            // model rendered (rpm = realistic woman, jogger
+                            // = low-poly woman) — the phone test should say
+                            // which one appears.
+                            avatar3dState = avatar3dState,
+                            avatar3dController = avatar3dController,
+                            onAvatar3dReady = { model ->
+                                avatar3dModel = model
+                                avatar3dState = Avatar3dLoadState.READY
+                            },
+                            onAvatar3dError = {
+                                avatar3dState = Avatar3dLoadState.FAILED
+                            },
+                            talkLevel = talkLevel,
+                            voiceState = avatarVoice,
+                            yourWorldItems = demoYourWorldItems(),
+                            onGesture = { name -> avatar3dController.sendGesture(name) },
                             onVoiceClick = {
                                 if (engine != null) {
                                     flushTranscript(fromUser = true)
@@ -1342,6 +1428,9 @@ private fun AgiApp() {
                             },
                             onOpenMemory = { screen = JarvesNavigation.MEMORY },
                             onOpenSkills = { screen = JarvesNavigation.PLUGINS },
+                            // 0.2.49: PROJECTS sits directly below SKILLS in
+                            // the SYSTEM MODULES box — no separate nav box.
+                            onOpenProjects = { screen = JarvesNavigation.PROJECTS },
                             onOpenSettings = { screen = JarvesNavigation.SETTINGS },
                             onOpenChat = { homePopup = HomePopup.CHAT },
                             onOpenYourWorld = { homePopup = HomePopup.YOUR_WORLD }

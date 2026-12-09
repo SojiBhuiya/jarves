@@ -192,6 +192,12 @@ enum class WakeWordSpeech {
  * motion is a slow drift + breathing scale + glow pulse in graphicsLayer —
  * no layout work, cheap on battery. Slow on purpose: the avatar should feel
  * alive, not busy.
+ *
+ * 0.2.49 (Stonic-style panel): the motion is much livelier — a slow light
+ * sweep travels across the figure, side glows pulse in opposite phase (the
+ * hair shimmer), and the border glow brightens while Jarves is speaking.
+ * Honest limit, still: the picture is static, so the hair does not move as
+ * a separate layer and this is not a live 3D character.
  */
 object AvatarMotion {
     /** Vertical drift of the whole avatar card, in dp, either way. */
@@ -212,6 +218,15 @@ object AvatarMotion {
     const val SWAY_DEGREES = 0.7f
     /** One sway left-and-right, in milliseconds. */
     const val SWAY_MILLIS = 7000
+    /** One light sweep across the avatar panel, in milliseconds. */
+    const val SWEEP_MILLIS = 8000
+    /** Side-glow alpha: dim at rest, brighter at the pulse peak. */
+    const val SIDE_GLOW_MIN = 0.04f
+    const val SIDE_GLOW_MAX = 0.18f
+    /** One side-glow pulse, in milliseconds. */
+    const val SIDE_GLOW_MILLIS = 5000
+    /** Extra border-glow alpha while Jarves is speaking (live session). */
+    const val SPEAK_GLOW_BOOST = 0.35f
 }
 
 /**
@@ -257,18 +272,105 @@ class MicHandover(initial: MicOwner = MicOwner.WAKE_LISTENER) {
 }
 
 /**
- * 0.2.48: the drawer is gone — Home itself lists where to go. The routes
- * are the same strings as [com.sojibhuiya.jarves.ui.components.JarvesNavigation]
- * (HOME / PLUGINS / PROJECTS); MainActivity navigates by setting its screen
- * to the route, so the values must stay equal to those constants.
+ * 0.2.49: the SYSTEM MODULES box lists these, in this order. Plugins lives
+ * inside SKILLS (SKILLS opens the Plugins screen); PROJECTS sits directly
+ * below SKILLS. There is no separate nav box — the 0.2.48 HomeNavSection
+ * (Home / Plugins / Projects as its own box) was wrong and is gone.
  */
-data class HomeNavDestination(val route: String, val label: String)
+fun systemModuleOrder(): List<String> =
+    listOf("MEMORY", "SKILLS", "PROJECTS", "CHAT", "SETTING")
 
-fun homeNavDestinations(): List<HomeNavDestination> = listOf(
-    HomeNavDestination(route = "home", label = "Home"),
-    HomeNavDestination(route = "plugins", label = "Plugins"),
-    HomeNavDestination(route = "projects", label = "Projects")
-)
+// ----------------------------------------------------------------------------
+// 0.2.49: the real 3D avatar — voice state, load state, panel tabs, gestures.
+// All pure Kotlin, so it is unit-tested in HomeStateTest.
+// ----------------------------------------------------------------------------
+
+/** How far the 3D avatar (WebView + Three.js) got. */
+enum class Avatar3dLoadState {
+    /** The page is loading, or a model is still downloading. */
+    LOADING,
+    /** A model rendered its first frame — the 3D figure is on screen. */
+    READY,
+    /** The page or every model failed — the flat picture stays instead. */
+    FAILED
+}
+
+/**
+ * What the avatar is doing right now, in Stonic's words: idle, listening,
+ * thinking, or speaking. The status line under the panel shows it, and the
+ * 3D figure's glow follows the same state (bright while speaking, calm
+ * while quiet).
+ */
+enum class AvatarVoiceState {
+    IDLE,
+    LISTENING,
+    THINKING,
+    SPEAKING
+}
+
+/**
+ * The avatar's voice state, from the live session's timestamps. Pure, so the
+ * phone test can be argued from numbers instead of guesses:
+ *
+ * - SPEAKING: response audio arrived in the last 1.2 s.
+ * - LISTENING: the user spoke in the last 1.2 s (and Jarves is not speaking).
+ * - THINKING: the user stopped speaking more than 1.2 s ago and no reply
+ *   audio has arrived yet for that turn.
+ * - IDLE: connected but quiet, or not connected at all (the wake state then
+ *   decides between "listening for the name" and "silent").
+ * - While connecting, Jarves is getting ready — that reads as THINKING.
+ *
+ * [nowMillis], [lastUserSpeechMillis] and [lastResponseAudioMillis] are
+ * epoch milliseconds from the same clock; 0 means "never yet".
+ */
+fun avatarVoiceState(
+    connected: Boolean,
+    connecting: Boolean,
+    wakeState: WakeWordState,
+    nowMillis: Long,
+    lastUserSpeechMillis: Long,
+    lastResponseAudioMillis: Long
+): AvatarVoiceState {
+    if (connected) {
+        if (lastResponseAudioMillis > 0L && nowMillis - lastResponseAudioMillis < 1200) {
+            return AvatarVoiceState.SPEAKING
+        }
+        if (lastUserSpeechMillis > 0L && nowMillis - lastUserSpeechMillis < 1200) {
+            return AvatarVoiceState.LISTENING
+        }
+        if (lastUserSpeechMillis > 0L && lastResponseAudioMillis <= lastUserSpeechMillis &&
+            nowMillis - lastUserSpeechMillis >= 1200
+        ) {
+            return AvatarVoiceState.THINKING
+        }
+        return AvatarVoiceState.IDLE
+    }
+    if (connecting) return AvatarVoiceState.THINKING
+    if (wakeState == WakeWordState.LISTENING) return AvatarVoiceState.LISTENING
+    return AvatarVoiceState.IDLE
+}
+
+/** Short status text for the line under the avatar panel, Stonic-style. */
+fun avatarVoiceStatusText(state: AvatarVoiceState, wakeState: WakeWordState): String =
+    when (state) {
+        AvatarVoiceState.SPEAKING -> "Jarves is speaking"
+        AvatarVoiceState.THINKING -> "Jarves is thinking"
+        AvatarVoiceState.LISTENING ->
+            if (wakeState == WakeWordState.SILENCED) "Silent — say “Jarves” to wake"
+            else "Listening for “Jarves”…"
+        AvatarVoiceState.IDLE ->
+            if (wakeState == WakeWordState.SILENCED) "Silent — say “Jarves” to wake"
+            else "Tap the avatar to talk"
+    }
+
+/** The two tabs under the avatar panel, like Stonic's Visual Hub / Gesture. */
+enum class AvatarTab {
+    VISUAL_HUB,
+    GESTURE
+}
+
+/** One-shot gestures the 3D figure can do, triggered from the Gesture tab. */
+fun isAvatarGesture(name: String): Boolean = name == "wave" || name == "nod"
 
 // ----------------------------------------------------------------------------
 // 0.2.48: chat history — the popup's New Chat button and the MEMORY list.
