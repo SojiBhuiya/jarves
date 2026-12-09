@@ -222,7 +222,10 @@ function buildFrame(t) {
     if (activeGesture.type === 'nod') {
       var p = (performance.now() - activeGesture.startMs) / 1200;
       if (p >= 1) { activeGesture = null; }
-      else { pitch += 0.18 * Math.sin(p * Math.PI * 3) * gestureEnvelope(p, 0.15, 0.25); }
+      // One dip, deepest halfway through: sin(p * PI) is 0 at the ends
+      // and 1 at p = 0.5, so the head bows down mid-nod. (The old
+      // sin(p * PI * 3) tilted the head UP at p = 0.5.)
+      else { pitch += 0.18 * Math.sin(p * Math.PI) * gestureEnvelope(p, 0.15, 0.25); }
     } else if (activeGesture.type === 'wave') {
       var pw = (performance.now() - activeGesture.startMs) / 1800;
       if (pw >= 1) { activeGesture = null; }
@@ -745,3 +748,4 @@ try {
 </script>
 </body>
 </html>
+

@@ -219,7 +219,10 @@ class SearchResultFlowTest {
         transport.release.countDown()
         assertTrue("both results must reach the app", awaitTrue { session.chat.size == 2 })
         assertTrue("neither may be sent while the model is busy", session.delivered.isEmpty())
-        assertEquals(2, session.pending.size)
+        // The two results land in the chat and then the queue on IO
+        // threads; wait for the queue to catch up instead of racing it —
+        // chat.size == 2 can be observed before the second enqueue runs.
+        assertTrue("both results must be waiting in the queue", awaitTrue { session.pending.size == 2 })
 
         // First idle turn -> first result only.
         session.turnComplete()
@@ -488,4 +491,5 @@ class SearchResultFlowTest {
         assertEquals(6, timeline.events().size)
     }
 }
+
 

@@ -602,8 +602,11 @@ fun holoHeadAngles(
     var hairBoost = 1f
     when (gesture) {
         "nod" -> {
+            // One dip, deepest halfway through: sin(p * PI) is 0 at the
+            // ends and 1 at p = 0.5, so the head bows down mid-nod. (The
+            // old sin(p * PI * 3) tilted the head UP at p = 0.5.)
             val p = gestureProgress
-            if (p < 1f) pitch += 0.18f * sin(p * PI.toFloat() * 3f) * gestureEnvelope(p, 0.15f, 0.25f)
+            if (p < 1f) pitch += 0.18f * sin(p * PI.toFloat()) * gestureEnvelope(p, 0.15f, 0.25f)
         }
         "wave" -> {
             val p = gestureProgress
@@ -740,3 +743,4 @@ fun holoFigureFrame(
 
     return HoloFrame(points, lines, glowPulse)
 }
+
