@@ -1016,6 +1016,9 @@ object JarvesNavigation {
     const val PLUGINS = "plugins"
     // 0.2.43: Projects is a separate screen, opened from the drawer sidebar.
     const val PROJECTS = "projects"
+    // 0.2.47: Memory is a separate screen, opened from the home page's
+    // SYSTEM MODULES box — the list of everything Jarves remembers.
+    const val MEMORY = "memory"
 }
 
 
