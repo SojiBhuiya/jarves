@@ -237,6 +237,17 @@ private fun AgiApp() {
     // Diagnostics. In 0.2.49 the message was thrown away and the user saw
     // only the swaying flat picture with no explanation.
     var avatar3dError by remember { mutableStateOf("") }
+    // 0.2.51: the last one-shot gesture ("wave" / "nod") from the Gesture
+    // tab — the native 2D fallback figure needs it too when the WebView
+    // is dead. Cleared a moment later so the same gesture can be tapped
+    // again.
+    var avatarGesture by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(avatarGesture) {
+        if (avatarGesture != null) {
+            kotlinx.coroutines.delay(2000)
+            avatarGesture = null
+        }
+    }
     var talkLevel by remember { mutableStateOf(0f) }
     var avatarVoice by remember { mutableStateOf(AvatarVoiceState.IDLE) }
 
@@ -1376,7 +1387,8 @@ private fun AgiApp() {
                             lastEndDiagnostics = engine?.endDiagnostics() ?: lastEndDiagnostics,
                             lastCrash = lastCrash,
                             avatarDiagnostics = avatarDiagnosticsText(
-                                avatar3dState, avatar3dModel, avatar3dError
+                                avatar3dState, avatar3dModel, avatar3dError,
+                                avatar3dController.pageDetail
                             ),
                             onSelectMode = { chosen ->
                                 voiceMode = chosen
@@ -1431,10 +1443,14 @@ private fun AgiApp() {
                                 avatar3dError = ""
                                 avatar3dState = Avatar3dLoadState.LOADING
                             },
+                            avatarGesture = avatarGesture,
                             talkLevel = talkLevel,
                             voiceState = avatarVoice,
                             yourWorldItems = demoYourWorldItems(),
-                            onGesture = { name -> avatar3dController.sendGesture(name) },
+                            onGesture = { name ->
+                                avatar3dController.sendGesture(name)
+                                avatarGesture = name
+                            },
                             onVoiceClick = {
                                 if (engine != null) {
                                     flushTranscript(fromUser = true)

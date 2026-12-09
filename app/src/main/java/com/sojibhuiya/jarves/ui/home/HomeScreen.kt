@@ -1,5 +1,6 @@
 package com.sojibhuiya.jarves.ui.home
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
@@ -118,12 +120,16 @@ fun JarvesHomeScreen(
     // line, plus the Your World items for the Visual Hub tab.
     // 0.2.50: avatar3dError is the exact failure reason (kept, not thrown
     // away like in 0.2.49) and onRetryAvatar3d restarts the 3D load.
+    // 0.2.51: avatarGesture is the last one-shot gesture ("wave" / "nod")
+    // from the Gesture tab, so the native 2D fallback figure can do it
+    // too when the WebView is dead.
     avatar3dState: Avatar3dLoadState,
     avatar3dController: Avatar3dController,
     onAvatar3dReady: (String) -> Unit,
     onAvatar3dError: (String) -> Unit,
     avatar3dError: String,
     onRetryAvatar3d: () -> Unit,
+    avatarGesture: String? = null,
     talkLevel: Float,
     voiceState: AvatarVoiceState,
     yourWorldItems: List<YourWorldItem>,
@@ -275,10 +281,19 @@ fun JarvesHomeScreen(
                     .fillMaxSize()
                     .clickable(onClickLabel = "Talk to Jarves", onClick = onVoiceClick)
             )
-            // 0.2.50: if the 3D cannot start, say so plainly — the reason
-            // and a retry — instead of silently swaying a picture. This
-            // block sits above the tap layer so the button can be tapped.
+            // 0.2.51: if the 3D cannot start, the avatar still moves — a
+            // native Compose Canvas 2D hologram (the same figure the page
+            // draws, pure Kotlin in HomeState.kt) fills the panel, with the
+            // plain reason and a retry on top. A dead WebView can no longer
+            // leave the panel empty: the 0.2.50 phone test showed only the
+            // error, and the user still had no avatar at all. This block
+            // sits above the tap layer so the button can be tapped.
             if (avatar3dState == Avatar3dLoadState.FAILED) {
+                Hologram2dFigure(
+                    talkLevel = talkLevel,
+                    gesture = avatarGesture,
+                    modifier = Modifier.fillMaxSize()
+                )
                 Column(
                     Modifier
                         .align(Alignment.Center)
@@ -1217,3 +1232,99 @@ fun MemoryScreen(
     }
 }
 
+
+/**
+ * 0.2.51: the native Canvas 2D hologram — the same figure the page draws
+ * (pure Kotlin in HomeState.kt: holoFigureFrame), rendered with plain
+ * Compose Canvas, no WebView and no WebGL at all. Shown when the 3D
+ * WebView failed, so the avatar ALWAYS moves: hair flows continuously,
+ * the chest breathes, the glow pulses, the mouth opens with the live
+ * voice level, and Wave / Nod work from the Gesture tab. The figure
+ * units map to pixels the same way the page's Canvas 2D backend does
+ * (figure spans y -0.55..+0.55, centred); points and lines draw with
+ * additive blending, like the WebGL hologram glow.
+ */
+@Composable
+private fun Hologram2dFigure(
+    talkLevel: Float,
+    gesture: String?,
+    modifier: Modifier = Modifier
+) {
+    // A continuous clock: 0..1 over 12 s, restarting — the figure's time.
+    val clockTransition = rememberInfiniteTransition(label = "hologram2dClock")
+    val clock by clockTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(12000),
+            RepeatMode.Restart
+        ),
+        label = "clock"
+    )
+    // Speaking follows the live voice level, smoothed.
+    val speakBoost by animateFloatAsState(
+        targetValue = talkLevel.coerceIn(0f, 1f),
+        animationSpec = tween(150),
+        label = "speakBoost2d"
+    )
+    // One-shot gesture: 0..1 over the gesture's length.
+    val gestureAnim = remember { Animatable(0f) }
+    LaunchedEffect(gesture) {
+        if (gesture != null && isAvatarGesture(gesture)) {
+            gestureAnim.snapTo(0f)
+            gestureAnim.animateTo(
+                1f,
+                tween(durationMillis = if (gesture == "nod") 1200 else 1800)
+            )
+        }
+    }
+    Canvas(modifier) {
+        val tSec = clock * 12f
+        val frame = holoFigureFrame(tSec, speakBoost, gesture, gestureAnim.value)
+        // Figure units -> pixels: the figure spans y -0.55..+0.55, centred.
+        val scale = size.height * 0.77f
+        val cx = size.width / 2f
+        val cy = size.height * 0.5f
+        fun px(x: Float) = cx + x * scale
+        fun py(y: Float) = cy - y * scale
+        fun persp(z: Float) = 1f / (1f + z * 0.25f)
+        val pointScale = minOf(size.width, size.height) / 380f
+        // Halo behind the head: soft glow, pulsing at idle, bright while speaking.
+        val haloOpacity = 0.22f + frame.glowPulse * 0.08f + speakBoost * 0.35f
+        val haloRadius = 0.45f * (0.9f + frame.glowPulse * 0.05f + speakBoost * 0.15f) * scale
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(
+                    Color(0xFF78DCFF).copy(alpha = (0.85f * haloOpacity + 0.2f).coerceIn(0f, 1f)),
+                    Color(0xFF55B4FF).copy(alpha = (0.28f * haloOpacity + 0.1f).coerceIn(0f, 1f)),
+                    Color.Transparent
+                ),
+                center = Offset(px(0f), py(0.38f)),
+                radius = haloRadius
+            ),
+            radius = haloRadius,
+            center = Offset(px(0f), py(0.38f))
+        )
+        // Lines first (behind the dots): bust hoops and flowing hair strands.
+        for (line in frame.lines) {
+            drawLine(
+                color = Color(line.from.r, line.from.g, line.from.b, line.from.alpha.coerceIn(0f, 1f)),
+                start = Offset(px(line.from.x), py(line.from.y)),
+                end = Offset(px(line.to.x), py(line.to.y)),
+                strokeWidth = maxOf(1f, pointScale * 0.9f),
+                cap = StrokeCap.Round,
+                blendMode = BlendMode.Plus
+            )
+        }
+        // Points: head, eyes, mouth and bust — glowing dots.
+        for (pt in frame.points) {
+            val radius = maxOf(0.5f, pt.size * pointScale * persp(pt.z) / 2f)
+            drawCircle(
+                color = Color(pt.r, pt.g, pt.b, pt.alpha.coerceIn(0f, 1f)),
+                radius = radius,
+                center = Offset(px(pt.x), py(pt.y)),
+                blendMode = BlendMode.Plus
+            )
+        }
+    }
+}

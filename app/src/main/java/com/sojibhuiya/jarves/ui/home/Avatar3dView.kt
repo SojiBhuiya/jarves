@@ -8,7 +8,6 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -41,10 +40,41 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - [WebChromeClient.onConsoleMessage]: an uncaught JS error in the page.
  * Only the first report wins (see [reported]), so the load state flips
  * exactly once, to READY or to FAILED with the reason kept.
+ *
+ * 0.2.51: the 0.2.50 page still timed out on the phone ("Timed out
+ * waiting for the 3D avatar to start") — and the diagnostics proved the
+ * timeout fired with NO earlier signal at all. Two silent paths can do
+ * that, and both are closed here:
+ * - shouldOverrideUrlLoading returned true for EVERY url, including the
+ *   initial loadDataWithBaseURL navigation (https://jarves-avatar.local/).
+ *   On older Chromium WebViews returning true cancels the main-frame
+ *   navigation: no page load, no onPageFinished, no onReceivedError, the
+ *   script never runs, the 4 s alive check never schedules. Now the
+ *   avatar's own base URL is always allowed through; only other urls are
+ *   blocked. (A guess — the phone's WebView cannot be reproduced here —
+ *   so the other watchdogs below make every remaining silent path speak.)
+ * - The load itself could hang without finishing: [WebViewClient.onPageStarted]
+ *   now arms an 8 s watchdog that reports "Avatar page did not finish
+ *   loading" if onPageFinished never arrives.
+ * - The 4 s alive check now probes the JS bridge and the page status too
+ *   (alive? bridge present? which WebGL? how many frames?), and the
+ *   result is kept in [Avatar3dController.pageDetail] so Diagnostics can
+ *   say exactly where the start stopped instead of only "timed out".
  */
 class Avatar3dController {
 
     internal var webView: WebView? = null
+
+    /**
+     * 0.2.51: where the avatar start got to, in plain words — updated by
+     * the watchdogs as the page loads ("page: loading" → "page: started" →
+     * "page: finished · JS: alive · bridge: yes · WebGL: WebGL2 · frames:
+     * 12"). MainActivity puts it on the Diagnostics line, so a phone
+     * test can be argued from facts instead of guesses.
+     */
+    @Volatile
+    var pageDetail: String = "page: loading"
+        internal set
 
     /**
      * The live voice level, 0 (silent) to 1 (loud), ~10x a second while
@@ -87,6 +117,9 @@ private class Avatar3dBridge(
     }
 }
 
+/** The page's own origin — the only url the avatar is ever allowed to load. */
+private const val AVATAR_BASE_URL = "https://jarves-avatar.local/"
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun Avatar3dView(
@@ -108,6 +141,7 @@ fun Avatar3dView(
                 // Only the first report wins: onReady, onError, the page
                 // watchdog and console errors all funnel through these.
                 val reported = AtomicBoolean(false)
+                var pageFinished = false
                 fun reportReadyOnce(model: String) {
                     if (reported.compareAndSet(false, true)) onReady(model)
                 }
@@ -115,12 +149,34 @@ fun Avatar3dView(
                     if (reported.compareAndSet(false, true)) onError(message)
                 }
                 webViewClient = object : WebViewClient() {
-                    // The page must never navigate away (no links in it,
-                    // but a failed redirect must not take over Home).
+                    // 0.2.51: the page must never navigate away (no links
+                    // in it, but a failed redirect must not take over
+                    // Home) — EXCEPT its own initial load. Returning true
+                    // for the base url cancels the loadDataWithBaseURL
+                    // navigation on older WebViews: no page, no
+                    // onPageFinished, no error, total silence until the
+                    // 30 s timeout. That was the 0.2.50 phone failure.
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
                         request: WebResourceRequest
-                    ): Boolean = true
+                    ): Boolean = request.url.toString() != AVATAR_BASE_URL
+
+                    override fun onPageStarted(
+                        view: WebView,
+                        url: String?,
+                        favicon: android.graphics.Bitmap?
+                    ) {
+                        controller.pageDetail = "page: started"
+                        // 0.2.51: a load that never finishes must not be
+                        // silent either — the 0.2.50 timeout was the only
+                        // signal, and it said nothing about where the
+                        // start stopped.
+                        view.postDelayed({
+                            if (!pageFinished) {
+                                reportErrorOnce("Avatar page did not finish loading")
+                            }
+                        }, PAGE_LOAD_TIMEOUT_MILLIS)
+                    }
 
                     override fun onReceivedError(
                         view: WebView,
@@ -159,19 +215,45 @@ fun Avatar3dView(
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
-                        // The page's script sets __jarvesAvatarAlive as
-                        // its very first statement. If it is still false
-                        // a few seconds after the page finished, the
-                        // script never ran — the silent death of 0.2.49.
+                        pageFinished = true
+                        controller.pageDetail = "page: finished"
+                        // 0.2.51: the page's script sets
+                        // __jarvesAvatarAlive as its very first statement.
+                        // If it is still false a few seconds after the
+                        // page finished, the script never ran — the silent
+                        // death of 0.2.49. The probe also reads the bridge
+                        // and the page status, so Diagnostics can say
+                        // exactly where the start stopped: script dead,
+                        // bridge missing, WebGL missing, or frames stuck
+                        // at zero.
                         view.postDelayed({
                             view.evaluateJavascript(
-                                "(window.__jarvesAvatarAlive === true) ? 'alive' : 'dead'"
+                                "(function(){ var a = (window.__jarvesAvatarAlive === true) ? 'alive' : 'dead'; " +
+                                    "var b = (typeof window.JarvesAvatar !== 'undefined') ? 'bridge' : 'nobridge'; " +
+                                    "var w = 'none'; var f = 0; var fig = 'none'; " +
+                                    "try { var s = window.__jarvesAvatarStatus ? JSON.parse(window.__jarvesAvatarStatus()) : null; " +
+                                    "if (s) { w = s.webgl || 'none'; f = s.frames || 0; fig = s.figure || 'none'; } } catch (e) {} " +
+                                    "return a + '|' + b + '|' + w + '|' + f + '|' + fig; })()"
                             ) { result ->
-                                if (result != "\"alive\"") {
-                                    reportErrorOnce("Avatar page did not start")
+                                val probe = result
+                                    ?.trim()?.removeSurrounding("\"")
+                                    ?.split("|") ?: emptyList()
+                                val alive = probe.getOrNull(0) == "alive"
+                                val bridge = probe.getOrNull(1) == "bridge"
+                                val webgl = probe.getOrNull(2) ?: "none"
+                                val frames = probe.getOrNull(3)?.toIntOrNull() ?: 0
+                                val figure = probe.getOrNull(4) ?: "none"
+                                controller.pageDetail = avatarPageDetail(
+                                    alive, bridge, webgl, frames, figure
+                                )
+                                if (!alive) {
+                                    reportErrorOnce(
+                                        "Avatar page did not start (JS: ${if (alive) "alive" else "dead"}, " +
+                                            "bridge: ${if (bridge) "yes" else "no"})"
+                                    )
                                 }
                             }
-                        }, 4000)
+                        }, ALIVE_CHECK_DELAY_MILLIS)
                     }
                 }
                 webChromeClient = object : WebChromeClient() {
@@ -197,7 +279,7 @@ fun Avatar3dView(
                 val html = context.assets.open("avatar3d/avatar.html")
                     .bufferedReader().use { it.readText() }
                 loadDataWithBaseURL(
-                    "https://jarves-avatar.local/",
+                    AVATAR_BASE_URL,
                     html,
                     "text/html",
                     "UTF-8",
@@ -213,3 +295,6 @@ fun Avatar3dView(
         modifier = modifier.fillMaxSize()
     )
 }
+
+private const val PAGE_LOAD_TIMEOUT_MILLIS = 8_000L
+private const val ALIVE_CHECK_DELAY_MILLIS = 4_000L

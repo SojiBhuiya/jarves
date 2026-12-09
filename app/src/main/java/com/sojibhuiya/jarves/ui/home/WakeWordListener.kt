@@ -2,6 +2,7 @@ package com.sojibhuiya.jarves.ui.home
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -30,6 +31,15 @@ import android.speech.SpeechRecognizer
  * stop() first thing in startLive) and while the chat popup's mic is on
  * (MainActivity pauses it via chatMicActive) — otherwise the chat mic hears
  * nothing (ERROR_NO_MATCH) and the live voice comes through choppy.
+ *
+ * 0.2.51: the mic on/off beep must not repeat. The restart loop creates a
+ * new recogniser every few seconds in a quiet room, and each
+ * startListening() makes the recognition service play its mic-on beep —
+ * so the user hears the beep again and again. The beep streams (MUSIC +
+ * SYSTEM) are muted around each start and restored a moment later (see
+ * [MicBeepMute]); the mute is always restored on stop(), so the streams
+ * can never be left muted. Muting changes nothing about what the
+ * recogniser hears — it still hears "Jarves" exactly as before.
  */
 class WakeWordListener(
     context: Context,
@@ -38,6 +48,8 @@ class WakeWordListener(
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val beepMute = MicBeepMute()
     private var recognizer: SpeechRecognizer? = null
     private var running = false
     private var reportedUnavailable = false
@@ -58,6 +70,10 @@ class WakeWordListener(
     /** Stops the loop and releases the recogniser. Safe to call when stopped. */
     fun stop() {
         running = false
+        // 0.2.51: the beep streams are always restored here, before the
+        // pending unmute callback is removed — otherwise a stop mid-listen
+        // could leave them muted.
+        restoreBeepStreams()
         mainHandler.removeCallbacksAndMessages(null)
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
@@ -77,6 +93,7 @@ class WakeWordListener(
         if (!running) return
         val recognizer = runCatching { SpeechRecognizer.createSpeechRecognizer(appContext) }.getOrNull()
         if (recognizer == null) {
+            restoreBeepStreams()
             running = false
             reportUnavailableOnce("Could not start speech recognition")
             return
@@ -105,6 +122,7 @@ class WakeWordListener(
                 val quiet = error == SpeechRecognizer.ERROR_NO_MATCH ||
                     error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                 if (!quiet && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+                    restoreBeepStreams()
                     running = false
                     reportUnavailableOnce("শোনা যাচ্ছে না — avatar-এ ট্যাপ করে কথা বলো")
                     return
@@ -135,10 +153,36 @@ class WakeWordListener(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
+        // 0.2.51: mute the beep streams around the start — the recognition
+        // service plays its mic-on beep as it starts listening, and this
+        // loop restarts every few seconds in a quiet room, so without the
+        // mute the beep repeats forever. Restored a moment later, so
+        // nothing else the user hears is affected for long.
+        muteBeepStreams()
         runCatching { recognizer.startListening(intent) }.onFailure {
+            restoreBeepStreams()
             running = false
             reportUnavailableOnce("Could not start speech recognition")
         }
+        mainHandler.postDelayed({ restoreBeepStreams() }, BEEP_MUTE_MILLIS)
+    }
+
+    /**
+     * 0.2.51: mute the streams the recognition beep plays on (MUSIC +
+     * SYSTEM). The beep is played by the recognition service, not by this
+     * app — muting the streams is the only way to silence it, and it does
+     * not affect what the recogniser hears.
+     */
+    private fun muteBeepStreams() {
+        if (!beepMute.mute()) return
+        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        audioManager?.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
+    }
+
+    private fun restoreBeepStreams() {
+        if (!beepMute.unmute()) return
+        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        audioManager?.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
     }
 
     private fun checkResults(results: Bundle?) {
@@ -159,6 +203,9 @@ class WakeWordListener(
     }
 
     private fun restartDelayed(delayMillis: Long) {
+        // 0.2.51: mute before destroying too — the service can beep when
+        // the recogniser stops as well as when it starts.
+        muteBeepStreams()
         destroyCurrent()
         if (!running) return
         mainHandler.postDelayed({ if (running) startListening() }, delayMillis)
@@ -167,5 +214,7 @@ class WakeWordListener(
     companion object {
         private const val RESTART_DELAY_MILLIS = 500L
         private const val MAX_CONSECUTIVE_ERRORS = 5
+        /** How long the beep streams stay muted around each listen start. */
+        private const val BEEP_MUTE_MILLIS = 1000L
     }
 }

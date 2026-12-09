@@ -9,40 +9,49 @@
     margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden; background: #06121c;
   }
-  #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #scene, #scene2d { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #scene2d { display: none; }
 </style>
 </head>
 <body>
 <canvas id="scene"></canvas>
+<canvas id="scene2d"></canvas>
 <script>
 /*
- * 0.2.50: Jarves' 3D avatar, rebuilt after 0.2.49 failed SILENTLY on the
- * phone (only the flat picture swaying — the user: "একদম হয়নি stonic এর
- * মতো ... একটি ছবি ঢুলছে").
+ * 0.2.51: Jarves' avatar, after 0.2.50 timed out on the phone ("Timed out
+ * waiting for the 3D avatar to start" — the panel showed the error, but the
+ * avatar still never appeared). The phone diagnostics proved the timeout
+ * fired with NO earlier signal: no page-load error, no "page did not
+ * start", no console error, no WebGL reason. Two silent paths can do that:
  *
- * What was wrong in 0.2.49 (proven from the code, not guessed):
- * - Three.js came from a CDN inside a <script type="module">. When that
- *   one fetch failed, the module never ran — so tryLoadModel never ran,
- *   and the window 'error' handler (which lived INSIDE the module) never
- *   registered either. Total silence: no onReady, no onError, nothing.
- * - Avatar3dView had no onReceivedError / onPageFinished handling, so
- *   Kotlin had no way to learn the page had died.
- * - Even when the page DID report an error, MainActivity threw the
- *   message away (onAvatar3dError = { state = FAILED }) — the reason was
- *   lost, and Home showed the swaying picture with no explanation.
+ * (a) The page never finished loading. Avatar3dView's shouldOverrideUrl-
+ *     Loading returned true for EVERY url — including the initial
+ *     loadDataWithBaseURL navigation (https://jarves-avatar.local/). On
+ *     older Chromium WebViews (the vivo Y17s ships one) returning true
+ *     cancels the main-frame navigation: no page load, no onPageFinished,
+ *     no onReceivedError, the script never runs, the 4 s alive check never
+ *     schedules. Total silence until the 30 s timeout. This is a guess —
+ *     the phone's WebView cannot be reproduced here — so 0.2.51 also makes
+ *     every other silent path visible (see Avatar3dView.kt).
+ * (b) The script ran but the first frame never completed and never threw
+ *     (e.g. getContext hanging on a broken GPU path).
  *
- * This version removes every network dependency from the avatar:
- * - NO Three.js, NO CDN, NO model download. The figure is built
- *   procedurally in this file with plain hand-written WebGL, and the
- *   script is a plain <script> (not a module), so it always runs when
- *   the page loads. The only thing that can still fail is WebGL itself
- *   on the device — and that is detected and reported, never silent.
- * - The figure is a glowing holographic woman (head + shoulders), like
- *   Stonic's Soni: hair flows continuously like glowing smoke/light,
- *   slow breathing, head tilts slightly, glow pulses softly, never
- *   still. Speaking: the glow brightens with the real voice level and
- *   the mouth opens. Thinking / quiet are shown by the app's status
- *   line; the figure itself just calms back to idle.
+ * This version guarantees the avatar ALWAYS moves:
+ * - The figure is drawn by TWO backends in this file. WebGL first; if it
+ *   is unavailable, throws, or produces no frame within 2 s, the page
+ *   switches to plain Canvas 2D (no WebGL, no rAF — a setTimeout loop) and
+ *   draws the SAME figure. Both backends share buildFrame(), so the hair,
+ *   breathing, glow and mouth are identical.
+ * - If even the page itself never loads, the app shows a native Compose
+ *   Canvas 2D figure instead (see HomeScreen.kt) — so a dead WebView can
+ *   no longer leave the panel empty.
+ *
+ * The figure is a glowing holographic woman (head + shoulders), like
+ * Stonic's Soni: hair flows continuously like glowing smoke/light, slow
+ * breathing, head tilts slightly, glow pulses softly, never still.
+ * Speaking: the glow brightens with the real voice level and the mouth
+ * opens. Thinking / quiet are shown by the app's status line; the figure
+ * itself just calms back to idle.
  *
  * Honest limits:
  * - The figure is procedural geometry (points + glowing lines), not a
@@ -57,10 +66,11 @@
 // this script actually started. If it is false, the page itself died.
 window.__jarvesAvatarAlive = true;
 
-var PANEL_BG = [0.0235, 0.0706, 0.1098, 1.0]; // #06121C, opaque
 var readyReported = false;
 var frameCount = 0;
 var glVersion = 'none';
+var canvas2dActive = false;
+var renderer = 'webgl'; // 'webgl' | 'canvas2d'
 
 function reportReady(label) {
   try {
@@ -78,202 +88,33 @@ function reportError(message) {
   } catch (e) { /* nothing else to do */ }
 }
 
-// Any uncaught error in this page, before or after ready, is reported —
-// the 0.2.49 page could die without a word; this one cannot.
+// Any uncaught error before ready used to kill the page silently. Now it
+// falls back to Canvas 2D first — only if that fails too is it an error.
 window.addEventListener('error', function (e) {
   if (!readyReported) {
-    reportError('Avatar page error: ' + (e && e.message ? e.message : 'unknown'));
+    if (!canvas2dActive) {
+      startCanvas2d('Avatar page error: ' + (e && e.message ? e.message : 'unknown'));
+    } else {
+      reportError('Avatar page error: ' + (e && e.message ? e.message : 'unknown'));
+    }
   }
 });
 
-// ---------------------------------------------------------------- WebGL
-
-var canvas = document.getElementById('scene');
-var gl = null;
-try {
-  gl = canvas.getContext('webgl2', { antialias: true, alpha: false }) ||
-       canvas.getContext('webgl', { antialias: true, alpha: false }) ||
-       canvas.getContext('experimental-webgl', { antialias: true, alpha: false });
-} catch (e) { gl = null; }
-if (!gl) {
-  reportError('WebGL is not available on this device');
-  throw new Error('WebGL unavailable');
-}
-glVersion = (typeof WebGL2RenderingContext !== 'undefined' &&
-  gl instanceof WebGL2RenderingContext) ? 'WebGL2' : 'WebGL';
-
-canvas.addEventListener('webglcontextlost', function (e) {
-  e.preventDefault();
-  if (!readyReported) reportError('WebGL context was lost');
-});
-
-function compileShader(type, src) {
-  var s = gl.createShader(type);
-  gl.shaderSource(s, src);
-  gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-    var log = gl.getShaderInfoLog(s) || 'shader compile failed';
-    reportError('Avatar shader failed: ' + log);
-    throw new Error(log);
+// 0.2.51: the WebGL start must not hang forever in silence. If no frame
+// has been drawn 2 s after the script started, switch to Canvas 2D.
+// (Registered FIRST, before any WebGL work, so it is armed even if the
+// WebGL setup itself blocks and only frees the thread later.)
+setTimeout(function () {
+  if (!readyReported && frameCount === 0 && !canvas2dActive) {
+    startCanvas2d('WebGL start timed out');
   }
-  return s;
-}
+}, 2000);
 
-function makeProgram(vsSrc, fsSrc) {
-  var p = gl.createProgram();
-  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
-  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    var log = gl.getProgramInfoLog(p) || 'program link failed';
-    reportError('Avatar shader failed: ' + log);
-    throw new Error(log);
-  }
-  return p;
-}
+// ---------------------------------------------------------------- shared
+// Figure geometry + animation state, shared by both renderers. buildFrame()
+// is pure: it returns { points, lines, glowPulse } and touches no GL.
 
-// Weak perspective in the vertex shader — no matrices to get wrong. The
-// figure lives around the origin (head top ~+0.55, chest ~-0.55); uScale
-// fits it to the panel without stretching.
-var VS_COMMON = [
-  'attribute vec3 aPos;',
-  'attribute vec3 aColor;',
-  'attribute float aAlpha;',
-  'uniform vec2 uScale;',
-  'varying vec3 vColor;',
-  'varying float vAlpha;',
-  'void main() {',
-  '  vec2 p = aPos.xy * uScale;',
-  '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
-  '  gl_Position = vec4(p * persp, 0.0, 1.0);',
-  '  vColor = aColor;',
-  '  vAlpha = aAlpha;',
-  '}'
-].join('\n');
-
-var pointsProgram = makeProgram(
-  [
-    'attribute vec3 aPos;',
-    'attribute vec3 aColor;',
-    'attribute float aAlpha;',
-    'attribute float aSize;',
-    'uniform vec2 uScale;',
-    'uniform float uPointScale;',
-    'varying vec3 vColor;',
-    'varying float vAlpha;',
-    'void main() {',
-    '  vec2 p = aPos.xy * uScale;',
-    '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
-    '  gl_Position = vec4(p * persp, 0.0, 1.0);',
-    '  gl_PointSize = aSize * uPointScale * persp;',
-    '  vColor = aColor;',
-    '  vAlpha = aAlpha;',
-    '}'
-  ].join('\n'),
-  [
-    'precision mediump float;',
-    'varying vec3 vColor;',
-    'varying float vAlpha;',
-    'void main() {',
-    '  vec2 d = gl_PointCoord - vec2(0.5);',
-    '  float dist = length(d);',
-    '  if (dist > 0.5) discard;',
-    '  float fall = 1.0 - dist * 2.0;',
-    '  fall = fall * fall;',
-    '  gl_FragColor = vec4(vColor, vAlpha * fall);',
-    '}'
-  ].join('\n')
-);
-
-var linesProgram = makeProgram(
-  VS_COMMON,
-  [
-    'precision mediump float;',
-    'varying vec3 vColor;',
-    'varying float vAlpha;',
-    'void main() {',
-    '  gl_FragColor = vec4(vColor, vAlpha);',
-    '}'
-  ].join('\n')
-);
-
-var quadProgram = makeProgram(
-  [
-    'attribute vec3 aPos;',
-    'attribute vec2 aUV;',
-    'uniform vec2 uScale;',
-    'varying vec2 vUV;',
-    'void main() {',
-    '  vec2 p = aPos.xy * uScale;',
-    '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
-    '  gl_Position = vec4(p * persp, 0.0, 1.0);',
-    '  vUV = aUV;',
-    '}'
-  ].join('\n'),
-  [
-    'precision mediump float;',
-    'varying vec2 vUV;',
-    'uniform sampler2D uTex;',
-    'uniform float uOpacity;',
-    'void main() {',
-    '  vec4 t = texture2D(uTex, vUV);',
-    '  gl_FragColor = vec4(t.rgb, t.a * uOpacity);',
-    '}'
-  ].join('\n')
-);
-
-gl.enable(gl.BLEND);
-gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // additive: hologram glow
-gl.disable(gl.DEPTH_TEST);
-gl.clearColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], PANEL_BG[3]);
-
-// Halo texture: a soft radial glow, painted once on a canvas.
-function makeHaloTexture() {
-  var c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  var g = c.getContext('2d');
-  var grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
-  grad.addColorStop(0, 'rgba(120,220,255,0.85)');
-  grad.addColorStop(0.4, 'rgba(85,180,255,0.28)');
-  grad.addColorStop(1, 'rgba(85,180,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 256, 256);
-  var tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  return tex;
-}
-var haloTex = makeHaloTexture();
-
-// Buffers: one interleaved points buffer [x,y,z, r,g,b, a, size],
-// one interleaved lines buffer [x,y,z, r,g,b, a], one static halo quad.
-var pointsBuffer = gl.createBuffer();
-var linesBuffer = gl.createBuffer();
-var quadBuffer = gl.createBuffer();
-var quadIndexBuffer = gl.createBuffer();
-
-function bindAttribs(program, stride, withSize) {
-  var pos = gl.getAttribLocation(program, 'aPos');
-  var col = gl.getAttribLocation(program, 'aColor');
-  var alp = gl.getAttribLocation(program, 'aAlpha');
-  gl.enableVertexAttribArray(pos);
-  gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, stride, 0);
-  gl.enableVertexAttribArray(col);
-  gl.vertexAttribPointer(col, 3, gl.FLOAT, false, stride, 12);
-  gl.enableVertexAttribArray(alp);
-  gl.vertexAttribPointer(alp, 1, gl.FLOAT, false, stride, 24);
-  if (withSize) {
-    var siz = gl.getAttribLocation(program, 'aSize');
-    gl.enableVertexAttribArray(siz);
-    gl.vertexAttribPointer(siz, 1, gl.FLOAT, false, stride, 28);
-  }
-}
-
-// ---------------------------------------------------------------- figure
+var PANEL_BG = [0.0235, 0.0706, 0.1098, 1.0]; // #06121C, opaque
 
 var HEAD_C = [0, 0.38, 0];   // head centre
 var HEAD_R = 0.155;
@@ -335,8 +176,6 @@ var targetTalkLevel = 0; // set from Kotlin, 0..1
 var talkLevel = 0;       // smoothed, per frame
 var activeGesture = null; // { type, startMs }
 var startTime = performance.now();
-var uScale = [1.55, 1.55];
-var uPointScale = 1;
 
 window.__jarvesSetTalkLevel = function (v) {
   var n = Number(v);
@@ -352,7 +191,11 @@ window.__jarvesGesture = function (name) {
 window.__jarvesAvatarStatus = function () {
   try {
     return JSON.stringify({
-      alive: true, webgl: glVersion, figure: 'hologram', frames: frameCount
+      alive: true,
+      webgl: glVersion,
+      figure: canvas2dActive ? 'hologram-2d' : 'hologram',
+      renderer: renderer,
+      frames: frameCount
     });
   } catch (e) { return '{"alive":true}'; }
 };
@@ -363,23 +206,6 @@ function gestureEnvelope(progress, fadeIn, fadeOut) {
   var out = Math.min(1, (1 - progress) / fadeOut);
   return Math.min(inn, out);
 }
-
-function resize() {
-  var w = window.innerWidth, h = window.innerHeight;
-  if (w === 0 || h === 0) return;
-  var dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  gl.viewport(0, 0, canvas.width, canvas.height);
-  var sy = 1.55;
-  var sx = Math.min(2.2, sy * (h / w));
-  uScale = [sx, sy];
-  uPointScale = Math.min(canvas.width, canvas.height) / 380;
-}
-window.addEventListener('resize', resize);
-resize();
-
-// ---------------------------------------------------------------- frame
 
 function buildFrame(t) {
   // Head angles: serene, slightly downcast (like Stonic's Soni), drifting
@@ -499,77 +325,422 @@ function buildFrame(t) {
   return { points: points, lines: lines, glowPulse: glowPulse };
 }
 
-function animate() {
-  requestAnimationFrame(animate);
+// ---------------------------------------------------------------- WebGL
+// Hand-written WebGL, no libraries. Weak perspective in the vertex shader
+// — no matrices to get wrong. The figure lives around the origin (head top
+// ~+0.55, chest ~-0.55); uScale fits it to the panel without stretching.
+
+function startWebgl() {
+  var canvas = document.getElementById('scene');
+  var gl = null;
+  try {
+    gl = canvas.getContext('webgl2', { antialias: true, alpha: false }) ||
+         canvas.getContext('webgl', { antialias: true, alpha: false }) ||
+         canvas.getContext('experimental-webgl', { antialias: true, alpha: false });
+  } catch (e) { gl = null; }
+  if (!gl) {
+    // 0.2.51: no WebGL is NOT a dead panel any more — draw in 2D.
+    startCanvas2d('WebGL is not available on this device');
+    return;
+  }
+  glVersion = (typeof WebGL2RenderingContext !== 'undefined' &&
+    gl instanceof WebGL2RenderingContext) ? 'WebGL2' : 'WebGL';
+
+  canvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault();
+    if (!readyReported && !canvas2dActive) startCanvas2d('WebGL context was lost');
+  });
+
+  function compileShader(type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      var log = gl.getShaderInfoLog(s) || 'shader compile failed';
+      throw new Error(log);
+    }
+    return s;
+  }
+
+  function makeProgram(vsSrc, fsSrc) {
+    var p = gl.createProgram();
+    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      var log = gl.getProgramInfoLog(p) || 'program link failed';
+      throw new Error(log);
+    }
+    return p;
+  }
+
+  var VS_COMMON = [
+    'attribute vec3 aPos;',
+    'attribute vec3 aColor;',
+    'attribute float aAlpha;',
+    'uniform vec2 uScale;',
+    'varying vec3 vColor;',
+    'varying float vAlpha;',
+    'void main() {',
+    '  vec2 p = aPos.xy * uScale;',
+    '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
+    '  gl_Position = vec4(p * persp, 0.0, 1.0);',
+    '  vColor = aColor;',
+    '  vAlpha = aAlpha;',
+    '}'
+  ].join('\n');
+
+  var pointsProgram = makeProgram(
+    [
+      'attribute vec3 aPos;',
+      'attribute vec3 aColor;',
+      'attribute float aAlpha;',
+      'attribute float aSize;',
+      'uniform vec2 uScale;',
+      'uniform float uPointScale;',
+      'varying vec3 vColor;',
+      'varying float vAlpha;',
+      'void main() {',
+      '  vec2 p = aPos.xy * uScale;',
+      '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
+      '  gl_Position = vec4(p * persp, 0.0, 1.0);',
+      '  gl_PointSize = aSize * uPointScale * persp;',
+      '  vColor = aColor;',
+      '  vAlpha = aAlpha;',
+      '}'
+    ].join('\n'),
+    [
+      'precision mediump float;',
+      'varying vec3 vColor;',
+      'varying float vAlpha;',
+      'void main() {',
+      '  vec2 d = gl_PointCoord - vec2(0.5);',
+      '  float dist = length(d);',
+      '  if (dist > 0.5) discard;',
+      '  float fall = 1.0 - dist * 2.0;',
+      '  fall = fall * fall;',
+      '  gl_FragColor = vec4(vColor, vAlpha * fall);',
+      '}'
+    ].join('\n')
+  );
+
+  var linesProgram = makeProgram(
+    VS_COMMON,
+    [
+      'precision mediump float;',
+      'varying vec3 vColor;',
+      'varying float vAlpha;',
+      'void main() {',
+      '  gl_FragColor = vec4(vColor, vAlpha);',
+      '}'
+    ].join('\n')
+  );
+
+  var quadProgram = makeProgram(
+    [
+      'attribute vec3 aPos;',
+      'attribute vec2 aUV;',
+      'uniform vec2 uScale;',
+      'varying vec2 vUV;',
+      'void main() {',
+      '  vec2 p = aPos.xy * uScale;',
+      '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
+      '  gl_Position = vec4(p * persp, 0.0, 1.0);',
+      '  vUV = aUV;',
+      '}'
+    ].join('\n'),
+    [
+      'precision mediump float;',
+      'varying vec2 vUV;',
+      'uniform sampler2D uTex;',
+      'uniform float uOpacity;',
+      'void main() {',
+      '  vec4 t = texture2D(uTex, vUV);',
+      '  gl_FragColor = vec4(t.rgb, t.a * uOpacity);',
+      '}'
+    ].join('\n')
+  );
+
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // additive: hologram glow
+  gl.disable(gl.DEPTH_TEST);
+  gl.clearColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], PANEL_BG[3]);
+
+  // Halo texture: a soft radial glow, painted once on a canvas.
+  function makeHaloTexture() {
+    var c = document.createElement('canvas');
+    c.width = 256; c.height = 256;
+    var g = c.getContext('2d');
+    var grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    grad.addColorStop(0, 'rgba(120,220,255,0.85)');
+    grad.addColorStop(0.4, 'rgba(85,180,255,0.28)');
+    grad.addColorStop(1, 'rgba(85,180,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 256, 256);
+    var tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return tex;
+  }
+
+  var haloTex = makeHaloTexture();
+
+  // Buffers: one interleaved points buffer [x,y,z, r,g,b, a, size],
+  // one interleaved lines buffer [x,y,z, r,g,b, a], one static halo quad.
+  var pointsBuffer = gl.createBuffer();
+  var linesBuffer = gl.createBuffer();
+  var quadBuffer = gl.createBuffer();
+  var quadIndexBuffer = gl.createBuffer();
+
+  function bindAttribs(program, stride, withSize) {
+    var pos = gl.getAttribLocation(program, 'aPos');
+    var col = gl.getAttribLocation(program, 'aColor');
+    var alp = gl.getAttribLocation(program, 'aAlpha');
+    gl.enableVertexAttribArray(pos);
+    gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, stride, 0);
+    gl.enableVertexAttribArray(col);
+    gl.vertexAttribPointer(col, 3, gl.FLOAT, false, stride, 12);
+    gl.enableVertexAttribArray(alp);
+    gl.vertexAttribPointer(alp, 1, gl.FLOAT, false, stride, 24);
+    if (withSize) {
+      var siz = gl.getAttribLocation(program, 'aSize');
+      gl.enableVertexAttribArray(siz);
+      gl.vertexAttribPointer(siz, 1, gl.FLOAT, false, stride, 28);
+    }
+  }
+
+  var uScale = [1.55, 1.55];
+  var uPointScale = 1;
+
+  function resize() {
+    var w = window.innerWidth, h = window.innerHeight;
+    if (w === 0 || h === 0) return;
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    var sy = 1.55;
+    var sx = Math.min(2.2, sy * (h / w));
+    uScale = [sx, sy];
+    uPointScale = Math.min(canvas.width, canvas.height) / 380;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function animate() {
+    if (canvas2dActive) return; // the 2D backend took over
+    requestAnimationFrame(animate);
+    var t = (performance.now() - startTime) / 1000;
+    talkLevel += (targetTalkLevel - talkLevel) * 0.25;
+
+    var frame;
+    try {
+      frame = buildFrame(t);
+    } catch (e) {
+      // 0.2.51: a broken WebGL frame is not a dead panel — draw in 2D.
+      if (!readyReported) startCanvas2d('Avatar failed to start: ' + (e && e.message ? e.message : e));
+      return;
+    }
+
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    // Halo behind the head: soft glow, pulsing at idle, bright while speaking.
+    var haloScale = 0.9 + frame.glowPulse * 0.05 + talkLevel * 0.15;
+    var haloOpacity = 0.22 + frame.glowPulse * 0.08 + talkLevel * 0.35;
+    var hs = 0.45 * haloScale, hy = 0.38;
+    var quadVerts = [
+      -hs, hy + hs, -0.25, 0, 1,
+       hs, hy + hs, -0.25, 1, 1,
+       hs, hy - hs, -0.25, 1, 0,
+      -hs, hy - hs, -0.25, 0, 0
+    ];
+    gl.useProgram(quadProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(quadVerts), gl.DYNAMIC_DRAW);
+    var qPos = gl.getAttribLocation(quadProgram, 'aPos');
+    var qUV = gl.getAttribLocation(quadProgram, 'aUV');
+    gl.enableVertexAttribArray(qPos);
+    gl.vertexAttribPointer(qPos, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(qUV);
+    gl.vertexAttribPointer(qUV, 2, gl.FLOAT, false, 20, 12);
+    gl.uniform2fv(gl.getUniformLocation(quadProgram, 'uScale'), uScale);
+    gl.uniform1f(gl.getUniformLocation(quadProgram, 'uOpacity'), haloOpacity);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, haloTex);
+    gl.uniform1i(gl.getUniformLocation(quadProgram, 'uTex'), 0);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIndexBuffer);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.DYNAMIC_DRAW);
+    gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+
+    // Points: the head, eyes, mouth and bust.
+    gl.useProgram(pointsProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, pointsBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.points), gl.DYNAMIC_DRAW);
+    bindAttribs(pointsProgram, 32, true);
+    gl.uniform2fv(gl.getUniformLocation(pointsProgram, 'uScale'), uScale);
+    gl.uniform1f(gl.getUniformLocation(pointsProgram, 'uPointScale'), uPointScale);
+    gl.drawArrays(gl.POINTS, 0, frame.points.length / 8);
+
+    // Lines: bust hoops and flowing hair strands.
+    gl.useProgram(linesProgram);
+    gl.bindBuffer(gl.ARRAY_BUFFER, linesBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.lines), gl.DYNAMIC_DRAW);
+    bindAttribs(linesProgram, 28, false);
+    gl.uniform2fv(gl.getUniformLocation(linesProgram, 'uScale'), uScale);
+    gl.drawArrays(gl.LINES, 0, frame.lines.length / 7);
+
+    frameCount++;
+    if (!readyReported) {
+      readyReported = true;
+      reportReady('hologram · ' + glVersion);
+    }
+  }
+
+  animate();
+}
+
+// ---------------------------------------------------------------- Canvas 2D
+// 0.2.51: the fallback backend. Same figure (shared buildFrame), drawn with
+// plain Canvas 2D on a SEPARATE canvas — a canvas that already got a WebGL
+// context can never give a 2d one, so the 2D backend has its own element.
+// Driven by setTimeout, NOT requestAnimationFrame: if rAF never fires on
+// this device, the 2D loop still runs.
+
+var canvas2d = null;
+var ctx2d = null;
+
+function startCanvas2d(reason) {
+  if (canvas2dActive) return;
+  canvas2dActive = true;
+  renderer = 'canvas2d';
+  try {
+    var c = document.getElementById('scene2d');
+    var ctx = c.getContext('2d');
+    if (!ctx) {
+      reportError('Canvas 2D is not available on this device (' + reason + ')');
+      return;
+    }
+    canvas2d = c;
+    ctx2d = ctx;
+    document.getElementById('scene').style.display = 'none';
+    c.style.display = 'block';
+    resize2d();
+    window.addEventListener('resize', resize2d);
+    tick2d();
+  } catch (e) {
+    reportError('Canvas 2D failed to start: ' + (e && e.message ? e.message : e));
+  }
+}
+
+function resize2d() {
+  if (!canvas2d) return;
+  var w = window.innerWidth, h = window.innerHeight;
+  if (w === 0 || h === 0) return;
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas2d.width = Math.round(w * dpr);
+  canvas2d.height = Math.round(h * dpr);
+}
+
+function tick2d() {
+  if (!canvas2dActive) return;
+  setTimeout(tick2d, 33); // ~30 fps, setTimeout-driven on purpose
   var t = (performance.now() - startTime) / 1000;
   talkLevel += (targetTalkLevel - talkLevel) * 0.25;
-
   var frame;
   try {
     frame = buildFrame(t);
   } catch (e) {
     if (!readyReported) reportError('Avatar failed to start: ' + (e && e.message ? e.message : e));
+    canvas2dActive = false;
     return;
   }
-
-  gl.clear(gl.COLOR_BUFFER_BIT);
-
-  // Halo behind the head: soft glow, pulsing at idle, bright while speaking.
-  var haloScale = 0.9 + frame.glowPulse * 0.05 + talkLevel * 0.15;
-  var haloOpacity = 0.22 + frame.glowPulse * 0.08 + talkLevel * 0.35;
-  var hs = 0.45 * haloScale, hy = 0.38;
-  var quadVerts = [
-    -hs, hy + hs, -0.25, 0, 1,
-     hs, hy + hs, -0.25, 1, 1,
-     hs, hy - hs, -0.25, 1, 0,
-    -hs, hy - hs, -0.25, 0, 0
-  ];
-  gl.useProgram(quadProgram);
-  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(quadVerts), gl.DYNAMIC_DRAW);
-  var qPos = gl.getAttribLocation(quadProgram, 'aPos');
-  var qUV = gl.getAttribLocation(quadProgram, 'aUV');
-  gl.enableVertexAttribArray(qPos);
-  gl.vertexAttribPointer(qPos, 3, gl.FLOAT, false, 20, 0);
-  gl.enableVertexAttribArray(qUV);
-  gl.vertexAttribPointer(qUV, 2, gl.FLOAT, false, 20, 12);
-  gl.uniform2fv(gl.getUniformLocation(quadProgram, 'uScale'), uScale);
-  gl.uniform1f(gl.getUniformLocation(quadProgram, 'uOpacity'), haloOpacity);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, haloTex);
-  gl.uniform1i(gl.getUniformLocation(quadProgram, 'uTex'), 0);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIndexBuffer);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.DYNAMIC_DRAW);
-  gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
-
-  // Points: the head, eyes, mouth and bust.
-  gl.useProgram(pointsProgram);
-  gl.bindBuffer(gl.ARRAY_BUFFER, pointsBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.points), gl.DYNAMIC_DRAW);
-  bindAttribs(pointsProgram, 32, true);
-  gl.uniform2fv(gl.getUniformLocation(pointsProgram, 'uScale'), uScale);
-  gl.uniform1f(gl.getUniformLocation(pointsProgram, 'uPointScale'), uPointScale);
-  gl.drawArrays(gl.POINTS, 0, frame.points.length / 8);
-
-  // Lines: bust hoops and flowing hair strands.
-  gl.useProgram(linesProgram);
-  gl.bindBuffer(gl.ARRAY_BUFFER, linesBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.lines), gl.DYNAMIC_DRAW);
-  bindAttribs(linesProgram, 28, false);
-  gl.uniform2fv(gl.getUniformLocation(linesProgram, 'uScale'), uScale);
-  gl.drawArrays(gl.LINES, 0, frame.lines.length / 7);
-
+  drawFrame2d(frame);
   frameCount++;
   if (!readyReported) {
     readyReported = true;
-    reportReady('hologram · ' + glVersion);
+    reportReady('hologram · Canvas 2D');
   }
 }
 
+function drawFrame2d(frame) {
+  var cw = canvas2d.width, ch = canvas2d.height;
+  var ctx = ctx2d;
+  // Figure units -> pixels: the figure spans y -0.55..+0.55, centred.
+  var S = ch * 0.77;
+  var cx = cw / 2, cy = ch * 0.5;
+  function px(x) { return cx + x * S; }
+  function py(y) { return cy - y * S; }
+  function persp(z) { return 1.0 / (1.0 + z * 0.25); }
+  var pointScale = Math.min(cw, ch) / 380;
+
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = 'rgb(6,18,28)';
+  ctx.fillRect(0, 0, cw, ch);
+
+  // Halo behind the head: soft radial glow, pulsing at idle, bright while speaking.
+  var haloScale = 0.9 + frame.glowPulse * 0.05 + talkLevel * 0.15;
+  var haloOpacity = 0.22 + frame.glowPulse * 0.08 + talkLevel * 0.35;
+  var hx = px(0), hy = py(0.38), hr = 0.45 * haloScale * S;
+  var grad = ctx.createRadialGradient(hx, hy, 0, hx, hy, hr);
+  grad.addColorStop(0, 'rgba(120,220,255,' + (0.85 * haloOpacity + 0.2).toFixed(3) + ')');
+  grad.addColorStop(0.4, 'rgba(85,180,255,' + (0.28 * haloOpacity + 0.1).toFixed(3) + ')');
+  grad.addColorStop(1, 'rgba(85,180,255,0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(hx - hr, hy - hr, hr * 2, hr * 2);
+
+  // Additive glow for points and lines, like the WebGL blend mode.
+  ctx.globalCompositeOperation = 'lighter';
+
+  // Points: head, eyes, mouth and bust — glowing dots, brighter at the top.
+  var pts = frame.points;
+  for (var i = 0; i < pts.length; i += 8) {
+    var x = pts[i], y = pts[i + 1], z = pts[i + 2];
+    var r = pts[i + 3], g = pts[i + 4], b = pts[i + 5], a = pts[i + 6];
+    var size = pts[i + 7];
+    var rad = Math.max(0.5, (size * pointScale * persp(z)) / 2);
+    ctx.fillStyle = 'rgba(' + Math.round(r * 255) + ',' + Math.round(g * 255) + ',' +
+      Math.round(b * 255) + ',' + Math.max(0, Math.min(1, a)).toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.arc(px(x), py(y), rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Lines: bust hoops and flowing hair strands.
+  var lns = frame.lines;
+  ctx.lineWidth = Math.max(1, pointScale * 0.9);
+  ctx.lineCap = 'round';
+  for (var j = 0; j + 14 <= lns.length; j += 14) {
+    var x0 = lns[j], y0 = lns[j + 1];
+    var r0 = lns[j + 3], g0 = lns[j + 4], b0 = lns[j + 5], a0 = lns[j + 6];
+    var x1 = lns[j + 7], y1 = lns[j + 8];
+    var r1 = lns[j + 10], g1 = lns[j + 11], b1 = lns[j + 12], a1 = lns[j + 13];
+    var gradLine = ctx.createLinearGradient(px(x0), py(y0), px(x1), py(y1));
+    gradLine.addColorStop(0, 'rgba(' + Math.round(r0 * 255) + ',' + Math.round(g0 * 255) + ',' +
+      Math.round(b0 * 255) + ',' + Math.max(0, Math.min(1, a0)).toFixed(3) + ')');
+    gradLine.addColorStop(1, 'rgba(' + Math.round(r1 * 255) + ',' + Math.round(g1 * 255) + ',' +
+      Math.round(b1 * 255) + ',' + Math.max(0, Math.min(1, a1)).toFixed(3) + ')');
+    ctx.strokeStyle = gradLine;
+    ctx.beginPath();
+    ctx.moveTo(px(x0), py(y0));
+    ctx.lineTo(px(x1), py(y1));
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ---------------------------------------------------------------- boot
+// WebGL first; any failure lands on Canvas 2D, never on a dead panel.
+// (If the WebGL setup itself blocks the thread, the 2 s timer above fires
+// as soon as the thread frees and switches to 2D.)
+
 try {
-  animate();
+  startWebgl();
 } catch (e) {
-  if (!readyReported) reportError('Avatar failed to start: ' + (e && e.message ? e.message : e));
+  if (!readyReported) startCanvas2d('WebGL failed: ' + (e && e.message ? e.message : e));
 }
 </script>
 </body>

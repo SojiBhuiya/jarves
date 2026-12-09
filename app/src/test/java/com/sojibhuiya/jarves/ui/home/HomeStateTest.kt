@@ -511,5 +511,102 @@ class HomeStateTest {
         assertTrue(line.contains("FAILED"))
         assertTrue(line.contains("unknown reason"))
     }
+
+    // 0.2.51: the diagnostics line must carry the page watchdog's exact
+    // position — the 0.2.50 phone test proved the timeout was the only
+    // signal, which said nothing about where the start stopped.
+    @Test
+    fun `avatar diagnostics carries the page detail when it failed`() {
+        val line = avatarDiagnosticsText(
+            Avatar3dLoadState.FAILED, "", "Timed out waiting for the 3D avatar to start",
+            "page: finished · JS: alive · bridge: yes · WebGL: none · figure: none · frames: 0"
+        )
+        assertTrue(line.contains("FAILED"))
+        assertTrue(line.contains("Timed out waiting for the 3D avatar to start"))
+        assertTrue(line.contains("page: finished"))
+        assertTrue(line.contains("JS: alive"))
+        assertTrue(line.contains("frames: 0"))
+    }
+
+    @Test
+    fun `avatar diagnostics with blank detail has no trailing separator`() {
+        val line = avatarDiagnosticsText(Avatar3dLoadState.LOADING, "", "")
+        assertFalse(line.endsWith("|"))
+        assertFalse(line.contains("page:"))
+    }
+
+    @Test
+    fun `avatar page detail records every fact of the start`() {
+        val detail = avatarPageDetail(
+            alive = true, bridge = true, webgl = "WebGL2", frames = 12, figure = "hologram-2d"
+        )
+        assertTrue(detail.contains("JS: alive"))
+        assertTrue(detail.contains("bridge: yes"))
+        assertTrue(detail.contains("WebGL: WebGL2"))
+        assertTrue(detail.contains("figure: hologram-2d"))
+        assertTrue(detail.contains("frames: 12"))
+    }
+
+    @Test
+    fun `avatar page detail says dead script and missing bridge plainly`() {
+        val detail = avatarPageDetail(
+            alive = false, bridge = false, webgl = "none", frames = 0, figure = "none"
+        )
+        assertTrue(detail.contains("JS: dead"))
+        assertTrue(detail.contains("bridge: no"))
+    }
+
+    // 0.2.51: the native Canvas 2D figure is pure Kotlin, so its shape is
+    // checked here — the composable only renders it.
+    @Test
+    fun `holo figure has the full head bust and hair`() {
+        val frame = holoFigureFrame(tSec = 0f, talkLevel = 0f)
+        // 220 head dots + 10 eye dots + 9 mouth dots + 192 bust dots.
+        assertEquals(431, frame.points.size)
+        // 192 bust hoop segments + 210 hair segments.
+        assertEquals(402, frame.lines.size)
+    }
+
+    @Test
+    fun `holo head rotation is identity at zero angles`() {
+        val rotated = rotateHoloPoint(0.1f, 0.4f, 0.05f, 0f, 0f, 0f)
+        assertEquals(0.1f, rotated[0], 0.0001f)
+        assertEquals(0.4f, rotated[1], 0.0001f)
+        assertEquals(0.05f, rotated[2], 0.0001f)
+    }
+
+    @Test
+    fun `holo nod gesture raises the head pitch`() {
+        val idle = holoHeadAngles(0f, 0f, null, 0f)
+        val nod = holoHeadAngles(0f, 0f, "nod", 0.5f)
+        assertTrue(nod.pitch > idle.pitch)
+    }
+
+    @Test
+    fun `holo wave gesture boosts the hair`() {
+        val idle = holoHeadAngles(0f, 0f, null, 0f)
+        val wave = holoHeadAngles(0f, 0f, "wave", 0.5f)
+        assertTrue(wave.hairBoost > idle.hairBoost)
+    }
+
+    @Test
+    fun `holo hair moves over time`() {
+        val first = holoFigureFrame(tSec = 0f, talkLevel = 0f)
+        val later = holoFigureFrame(tSec = 1f, talkLevel = 0f)
+        val hairX = { frame: HoloFrame ->
+            frame.lines.filter { it.from.r == 0.45f }.map { it.from.x }
+        }
+        assertEquals(hairX(first).size, hairX(later).size)
+        assertTrue(hairX(first) != hairX(later))
+    }
+
+    @Test
+    fun `gesture envelope is zero outside and one in the middle`() {
+        assertEquals(0f, gestureEnvelope(-0.1f, 0.2f, 0.3f), 0.0001f)
+        assertEquals(0f, gestureEnvelope(1.5f, 0.2f, 0.3f), 0.0001f)
+        assertEquals(1f, gestureEnvelope(0.5f, 0.2f, 0.3f), 0.0001f)
+        assertTrue(gestureEnvelope(0.1f, 0.2f, 0.3f) > 0f)
+        assertTrue(gestureEnvelope(0.1f, 0.2f, 0.3f) < 1f)
+    }
 }
 
