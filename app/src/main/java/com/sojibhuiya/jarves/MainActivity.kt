@@ -146,6 +146,7 @@ import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.home.Avatar3dController
 import com.sojibhuiya.jarves.ui.home.Avatar3dLoadState
 import com.sojibhuiya.jarves.ui.home.AvatarVoiceState
+import com.sojibhuiya.jarves.ui.home.avatarDiagnosticsText
 import com.sojibhuiya.jarves.ui.home.ChatPopupDialog
 import com.sojibhuiya.jarves.ui.home.HomePopup
 import com.sojibhuiya.jarves.ui.home.JarvesHomeScreen
@@ -232,17 +233,22 @@ private fun AgiApp() {
     val avatar3dController = remember { Avatar3dController() }
     var avatar3dState by remember { mutableStateOf(Avatar3dLoadState.LOADING) }
     var avatar3dModel by remember { mutableStateOf("") }
+    // 0.2.50: the exact 3D failure reason — kept and shown on Home and in
+    // Diagnostics. In 0.2.49 the message was thrown away and the user saw
+    // only the swaying flat picture with no explanation.
+    var avatar3dError by remember { mutableStateOf("") }
     var talkLevel by remember { mutableStateOf(0f) }
     var avatarVoice by remember { mutableStateOf(AvatarVoiceState.IDLE) }
 
-    // 0.2.49: if the 3D page never reports back (no network, WebGL missing,
-    // both models failed), stop waiting after 30 s and keep the flat
-    // picture — the page has its own per-model timeouts, this is the outer
-    // bound so Home never waits forever.
+    // 0.2.49: if the 3D page never reports back, stop waiting after 30 s.
+    // 0.2.50: the page has no downloads any more (the figure is built
+    // in), so a timeout now means the page itself never started — and the
+    // reason is recorded, not swallowed.
     LaunchedEffect(avatar3dState) {
         if (avatar3dState == Avatar3dLoadState.LOADING) {
             kotlinx.coroutines.delay(30_000)
             if (avatar3dState == Avatar3dLoadState.LOADING) {
+                avatar3dError = "Timed out waiting for the 3D avatar to start"
                 avatar3dState = Avatar3dLoadState.FAILED
             }
         }
@@ -1369,6 +1375,9 @@ private fun AgiApp() {
                             lastAutoTrace = engine?.lastAutoSearchTrace() ?: "none",
                             lastEndDiagnostics = engine?.endDiagnostics() ?: lastEndDiagnostics,
                             lastCrash = lastCrash,
+                            avatarDiagnostics = avatarDiagnosticsText(
+                                avatar3dState, avatar3dModel, avatar3dError
+                            ),
                             onSelectMode = { chosen ->
                                 voiceMode = chosen
                                 modeSettings.save(chosen)
@@ -1408,8 +1417,19 @@ private fun AgiApp() {
                                 avatar3dModel = model
                                 avatar3dState = Avatar3dLoadState.READY
                             },
-                            onAvatar3dError = {
+                            onAvatar3dError = { message ->
+                                // 0.2.50: keep the reason — Home shows it
+                                // and Diagnostics records it.
+                                avatar3dError = message
                                 avatar3dState = Avatar3dLoadState.FAILED
+                            },
+                            avatar3dError = avatar3dError,
+                            onRetryAvatar3d = {
+                                // 0.2.50: back to LOADING recomposes the
+                                // WebView (a fresh page load) and restarts
+                                // the 30 s outer timeout above.
+                                avatar3dError = ""
+                                avatar3dState = Avatar3dLoadState.LOADING
                             },
                             talkLevel = talkLevel,
                             voiceState = avatarVoice,
@@ -1576,7 +1596,10 @@ private fun SettingsScreen(
     lastAutoTrace: String = "none",
     lastEndDiagnostics: String = "none",
     // 0.2.34: the last crash (read at startup, "none" when absent).
-    lastCrash: String = "none"
+    lastCrash: String = "none",
+    // 0.2.50: the 3D avatar diagnostics line (state, figure, exact failure
+    // reason) — the only place a failed avatar explains itself.
+    avatarDiagnostics: String = "3D avatar: unknown"
 ) {
     var editingName by remember(assistantName) { mutableStateOf(assistantName.isBlank()) }
     var draftName by remember(assistantName) { mutableStateOf(assistantName) }
@@ -1588,6 +1611,8 @@ private fun SettingsScreen(
         append("mode=").append(voiceMode.label).append(" | mic=").append(micSensitivity.label)
             .append(" | voice=").append(liveVoice.voiceName).append('\n')
         append(lastAutoTrace).append('\n')
+        // 0.2.50: the 3D avatar diagnostics line.
+        append(avatarDiagnostics).append('\n')
         append("--- শেষ সেশন ---").append('\n')
         append(lastEndDiagnostics).append('\n')
         // 0.2.34: the last crash lives outside the session block — a crash

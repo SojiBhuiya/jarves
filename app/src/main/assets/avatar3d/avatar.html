@@ -7,76 +7,67 @@
 <style>
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
-    overflow: hidden; background: transparent;
+    overflow: hidden; background: #06121c;
   }
   #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 </style>
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-  }
-}
-</script>
 </head>
 <body>
 <canvas id="scene"></canvas>
-<script type="module">
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-
+<script>
 /*
- * 0.2.49: Jarves' real 3D avatar, built to match the Stonic reel frame by
- * frame (see MEMORY.md, 2026-12-09 15:40):
+ * 0.2.50: Jarves' 3D avatar, rebuilt after 0.2.49 failed SILENTLY on the
+ * phone (only the flat picture swaying — the user: "একদম হয়নি stonic এর
+ * মতো ... একটি ছবি ঢুলছে").
  *
- * - A glowing holographic female figure, head + shoulders, in a framed panel.
- * - IDLE: hair flows continuously like glowing smoke/light, slow breathing,
- *   head tilts very slightly, glow pulses softly. It never stands still.
- * - SPEAKING: the figure's glow brightens and pulses with the voice
- *   (Kotlin feeds the live audio level through __jarvesSetTalkLevel).
- * - THINKING / QUIET are shown by the app's status line under the panel
- *   (spinner / calm idle); the figure itself just calms back to idle.
+ * What was wrong in 0.2.49 (proven from the code, not guessed):
+ * - Three.js came from a CDN inside a <script type="module">. When that
+ *   one fetch failed, the module never ran — so tryLoadModel never ran,
+ *   and the window 'error' handler (which lived INSIDE the module) never
+ *   registered either. Total silence: no onReady, no onError, nothing.
+ * - Avatar3dView had no onReceivedError / onPageFinished handling, so
+ *   Kotlin had no way to learn the page had died.
+ * - Even when the page DID report an error, MainActivity threw the
+ *   message away (onAvatar3dError = { state = FAILED }) — the reason was
+ *   lost, and Home showed the swaying picture with no explanation.
  *
- * Honest limits of this first 3D version:
- * - The model is a ready-made low-poly woman, not Stonic's Soni herself.
- * - The hair that flows is a set of procedural glowing strands added around
- *   the model's own hair — the model's hair mesh has no strand bones, so
- *   the flow is light, not simulated hair physics.
- * - There is no phoneme lip-sync. Talking moves the mouth only when the
- *   loaded model has a mouth morph (Ready Player Me does); otherwise the
- *   head bobs and the glow pulses with the voice level.
+ * This version removes every network dependency from the avatar:
+ * - NO Three.js, NO CDN, NO model download. The figure is built
+ *   procedurally in this file with plain hand-written WebGL, and the
+ *   script is a plain <script> (not a module), so it always runs when
+ *   the page loads. The only thing that can still fail is WebGL itself
+ *   on the device — and that is detected and reported, never silent.
+ * - The figure is a glowing holographic woman (head + shoulders), like
+ *   Stonic's Soni: hair flows continuously like glowing smoke/light,
+ *   slow breathing, head tilts slightly, glow pulses softly, never
+ *   still. Speaking: the glow brightens with the real voice level and
+ *   the mouth opens. Thinking / quiet are shown by the app's status
+ *   line; the figure itself just calms back to idle.
+ *
+ * Honest limits:
+ * - The figure is procedural geometry (points + glowing lines), not a
+ *   scanned 3D model — it reads as a hologram, which is Stonic's look,
+ *   but it is not Soni herself and there is no phoneme lip-sync: the
+ *   mouth opens with voice loudness.
+ * - No hair physics: the strands are light ribbons swaying on sine
+ *   waves, not simulated hair.
  */
 
-// ---------------------------------------------------------------- models
+// The native side reads this right after the page finishes: true means
+// this script actually started. If it is false, the page itself died.
+window.__jarvesAvatarAlive = true;
 
-// Tried in order. The first is a realistic modern woman (Ready Player Me
-// demo avatar, free to use, with ARKit + Oculus Visemes morph targets for
-// mouth movement); the second is a verified low-poly young woman with a
-// real Idle animation clip (polyfork, free, no signup). If both fail, the
-// app falls back to the flat picture — Home never goes blank.
-const MODELS = [
-  {
-    label: 'rpm',
-    url: 'https://models.readyplayer.me/62f56aaf3e172e00545c2502.glb' +
-      '?morphTargets=ARKit,Oculus%20Visemes&textureAtlas=1024'
-  },
-  {
-    label: 'jogger',
-    url: 'https://polyfork.dev/cdn/riverside-jogger-base.glb'
-  }
-];
-const LOAD_TIMEOUT_MS = 12000;
-const PANEL_BG = 0x06121c;
+var PANEL_BG = [0.0235, 0.0706, 0.1098, 1.0]; // #06121C, opaque
+var readyReported = false;
+var frameCount = 0;
+var glVersion = 'none';
 
-// ---------------------------------------------------------------- bridge
-
-function reportReady(modelLabel) {
+function reportReady(label) {
   try {
     if (window.JarvesAvatar && window.JarvesAvatar.onReady) {
-      window.JarvesAvatar.onReady(modelLabel);
+      window.JarvesAvatar.onReady(label);
     }
-  } catch (e) { /* the native side may be gone; the avatar still renders */ }
+  } catch (e) { /* native side may be gone; the avatar still renders */ }
 }
 
 function reportError(message) {
@@ -87,398 +78,499 @@ function reportError(message) {
   } catch (e) { /* nothing else to do */ }
 }
 
-// ---------------------------------------------------------------- renderer
+// Any uncaught error in this page, before or after ready, is reported —
+// the 0.2.49 page could die without a word; this one cannot.
+window.addEventListener('error', function (e) {
+  if (!readyReported) {
+    reportError('Avatar page error: ' + (e && e.message ? e.message : 'unknown'));
+  }
+});
 
-let renderer;
+// ---------------------------------------------------------------- WebGL
+
+var canvas = document.getElementById('scene');
+var gl = null;
 try {
-  renderer = new THREE.WebGLRenderer({
-    canvas: document.getElementById('scene'),
-    antialias: true,
-    alpha: true
-  });
-} catch (e) {
+  gl = canvas.getContext('webgl2', { antialias: true, alpha: false }) ||
+       canvas.getContext('webgl', { antialias: true, alpha: false }) ||
+       canvas.getContext('experimental-webgl', { antialias: true, alpha: false });
+} catch (e) { gl = null; }
+if (!gl) {
   reportError('WebGL is not available on this device');
-  throw e;
+  throw new Error('WebGL unavailable');
 }
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+glVersion = (typeof WebGL2RenderingContext !== 'undefined' &&
+  gl instanceof WebGL2RenderingContext) ? 'WebGL2' : 'WebGL';
 
-const scene = new THREE.Scene();
-scene.background = null;
+canvas.addEventListener('webglcontextlost', function (e) {
+  e.preventDefault();
+  if (!readyReported) reportError('WebGL context was lost');
+});
 
-const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 50);
-
-// Lights: dim blue ambient, a soft key light, a cyan glow light in front
-// (its intensity follows the voice — the figure brightens while speaking),
-// and a cool rim light from behind for the hologram edge.
-scene.add(new THREE.AmbientLight(0x8fb8d8, 0.55));
-const keyLight = new THREE.DirectionalLight(0xffffff, 1.1);
-keyLight.position.set(0.6, 1.4, 1.6);
-scene.add(keyLight);
-const glowLight = new THREE.PointLight(0x55d9ff, 1.4, 6, 1.2);
-glowLight.position.set(0, 0.4, 1.1);
-scene.add(glowLight);
-const rimLight = new THREE.DirectionalLight(0x55d9ff, 0.9);
-rimLight.position.set(-0.8, 0.9, -1.2);
-scene.add(rimLight);
-
-function resize() {
-  const w = window.innerWidth, h = window.innerHeight;
-  if (w === 0 || h === 0) return;
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-}
-window.addEventListener('resize', resize);
-resize();
-
-// ---------------------------------------------------------------- state
-
-let model = null;        // the loaded figure (THREE.Group)
-let mixer = null;        // plays the Idle clip when the model has one
-let headBone = null, neckBone = null, spineBone = null;
-let rightShoulder = null, rightForeArm = null;
-let mouthMeshes = [];    // { mesh, mouthOpen, jawOpen } for talking
-let hairStrands = [];    // { mesh, base, phase, baseOpacity }
-let halo = null;         // soft glow sprite behind the head
-let targetTalkLevel = 0; // set from Kotlin, 0..1
-let talkLevel = 0;       // smoothed, per frame
-let activeGesture = null; // { type, startMs }
-let readyReported = false;
-const clock = new THREE.Clock();
-
-// Called from Kotlin ~10x a second while Jarves is speaking: the live
-// audio level (0 = silent, 1 = loud). Drives the glow, the mouth and the
-// head bob. When Jarves is quiet the level is 0 and the figure is idle.
-window.__jarvesSetTalkLevel = function (v) {
-  const n = Number(v);
-  targetTalkLevel = isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
-};
-
-// Called from Kotlin when the user taps Wave / Nod under the panel.
-window.__jarvesGesture = function (name) {
-  if (name !== 'wave' && name !== 'nod') return;
-  activeGesture = { type: name, startMs: performance.now() };
-};
-
-// ---------------------------------------------------------------- hair
-
-// A soft vertical gradient (opaque at the top, fading to nothing at the
-// tip) painted on a canvas, used as the strands' alpha map.
-function makeStrandTexture() {
-  const c = document.createElement('canvas');
-  c.width = 4; c.height = 64;
-  const g = c.getContext('2d');
-  const grad = g.createLinearGradient(0, 0, 0, 64);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.7, 'rgba(255,255,255,0.55)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 4, 64);
-  const tex = new THREE.CanvasTexture(c);
-  return tex;
+function compileShader(type, src) {
+  var s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    var log = gl.getShaderInfoLog(s) || 'shader compile failed';
+    reportError('Avatar shader failed: ' + log);
+    throw new Error(log);
+  }
+  return s;
 }
 
-// A radial glow for the halo sprite behind the head.
+function makeProgram(vsSrc, fsSrc) {
+  var p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    var log = gl.getProgramInfoLog(p) || 'program link failed';
+    reportError('Avatar shader failed: ' + log);
+    throw new Error(log);
+  }
+  return p;
+}
+
+// Weak perspective in the vertex shader — no matrices to get wrong. The
+// figure lives around the origin (head top ~+0.55, chest ~-0.55); uScale
+// fits it to the panel without stretching.
+var VS_COMMON = [
+  'attribute vec3 aPos;',
+  'attribute vec3 aColor;',
+  'attribute float aAlpha;',
+  'uniform vec2 uScale;',
+  'varying vec3 vColor;',
+  'varying float vAlpha;',
+  'void main() {',
+  '  vec2 p = aPos.xy * uScale;',
+  '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
+  '  gl_Position = vec4(p * persp, 0.0, 1.0);',
+  '  vColor = aColor;',
+  '  vAlpha = aAlpha;',
+  '}'
+].join('\n');
+
+var pointsProgram = makeProgram(
+  [
+    'attribute vec3 aPos;',
+    'attribute vec3 aColor;',
+    'attribute float aAlpha;',
+    'attribute float aSize;',
+    'uniform vec2 uScale;',
+    'uniform float uPointScale;',
+    'varying vec3 vColor;',
+    'varying float vAlpha;',
+    'void main() {',
+    '  vec2 p = aPos.xy * uScale;',
+    '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
+    '  gl_Position = vec4(p * persp, 0.0, 1.0);',
+    '  gl_PointSize = aSize * uPointScale * persp;',
+    '  vColor = aColor;',
+    '  vAlpha = aAlpha;',
+    '}'
+  ].join('\n'),
+  [
+    'precision mediump float;',
+    'varying vec3 vColor;',
+    'varying float vAlpha;',
+    'void main() {',
+    '  vec2 d = gl_PointCoord - vec2(0.5);',
+    '  float dist = length(d);',
+    '  if (dist > 0.5) discard;',
+    '  float fall = 1.0 - dist * 2.0;',
+    '  fall = fall * fall;',
+    '  gl_FragColor = vec4(vColor, vAlpha * fall);',
+    '}'
+  ].join('\n')
+);
+
+var linesProgram = makeProgram(
+  VS_COMMON,
+  [
+    'precision mediump float;',
+    'varying vec3 vColor;',
+    'varying float vAlpha;',
+    'void main() {',
+    '  gl_FragColor = vec4(vColor, vAlpha);',
+    '}'
+  ].join('\n')
+);
+
+var quadProgram = makeProgram(
+  [
+    'attribute vec3 aPos;',
+    'attribute vec2 aUV;',
+    'uniform vec2 uScale;',
+    'varying vec2 vUV;',
+    'void main() {',
+    '  vec2 p = aPos.xy * uScale;',
+    '  float persp = 1.0 / (1.0 + aPos.z * 0.25);',
+    '  gl_Position = vec4(p * persp, 0.0, 1.0);',
+    '  vUV = aUV;',
+    '}'
+  ].join('\n'),
+  [
+    'precision mediump float;',
+    'varying vec2 vUV;',
+    'uniform sampler2D uTex;',
+    'uniform float uOpacity;',
+    'void main() {',
+    '  vec4 t = texture2D(uTex, vUV);',
+    '  gl_FragColor = vec4(t.rgb, t.a * uOpacity);',
+    '}'
+  ].join('\n')
+);
+
+gl.enable(gl.BLEND);
+gl.blendFunc(gl.SRC_ALPHA, gl.ONE); // additive: hologram glow
+gl.disable(gl.DEPTH_TEST);
+gl.clearColor(PANEL_BG[0], PANEL_BG[1], PANEL_BG[2], PANEL_BG[3]);
+
+// Halo texture: a soft radial glow, painted once on a canvas.
 function makeHaloTexture() {
-  const c = document.createElement('canvas');
+  var c = document.createElement('canvas');
   c.width = 256; c.height = 256;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  var g = c.getContext('2d');
+  var grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
   grad.addColorStop(0, 'rgba(120,220,255,0.85)');
   grad.addColorStop(0.4, 'rgba(85,180,255,0.28)');
   grad.addColorStop(1, 'rgba(85,180,255,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 256, 256);
-  return new THREE.CanvasTexture(c);
+  var tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+var haloTex = makeHaloTexture();
+
+// Buffers: one interleaved points buffer [x,y,z, r,g,b, a, size],
+// one interleaved lines buffer [x,y,z, r,g,b, a], one static halo quad.
+var pointsBuffer = gl.createBuffer();
+var linesBuffer = gl.createBuffer();
+var quadBuffer = gl.createBuffer();
+var quadIndexBuffer = gl.createBuffer();
+
+function bindAttribs(program, stride, withSize) {
+  var pos = gl.getAttribLocation(program, 'aPos');
+  var col = gl.getAttribLocation(program, 'aColor');
+  var alp = gl.getAttribLocation(program, 'aAlpha');
+  gl.enableVertexAttribArray(pos);
+  gl.vertexAttribPointer(pos, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(col);
+  gl.vertexAttribPointer(col, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(alp);
+  gl.vertexAttribPointer(alp, 1, gl.FLOAT, false, stride, 24);
+  if (withSize) {
+    var siz = gl.getAttribLocation(program, 'aSize');
+    gl.enableVertexAttribArray(siz);
+    gl.vertexAttribPointer(siz, 1, gl.FLOAT, false, stride, 28);
+  }
 }
 
-// Glowing hair strands, like light/smoke: thin ribbons hanging from the
-// head, swaying all the time. They are parented to the head bone, so they
-// follow the head, and their tips drift with sine waves — the hair never
-// stands still. The model's own hair mesh stays underneath for the mass.
-function addHairStrands(head, strandTexture) {
-  const COUNT = 12;
-  const LENGTH = 0.55;
-  for (let i = 0; i < COUNT; i++) {
-    const angle = (-120 + (240 * i) / (COUNT - 1)) * Math.PI / 180;
-    const geo = new THREE.PlaneGeometry(0.028, LENGTH, 1, 12);
-    geo.translate(0, -LENGTH / 2, 0); // top of the ribbon at the attach point
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0x66d9ff,
-      map: strandTexture,
-      transparent: true,
-      opacity: 0.4,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      depthWrite: false
+// ---------------------------------------------------------------- figure
+
+var HEAD_C = [0, 0.38, 0];   // head centre
+var HEAD_R = 0.155;
+var NECK = [0, 0.22, 0];     // head rotation pivot
+var CYAN = [0.35, 0.8, 1.0];
+var HAIR = [0.45, 0.85, 1.0];
+
+// Rotate a point around the neck pivot: yaw (Y), then pitch (X), then
+// roll (Z). Applied on the CPU to the head, eyes, mouth and hair, so the
+// whole head moves as one.
+function rotatePoint(x, y, z, pitch, yaw, roll) {
+  var dx = x - NECK[0], dy = y - NECK[1], dz = z - NECK[2];
+  var cy = Math.cos(yaw), sy = Math.sin(yaw);
+  var x1 = dx * cy + dz * sy, z1 = -dx * sy + dz * cy, y1 = dy;
+  var cx = Math.cos(pitch), sx = Math.sin(pitch);
+  var y2 = y1 * cx - z1 * sx, z2 = y1 * sx + z1 * cx, x2 = x1;
+  var cz = Math.cos(roll), sz = Math.sin(roll);
+  var x3 = x2 * cz - y2 * sz, y3 = x2 * sz + y2 * cz, z3 = z2;
+  return [x3 + NECK[0], y3 + NECK[1], z3 + NECK[2]];
+}
+
+// Head: a sphere of glowing points. Built once; rotated every frame.
+var headBase = [];
+(function buildHead() {
+  for (var la = -75; la <= 75; la += 15) {
+    var lat = la * Math.PI / 180;
+    var ringR = HEAD_R * Math.cos(lat);
+    var y = HEAD_C[1] + HEAD_R * Math.sin(lat);
+    for (var lo = 0; lo < 360; lo += 18) {
+      var lon = lo * Math.PI / 180;
+      headBase.push([
+        HEAD_C[0] + ringR * Math.sin(lon),
+        y,
+        HEAD_C[2] + ringR * Math.cos(lon),
+        0.35 + 0.35 * (0.5 + 0.5 * Math.sin(lat)) // brighter at the top
+      ]);
+    }
+  }
+})();
+
+// Bust / shoulders: lathe rings [y, radius]. Rebuilt every frame so the
+// chest breathes. Rings below the neck swell slightly on the inhale.
+var BUST_RINGS = [
+  [0.22, 0.055], [0.14, 0.09], [0.05, 0.17], [-0.06, 0.27],
+  [-0.18, 0.325], [-0.30, 0.33], [-0.42, 0.29], [-0.52, 0.22]
+];
+var BUST_SEGMENTS = 24;
+
+// Hair: 14 glowing strands hanging from the back of the head, framing
+// the face. Rebuilt every frame — the tips drift on sine waves, so the
+// hair flows continuously like light / smoke and never stands still.
+var HAIR_COUNT = 14;
+var HAIR_SEGMENTS = 15;
+var HAIR_LENGTH = 0.52;
+
+// ---------------------------------------------------------------- state
+
+var targetTalkLevel = 0; // set from Kotlin, 0..1
+var talkLevel = 0;       // smoothed, per frame
+var activeGesture = null; // { type, startMs }
+var startTime = performance.now();
+var uScale = [1.55, 1.55];
+var uPointScale = 1;
+
+window.__jarvesSetTalkLevel = function (v) {
+  var n = Number(v);
+  targetTalkLevel = isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+};
+
+window.__jarvesGesture = function (name) {
+  if (name !== 'wave' && name !== 'nod') return;
+  activeGesture = { type: name, startMs: performance.now() };
+};
+
+// For diagnostics: what the page knows about itself.
+window.__jarvesAvatarStatus = function () {
+  try {
+    return JSON.stringify({
+      alive: true, webgl: glVersion, figure: 'hologram', frames: frameCount
     });
-    const strand = new THREE.Mesh(geo, mat);
-    // Around the back of the head (the head faces +Z; hair is at -Z).
-    strand.position.set(Math.sin(angle) * 0.095, 0.07, -Math.cos(angle) * 0.095);
-    strand.rotation.y = angle;
-    head.add(strand);
-    hairStrands.push({
-      mesh: strand,
-      base: strand.geometry.attributes.position.array.slice(),
-      phase: i * 0.9,
-      baseOpacity: 0.32 + (i % 3) * 0.09
-    });
-  }
-}
+  } catch (e) { return '{"alive":true}'; }
+};
 
-function animateHairStrands(t) {
-  for (const s of hairStrands) {
-    const pos = s.mesh.geometry.attributes.position;
-    const base = s.base;
-    // Rows run down the ribbon (12 segments -> 13 rows, 2 verts each).
-    for (let r = 0; r <= 12; r++) {
-      const k = r / 12; // 0 at the top (attached), 1 at the tip
-      const swayX = Math.sin(t * 1.4 + s.phase + r * 0.55) * 0.035 * k;
-      const swayZ = Math.cos(t * 1.1 + s.phase * 1.7 + r * 0.45) * 0.02 * k;
-      for (let v = 0; v < 2; v++) {
-        const idx = (r * 2 + v) * 3;
-        pos.array[idx] = base[idx] + swayX;
-        pos.array[idx + 1] = base[idx + 1];
-        pos.array[idx + 2] = base[idx + 2] + swayZ;
-      }
-    }
-    pos.needsUpdate = true;
-    // Shimmer: each strand breathes in brightness, and all of them glow
-    // brighter while Jarves speaks.
-    s.mesh.material.opacity = s.baseOpacity *
-      (0.85 + 0.15 * Math.sin(t * 2 + s.phase)) + talkLevel * 0.25;
-  }
-}
-
-// ---------------------------------------------------------------- load
-
-function findBone(root, name) {
-  let found = null;
-  root.traverse(function (o) { if (!found && o.name === name) found = o; });
-  return found;
-}
-
-// Frame head + shoulders: the panel shows the figure from the top of the
-// head to mid-chest, like Stonic's panel — the rest of the body is out of
-// frame below the panel.
-function frameHeadAndShoulders(root) {
-  const box = new THREE.Box3().setFromObject(root);
-  const center = box.getCenter(new THREE.Vector3());
-  root.position.x -= center.x;
-  root.position.z -= center.z;
-  const headTop = box.max.y;
-  const regionHeight = 0.62; // head + shoulders, in metres
-  const targetY = headTop - regionHeight / 2;
-  const dist = (regionHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.12;
-  camera.position.set(0, targetY + 0.02, dist);
-  camera.lookAt(0, targetY, 0);
-  camera.updateProjectionMatrix();
-  return headTop;
-}
-
-function hidePropNodes(root) {
-  // The polyfork Athena carries a spear, a shield and a helmet; a home
-  // avatar should not hold weapons. Hide any such attach/prop nodes when
-  // they exist — harmless for models that have none.
-  root.traverse(function (o) {
-    const n = (o.name || '').toLowerCase();
-    if (n.indexOf('spear') !== -1 || n.indexOf('shield') !== -1 ||
-        n.indexOf('helmet') !== -1) {
-      o.visible = false;
-    }
-  });
-}
-
-function collectMouthMeshes(root) {
-  mouthMeshes = [];
-  root.traverse(function (o) {
-    if (o.isMesh && o.morphTargetDictionary) {
-      const d = o.morphTargetDictionary;
-      const mouthOpen = ('mouthOpen' in d) ? d.mouthOpen : -1;
-      const jawOpen = ('jawOpen' in d) ? d.jawOpen : -1;
-      if (mouthOpen >= 0 || jawOpen >= 0) {
-        mouthMeshes.push({ mesh: o, mouthOpen: mouthOpen, jawOpen: jawOpen });
-      }
-    }
-  });
-}
-
-function onModelLoaded(gltf, label) {
-  model = gltf.scene;
-  hidePropNodes(model);
-  scene.add(model);
-
-  headBone = findBone(model, 'Head');
-  neckBone = findBone(model, 'Neck');
-  spineBone = findBone(model, 'Spine') || findBone(model, 'Spine1');
-  rightShoulder = findBone(model, 'RightShoulder');
-  rightForeArm = findBone(model, 'RightForeArm');
-  collectMouthMeshes(model);
-
-  // The Idle clip is the model's own breathing / sway. Ready Player Me
-  // models have no clips, so they breathe procedurally instead (below).
-  if (gltf.animations && gltf.animations.length > 0) {
-    const idle = THREE.AnimationClip.findByName(gltf.animations, 'Idle') ||
-      gltf.animations[0];
-    mixer = new THREE.AnimationMixer(model);
-    mixer.clipAction(idle).play();
-  }
-
-  const headTop = frameHeadAndShoulders(model);
-
-  // Halo: a soft glow behind the head, pulsing with the idle glow and
-  // brightening while Jarves speaks.
-  if (headBone) {
-    halo = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: makeHaloTexture(),
-      transparent: true,
-      opacity: 0.3,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    }));
-    halo.scale.set(0.95, 0.95, 1);
-    halo.position.set(0, headTop - 0.18, -0.3);
-    scene.add(halo);
-    addHairStrands(headBone, makeStrandTexture());
-  }
-
-  // From here the canvas is opaque panel-dark, so it covers the flat
-  // picture poster the app shows behind the WebView while loading.
-  scene.background = new THREE.Color(PANEL_BG);
-  resize();
-  if (!readyReported) {
-    readyReported = true;
-    reportReady(label);
-  }
-}
-
-function tryLoadModel(index) {
-  if (index >= MODELS.length) {
-    reportError('All avatar models failed to load');
-    return;
-  }
-  const entry = MODELS[index];
-  let settled = false;
-  const timer = setTimeout(function () {
-    if (settled) return;
-    settled = true;
-    tryLoadModel(index + 1);
-  }, LOAD_TIMEOUT_MS);
-  new GLTFLoader().load(
-    entry.url,
-    function (gltf) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try {
-        onModelLoaded(gltf, entry.label);
-      } catch (e) {
-        reportError('Avatar failed to start: ' + (e && e.message ? e.message : e));
-      }
-    },
-    undefined,
-    function () {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      tryLoadModel(index + 1);
-    }
-  );
-}
-
-window.addEventListener('error', function (e) {
-  if (!readyReported) reportError(e && e.message ? e.message : 'Avatar page error');
-});
-
-tryLoadModel(0);
-
-// ---------------------------------------------------------------- loop
-
-// Smooth in/out envelope for one-shot gestures.
 function gestureEnvelope(progress, fadeIn, fadeOut) {
   if (progress < 0 || progress > 1) return 0;
-  const inn = Math.min(1, progress / fadeIn);
-  const out = Math.min(1, (1 - progress) / fadeOut);
+  var inn = Math.min(1, progress / fadeIn);
+  var out = Math.min(1, (1 - progress) / fadeOut);
   return Math.min(inn, out);
+}
+
+function resize() {
+  var w = window.innerWidth, h = window.innerHeight;
+  if (w === 0 || h === 0) return;
+  var dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  var sy = 1.55;
+  var sx = Math.min(2.2, sy * (h / w));
+  uScale = [sx, sy];
+  uPointScale = Math.min(canvas.width, canvas.height) / 380;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------------------------------------------------------------- frame
+
+function buildFrame(t) {
+  // Head angles: serene, slightly downcast (like Stonic's Soni), drifting
+  // slowly. Speaking adds a gentle bob; gestures override briefly.
+  var pitch = 0.12 + Math.sin(t * 0.35) * 0.02;
+  var yaw = Math.sin(t * 0.22) * 0.10;
+  var roll = Math.sin(t * 0.30) * 0.015;
+  if (talkLevel > 0.02) {
+    pitch += talkLevel * 0.06 * (0.5 + 0.5 * Math.sin(t * 9));
+    yaw += talkLevel * 0.03 * Math.sin(t * 7.3);
+  }
+  var hairBoost = 1;
+  if (activeGesture) {
+    if (activeGesture.type === 'nod') {
+      var p = (performance.now() - activeGesture.startMs) / 1200;
+      if (p >= 1) { activeGesture = null; }
+      else { pitch += 0.18 * Math.sin(p * Math.PI * 3) * gestureEnvelope(p, 0.15, 0.25); }
+    } else if (activeGesture.type === 'wave') {
+      var pw = (performance.now() - activeGesture.startMs) / 1800;
+      if (pw >= 1) { activeGesture = null; }
+      else {
+        var env = gestureEnvelope(pw, 0.2, 0.3);
+        roll += 0.16 * Math.sin(pw * Math.PI * 4) * env;
+        hairBoost = 1 + 1.5 * env; // the hair sweeps with the wave
+      }
+    }
+  }
+
+  var glowPulse = 0.5 + 0.5 * Math.sin(t * (Math.PI * 2 / 4));
+  var talkGlow = talkLevel * 0.35;
+
+  var points = []; // [x,y,z, r,g,b, a, size] x N
+  var lines = [];  // [x,y,z, r,g,b, a] x N
+
+  function pushPoint(arr, x, y, z, r, g, b, a, size) {
+    arr.push(x, y, z, r, g, b, a, size);
+  }
+  function pushLineVert(arr, x, y, z, r, g, b, a) {
+    arr.push(x, y, z, r, g, b, a);
+  }
+
+  // Head sphere, rotated as one with the eyes and mouth.
+  for (var i = 0; i < headBase.length; i++) {
+    var hb = headBase[i];
+    var rp = rotatePoint(hb[0], hb[1], hb[2], pitch, yaw, roll);
+    var bright = 0.85 + 0.15 * Math.sin(t * 2 + i * 0.7);
+    pushPoint(points, rp[0], rp[1], rp[2],
+      CYAN[0], CYAN[1], CYAN[2],
+      hb[3] * bright + talkGlow * 0.2, 3.2);
+  }
+
+  // Eyes: two small bright clusters on the face.
+  var eyeY = 0.405, eyeZ = 0.142, eyeX = 0.055;
+  var eyeOffsets = [[0, 0], [-0.012, 0], [0.012, 0], [0, 0.012], [0, -0.012]];
+  for (var s = -1; s <= 1; s += 2) {
+    for (var e = 0; e < eyeOffsets.length; e++) {
+      var ep = rotatePoint(s * eyeX + eyeOffsets[e][0], eyeY + eyeOffsets[e][1],
+        eyeZ, pitch, yaw, roll);
+      pushPoint(points, ep[0], ep[1], ep[2], 0.8, 0.95, 1.0, 0.95, 6.5);
+    }
+  }
+
+  // Mouth: a row of points on the face that opens with the voice — the
+  // spread flutters a little so it reads as speech, not a held-open mouth.
+  var mouthOpen = talkLevel * (0.7 + 0.3 * Math.sin(t * 11)) * 0.03;
+  for (var m = -4; m <= 4; m++) {
+    var mx = m * 0.011;
+    var my = 0.295 + ((m % 2 === 0) ? mouthOpen : -mouthOpen) * 0.5;
+    var mp = rotatePoint(mx, my, 0.148, pitch, yaw, roll);
+    pushPoint(points, mp[0], mp[1], mp[2], 0.55, 0.9, 1.0, 0.35 + talkLevel * 0.5, 4.5);
+  }
+
+  // Bust: breathing rings of points + line hoops for structure.
+  var breath = Math.sin(t * (Math.PI * 2 / 4.5));
+  for (var r = 0; r < BUST_RINGS.length; r++) {
+    var ry = BUST_RINGS[r][0], rr = BUST_RINGS[r][1];
+    if (ry < 0.05) { rr *= 1 + 0.025 * breath; }
+    var ringAlpha = 0.30 + 0.18 * (1 - r / BUST_RINGS.length);
+    var ringPts = [];
+    for (var s2 = 0; s2 < BUST_SEGMENTS; s2++) {
+      var a = (s2 / BUST_SEGMENTS) * Math.PI * 2;
+      var px = Math.sin(a) * rr, pz = Math.cos(a) * rr;
+      ringPts.push([px, ry, pz]);
+      pushPoint(points, px, ry, pz,
+        CYAN[0], CYAN[1], CYAN[2], ringAlpha + talkGlow * 0.15, 3.0);
+    }
+    for (var s3 = 0; s3 < BUST_SEGMENTS; s3++) {
+      var p0 = ringPts[s3], p1 = ringPts[(s3 + 1) % BUST_SEGMENTS];
+      pushLineVert(lines, p0[0], p0[1], p0[2], CYAN[0], CYAN[1], CYAN[2], ringAlpha * 0.8);
+      pushLineVert(lines, p1[0], p1[1], p1[2], CYAN[0], CYAN[1], CYAN[2], ringAlpha * 0.8);
+    }
+  }
+
+  // Hair strands: thin glowing ribbons, tips drifting on sine waves.
+  for (var h = 0; h < HAIR_COUNT; h++) {
+    var phi = (-115 + (230 * h) / (HAIR_COUNT - 1)) * Math.PI / 180;
+    var phase = h * 0.9;
+    var bx = Math.sin(phi) * 0.125, by = 0.46, bz = -Math.cos(phi) * 0.125;
+    var prev = null;
+    for (var k = 0; k <= HAIR_SEGMENTS; k++) {
+      var kk = k / HAIR_SEGMENTS;
+      var swayX = Math.sin(t * 1.4 + phase + k * 0.55) * 0.035 * kk * hairBoost;
+      var swayZ = Math.cos(t * 1.1 + phase * 1.7 + k * 0.45) * 0.02 * kk * hairBoost;
+      var vx = bx + Math.sin(phi) * 0.004 * k + swayX;
+      var vy = by - HAIR_LENGTH * kk;
+      var vz = bz - Math.cos(phi) * 0.004 * k + swayZ;
+      var vr = rotatePoint(vx, vy, vz, pitch, yaw, roll);
+      var aFade = (0.55 * (1 - kk)) * (0.85 + 0.15 * Math.sin(t * 2 + phase)) + talkGlow * 0.2;
+      if (prev) {
+        pushLineVert(lines, prev[0], prev[1], prev[2], HAIR[0], HAIR[1], HAIR[2], prev[3]);
+        pushLineVert(lines, vr[0], vr[1], vr[2], HAIR[0], HAIR[1], HAIR[2], aFade);
+      }
+      prev = [vr[0], vr[1], vr[2], aFade];
+    }
+  }
+
+  return { points: points, lines: lines, glowPulse: glowPulse };
 }
 
 function animate() {
   requestAnimationFrame(animate);
-  const dt = Math.min(clock.getDelta(), 0.05);
-  const t = clock.elapsedTime;
-
-  // Smooth the voice level so the glow and mouth follow speech instead of
-  // jumping with every audio chunk.
+  var t = (performance.now() - startTime) / 1000;
   talkLevel += (targetTalkLevel - talkLevel) * 0.25;
 
-  if (mixer) mixer.update(dt);
-
-  // Idle — breathing, head tilt, glow pulse. The Idle clip already
-  // breathes when the model has one; the procedural parts below are the
-  // slow head drift and the glow, which the clip does not do.
-  if (headBone) {
-    // Serene and slightly downcast, like Stonic's Soni: the head rests
-    // tilted a little down, drifting slowly side to side.
-    let pitch = 0.12 + Math.sin(t * 0.35) * 0.02;
-    let yaw = Math.sin(t * 0.22) * 0.10;
-    let roll = Math.sin(t * 0.30) * 0.015;
-    // Speaking: the head bobs gently with the voice.
-    if (talkLevel > 0.02) {
-      pitch += talkLevel * 0.06 * (0.5 + 0.5 * Math.sin(t * 9));
-      yaw += talkLevel * 0.03 * Math.sin(t * 7.3);
-    }
-    // Gestures override the head after the clip, for their duration.
-    if (activeGesture && activeGesture.type === 'nod') {
-      const p = (performance.now() - activeGesture.startMs) / 1200;
-      if (p >= 1) { activeGesture = null; }
-      else { pitch += 0.18 * Math.sin(p * Math.PI * 3) * gestureEnvelope(p, 0.15, 0.25); }
-    }
-    headBone.rotation.set(pitch, yaw, roll);
-  }
-  if (spineBone && !mixer) {
-    // No Idle clip (Ready Player Me): breathe procedurally — the chest
-    // rises and falls slowly, so the figure never stands still.
-    spineBone.rotation.x = Math.sin(t * (Math.PI * 2 / 4.5)) * 0.03;
-  }
-  if (activeGesture && activeGesture.type === 'wave') {
-    const p = (performance.now() - activeGesture.startMs) / 1800;
-    if (p >= 1) { activeGesture = null; }
-    else {
-      const env = gestureEnvelope(p, 0.2, 0.3);
-      if (rightShoulder) rightShoulder.rotation.z = -1.8 * env;
-      if (rightForeArm) rightForeArm.rotation.z = Math.sin(p * Math.PI * 6) * 0.45 * env;
-    }
+  var frame;
+  try {
+    frame = buildFrame(t);
+  } catch (e) {
+    if (!readyReported) reportError('Avatar failed to start: ' + (e && e.message ? e.message : e));
+    return;
   }
 
-  // The mouth: when the model has a mouth/jaw morph (Ready Player Me with
-  // ARKit/Oculus Visemes), open it with the voice level, fluttering a
-  // little so it reads as speech rather than a held-open mouth.
-  if (mouthMeshes.length > 0) {
-    const open = talkLevel * (0.7 + 0.3 * Math.sin(t * 11));
-    for (const m of mouthMeshes) {
-      if (m.mouthOpen >= 0) m.mesh.morphTargetInfluences[m.mouthOpen] = open;
-      if (m.jawOpen >= 0) m.mesh.morphTargetInfluences[m.jawOpen] = open * 0.7;
-    }
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  // Halo behind the head: soft glow, pulsing at idle, bright while speaking.
+  var haloScale = 0.9 + frame.glowPulse * 0.05 + talkLevel * 0.15;
+  var haloOpacity = 0.22 + frame.glowPulse * 0.08 + talkLevel * 0.35;
+  var hs = 0.45 * haloScale, hy = 0.38;
+  var quadVerts = [
+    -hs, hy + hs, -0.25, 0, 1,
+     hs, hy + hs, -0.25, 1, 1,
+     hs, hy - hs, -0.25, 1, 0,
+    -hs, hy - hs, -0.25, 0, 0
+  ];
+  gl.useProgram(quadProgram);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(quadVerts), gl.DYNAMIC_DRAW);
+  var qPos = gl.getAttribLocation(quadProgram, 'aPos');
+  var qUV = gl.getAttribLocation(quadProgram, 'aUV');
+  gl.enableVertexAttribArray(qPos);
+  gl.vertexAttribPointer(qPos, 3, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(qUV);
+  gl.vertexAttribPointer(qUV, 2, gl.FLOAT, false, 20, 12);
+  gl.uniform2fv(gl.getUniformLocation(quadProgram, 'uScale'), uScale);
+  gl.uniform1f(gl.getUniformLocation(quadProgram, 'uOpacity'), haloOpacity);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, haloTex);
+  gl.uniform1i(gl.getUniformLocation(quadProgram, 'uTex'), 0);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, quadIndexBuffer);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 2, 0, 2, 3]), gl.DYNAMIC_DRAW);
+  gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0);
+
+  // Points: the head, eyes, mouth and bust.
+  gl.useProgram(pointsProgram);
+  gl.bindBuffer(gl.ARRAY_BUFFER, pointsBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.points), gl.DYNAMIC_DRAW);
+  bindAttribs(pointsProgram, 32, true);
+  gl.uniform2fv(gl.getUniformLocation(pointsProgram, 'uScale'), uScale);
+  gl.uniform1f(gl.getUniformLocation(pointsProgram, 'uPointScale'), uPointScale);
+  gl.drawArrays(gl.POINTS, 0, frame.points.length / 8);
+
+  // Lines: bust hoops and flowing hair strands.
+  gl.useProgram(linesProgram);
+  gl.bindBuffer(gl.ARRAY_BUFFER, linesBuffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(frame.lines), gl.DYNAMIC_DRAW);
+  bindAttribs(linesProgram, 28, false);
+  gl.uniform2fv(gl.getUniformLocation(linesProgram, 'uScale'), uScale);
+  gl.drawArrays(gl.LINES, 0, frame.lines.length / 7);
+
+  frameCount++;
+  if (!readyReported) {
+    readyReported = true;
+    reportReady('hologram · ' + glVersion);
   }
-
-  animateHairStrands(t);
-
-  // The glow: soft pulse at idle, bright while speaking. The light in
-  // front of the figure and the halo behind the head both follow it.
-  const glowPulse = 0.5 + 0.5 * Math.sin(t * (Math.PI * 2 / 4));
-  glowLight.intensity = 1.2 + glowPulse * 0.5 + talkLevel * 2.5;
-  if (halo) {
-    halo.material.opacity = 0.22 + glowPulse * 0.08 + talkLevel * 0.35;
-    const s = 0.9 + glowPulse * 0.05 + talkLevel * 0.15;
-    halo.scale.set(s, s, 1);
-  }
-
-  renderer.render(scene, camera);
 }
-animate();
+
+try {
+  animate();
+} catch (e) {
+  if (!readyReported) reportError('Avatar failed to start: ' + (e && e.message ? e.message : e));
+}
 </script>
 </body>
 </html>

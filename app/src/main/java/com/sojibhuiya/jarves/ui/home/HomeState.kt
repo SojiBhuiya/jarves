@@ -363,6 +363,28 @@ fun avatarVoiceStatusText(state: AvatarVoiceState, wakeState: WakeWordState): St
             else "Tap the avatar to talk"
     }
 
+/**
+ * 0.2.50: one diagnostics line for the 3D avatar (Settings → Advanced →
+ * Diagnostics), so a phone test can be argued from facts instead of
+ * guesses. The figure is built into the page — there are no downloads —
+ * so the line records the load state, which figure is showing, and the
+ * exact failure reason when it failed. [model] is the label the page
+ * reported on ready (e.g. "hologram · WebGL2"); [error] is the exact
+ * message the page, the WebView watchdog, or the load timeout reported.
+ */
+fun avatarDiagnosticsText(
+    state: Avatar3dLoadState,
+    model: String,
+    error: String
+): String = when (state) {
+    Avatar3dLoadState.READY ->
+        "3D avatar: READY ($model) | downloads: none (built-in figure)"
+    Avatar3dLoadState.LOADING ->
+        "3D avatar: LOADING… | downloads: none (built-in figure)"
+    Avatar3dLoadState.FAILED ->
+        "3D avatar: FAILED — ${error.ifBlank { "unknown reason" }} | downloads: none (built-in figure)"
+}
+
 /** The two tabs under the avatar panel, like Stonic's Visual Hub / Gesture. */
 enum class AvatarTab {
     VISUAL_HUB,

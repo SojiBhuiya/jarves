@@ -475,5 +475,41 @@ class HomeStateTest {
         )
         assertEquals(listOf("b", "c", "a"), historyForMemory(chats).map { it.id })
     }
+
+    // 0.2.50: the 3D avatar diagnostics line — a phone test must be
+    // arguable from facts, so the line records the state, the figure,
+    // and the exact failure reason.
+    @Test
+    fun `avatar diagnostics says READY with the figure that is showing`() {
+        val line = avatarDiagnosticsText(
+            Avatar3dLoadState.READY, "hologram · WebGL2", ""
+        )
+        assertTrue(line.contains("READY"))
+        assertTrue(line.contains("hologram · WebGL2"))
+        assertTrue(line.contains("downloads: none"))
+    }
+
+    @Test
+    fun `avatar diagnostics says LOADING while the figure starts`() {
+        val line = avatarDiagnosticsText(Avatar3dLoadState.LOADING, "", "")
+        assertTrue(line.contains("LOADING"))
+        assertTrue(line.contains("downloads: none"))
+    }
+
+    @Test
+    fun `avatar diagnostics keeps the exact failure reason`() {
+        val line = avatarDiagnosticsText(
+            Avatar3dLoadState.FAILED, "", "WebGL is not available on this device"
+        )
+        assertTrue(line.contains("FAILED"))
+        assertTrue(line.contains("WebGL is not available on this device"))
+    }
+
+    @Test
+    fun `avatar diagnostics never hides a blank failure reason`() {
+        val line = avatarDiagnosticsText(Avatar3dLoadState.FAILED, "", "")
+        assertTrue(line.contains("FAILED"))
+        assertTrue(line.contains("unknown reason"))
+    }
 }
 

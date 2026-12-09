@@ -83,13 +83,17 @@ import com.sojibhuiya.jarves.ui.theme.JarvesTypography
  *
  * - No title text at the top and no drawer any more (0.2.48: the drawer is
  *   gone).
- * - 0.2.49: the avatar is a REAL 3D figure (WebView + Three.js — see
- *   Avatar3dView), head + shoulders in a framed panel with sci-fi corner
- *   brackets, like Stonic's Soni. The flat picture stays behind it as a
- *   poster while the 3D loads, and stays for good if the 3D page or every
- *   model fails — Home never goes blank. Tapping the panel starts / stops
- *   the live voice session, like the old voice orb. If the avatar bytes
- *   ever fail to decode, the old orb is shown instead.
+ * - 0.2.50: the avatar is a REAL 3D figure (WebView + plain WebGL — see
+ *   Avatar3dView), a glowing holographic woman, head + shoulders, in a
+ *   framed panel with sci-fi corner brackets, like Stonic's Soni. The
+ *   figure is built into the page: no downloads, so it cannot fail the
+ *   way 0.2.49 did (CDN + model fetch dying silently, leaving only the
+ *   swaying flat picture). The flat picture shows only as a still poster
+ *   while the 3D loads, with a "Loading 3D avatar…" line; if the 3D
+ *   cannot start, the panel says so plainly with the reason and a
+ *   "Try again" button instead of swaying a picture. Tapping the panel
+ *   starts / stops the live voice session, like the old voice orb. If
+ *   the avatar bytes ever fail to decode, the old orb is shown instead.
  * - Under the panel, Stonic-style: a status line ("Jarves is speaking"
  *   with audio bars, "Jarves is thinking" with a spinner, listening /
  *   silent), then the Visual Hub / Gesture tabs.
@@ -112,10 +116,14 @@ fun JarvesHomeScreen(
     // 0.2.49: the 3D avatar — its load state, the WebView controller, the
     // live voice level (0..1) and the derived voice state for the status
     // line, plus the Your World items for the Visual Hub tab.
+    // 0.2.50: avatar3dError is the exact failure reason (kept, not thrown
+    // away like in 0.2.49) and onRetryAvatar3d restarts the 3D load.
     avatar3dState: Avatar3dLoadState,
     avatar3dController: Avatar3dController,
     onAvatar3dReady: (String) -> Unit,
     onAvatar3dError: (String) -> Unit,
+    avatar3dError: String,
+    onRetryAvatar3d: () -> Unit,
     talkLevel: Float,
     voiceState: AvatarVoiceState,
     yourWorldItems: List<YourWorldItem>,
@@ -128,29 +136,15 @@ fun JarvesHomeScreen(
     onOpenChat: () -> Unit,
     onOpenYourWorld: () -> Unit
 ) {
-    // 0.2.48: gentle idle motion — the avatar is a still picture, so the
-    // motion is a slow drift + breathing scale + glow pulse + a tiny sway,
-    // all in graphicsLayer (no layout work, cheap on battery). This is a
-    // subtle motion effect, not a live 3D character.
+    // 0.2.50: the swaying flat picture is gone — it was all the user saw
+    // in 0.2.49 ("একটি ছবি ঢুলছে"), and a swaying picture is not a 3D
+    // avatar. The picture now shows only as a still poster while the 3D
+    // figure loads (under a second: no downloads), and if the 3D cannot
+    // start the panel says so plainly with the reason and a retry button
+    // instead of swaying a picture. The life is in the 3D figure itself
+    // (flowing hair, breathing, speaking glow) and in the panel chrome
+    // below: the border glow, the light sweep and the side glows.
     val avatarMotion = rememberInfiniteTransition(label = "avatarMotion")
-    val driftY by avatarMotion.animateFloat(
-        initialValue = -AvatarMotion.DRIFT_DP,
-        targetValue = AvatarMotion.DRIFT_DP,
-        animationSpec = infiniteRepeatable(
-            tween(AvatarMotion.DRIFT_MILLIS, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "drift"
-    )
-    val breathe by avatarMotion.animateFloat(
-        initialValue = AvatarMotion.BREATHE_MIN,
-        targetValue = AvatarMotion.BREATHE_MAX,
-        animationSpec = infiniteRepeatable(
-            tween(AvatarMotion.BREATHE_MILLIS, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "breathe"
-    )
     val glow by avatarMotion.animateFloat(
         initialValue = AvatarMotion.GLOW_MIN,
         targetValue = AvatarMotion.GLOW_MAX,
@@ -159,15 +153,6 @@ fun JarvesHomeScreen(
             RepeatMode.Reverse
         ),
         label = "glow"
-    )
-    val sway by avatarMotion.animateFloat(
-        initialValue = -AvatarMotion.SWAY_DEGREES,
-        targetValue = AvatarMotion.SWAY_DEGREES,
-        animationSpec = infiniteRepeatable(
-            tween(AvatarMotion.SWAY_MILLIS, easing = FastOutSlowInEasing),
-            RepeatMode.Reverse
-        ),
-        label = "sway"
     )
     // 0.2.49: Stonic-style life — a slow light sweep travels across the
     // figure, side glows pulse in opposite phase (the hair shimmer), and
@@ -233,12 +218,14 @@ fun JarvesHomeScreen(
                 .onSizeChanged { panelWidthPx = it.width.toFloat() },
             contentAlignment = Alignment.Center
         ) {
-            // 0.2.49: the 3D figure renders on top of the flat picture.
-            // The picture is the poster: it shows while the 3D loads, and
-            // it stays if the 3D page or every model fails. The WebView is
-            // transparent until the first 3D frame paints, so the poster
-            // shows through meanwhile; once the figure is READY the poster
-            // is removed and the opaque 3D canvas covers the panel.
+            // 0.2.50: the 3D figure renders on top of a still poster. The
+            // picture shows ONLY while the 3D loads (under a second — the
+            // figure is built into the page, no downloads), and it does
+            // NOT sway any more: the swaying picture was all the user saw
+            // in 0.2.49. Once the figure is READY the poster is removed
+            // and the opaque 3D canvas covers the panel. If the 3D
+            // cannot start, the panel says so plainly (below) instead of
+            // swaying a picture.
             if (avatar3dState != Avatar3dLoadState.FAILED) {
                 Avatar3dView(
                     controller = avatar3dController,
@@ -247,32 +234,19 @@ fun JarvesHomeScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            if (avatar3dState != Avatar3dLoadState.READY) {
-                // The poster's own gentle motion (drift + breathing + sway)
-                // lives on the picture only — the 3D figure has its own
-                // life, and a native WebView must not be transformed every
-                // frame. The motion constants are the 0.2.48/0.2.49 ones.
-                val posterMotion = Modifier.graphicsLayer {
-                    translationY = driftY
-                    scaleX = breathe
-                    scaleY = breathe
-                    rotationZ = sway
-                }
+            if (avatar3dState == Avatar3dLoadState.LOADING) {
                 if (avatarBitmap != null) {
                     Image(
                         bitmap = avatarBitmap.asImageBitmap(),
                         contentDescription = "Jarves — tap to talk",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(posterMotion)
+                        modifier = Modifier.fillMaxSize()
                     )
                 } else {
                     // Fallback: the old voice orb, so a bad asset never blanks Home.
                     Box(
                         Modifier
                             .size(166.dp)
-                            .then(posterMotion)
                             .background(if (connected) Color(0xFF12465A) else Color(0xFF0D2940), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
@@ -283,6 +257,14 @@ fun JarvesHomeScreen(
                         )
                     }
                 }
+                Text(
+                    text = "Loading 3D avatar…",
+                    color = JarvesColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 14.dp)
+                )
             }
             // Tap anywhere on the panel to talk — one transparent layer,
             // so it works whether the 3D figure or the flat picture shows.
@@ -293,6 +275,41 @@ fun JarvesHomeScreen(
                     .fillMaxSize()
                     .clickable(onClickLabel = "Talk to Jarves", onClick = onVoiceClick)
             )
+            // 0.2.50: if the 3D cannot start, say so plainly — the reason
+            // and a retry — instead of silently swaying a picture. This
+            // block sits above the tap layer so the button can be tapped.
+            if (avatar3dState == Avatar3dLoadState.FAILED) {
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "3D avatar could not start",
+                        color = Color(0xFFFF9D9D),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = avatar3dError.ifBlank { "Unknown reason" },
+                        color = JarvesColors.TextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(onClick = onRetryAvatar3d) {
+                        Text(
+                            text = "Try again",
+                            color = JarvesColors.Accent,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
             // Light sweep: a bright band travelling across the figure.
             Box(
                 Modifier

@@ -1,33 +1,46 @@
 package com.sojibhuiya.jarves.ui.home
 
 import android.annotation.SuppressLint
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 0.2.49: the real 3D avatar — a WebView running Three.js (see
- * app/src/main/assets/avatar3d/avatar.html).
+ * 0.2.50: the real 3D avatar — a WebView running the procedural hologram
+ * in app/src/main/assets/avatar3d/avatar.html (plain hand-written WebGL:
+ * NO Three.js, NO CDN, NO model download — see that file for why 0.2.49
+ * failed silently on the phone).
  *
  * Why a WebView and not a native 3D engine (SceneView/Filament): no new
  * Gradle dependency, no native libraries, no extra megabytes in the APK.
- * Three.js loads from a CDN and the model from a public URL, so the app
- * itself ships no model file — the GitHub push path carries text only, and
- * a binary model could not be pushed that way. The price is network: the
- * avatar needs internet to load (Jarves voice needs it anyway), and if the
- * page or every model fails, the flat picture stays instead — Home never
- * goes blank.
- *
- * The page reports back through the "JarvesAvatar" bridge: onReady when a
- * model renders its first frame, onError when the page or every model
- * fails. Kotlin feeds the live audio level in through [setTalkLevel] and
+ * The page reports back through the "JarvesAvatar" bridge: onReady when
+ * the first 3D frame is painted, onError when the page cannot start.
+ * Kotlin feeds the live audio level in through [setTalkLevel] and
  * one-shot gestures through [sendGesture]; both are plain
  * evaluateJavascript calls, so a dead page just ignores them.
+ *
+ * 0.2.50: a failure can no longer be silent. The old page could die
+ * without a word (a failed CDN import meant the module — and its error
+ * handler — never ran, and this view had no page-error handling at
+ * all). Now three watchdogs report it:
+ * - [WebViewClient.onReceivedError] / [WebViewClient.onReceivedHttpError]:
+ *   the page itself failed to load.
+ * - [WebViewClient.onPageFinished] + a delayed check of
+ *   `window.__jarvesAvatarAlive`: the page loaded but its script never
+ *   started.
+ * - [WebChromeClient.onConsoleMessage]: an uncaught JS error in the page.
+ * Only the first report wins (see [reported]), so the load state flips
+ * exactly once, to READY or to FAILED with the reason kept.
  */
 class Avatar3dController {
 
@@ -87,26 +100,100 @@ fun Avatar3dView(
             WebView(context).apply {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
-                // The page is local HTML; Three.js and the model come from
-                // CDNs, so the cache is what makes the second open fast.
+                // The page is local HTML with no downloads at all (0.2.50:
+                // the figure is built into the page), so the cache only
+                // matters for the second open.
                 settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                // Only the first report wins: onReady, onError, the page
+                // watchdog and console errors all funnel through these.
+                val reported = AtomicBoolean(false)
+                fun reportReadyOnce(model: String) {
+                    if (reported.compareAndSet(false, true)) onReady(model)
+                }
+                fun reportErrorOnce(message: String) {
+                    if (reported.compareAndSet(false, true)) onError(message)
+                }
                 webViewClient = object : WebViewClient() {
                     // The page must never navigate away (no links in it,
-                    // but a failed CDN redirect must not take over Home).
+                    // but a failed redirect must not take over Home).
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
                         request: WebResourceRequest
                     ): Boolean = true
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: WebResourceError
+                    ) {
+                        if (request.isForMainFrame) {
+                            reportErrorOnce(
+                                "Avatar page failed to load (${error.description})"
+                            )
+                        }
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun onReceivedError(
+                        view: WebView,
+                        errorCode: Int,
+                        description: String?,
+                        failingUrl: String?
+                    ) {
+                        reportErrorOnce(
+                            "Avatar page failed to load (${description ?: "error $errorCode"})"
+                        )
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        errorResponse: WebResourceResponse
+                    ) {
+                        if (request.isForMainFrame) {
+                            reportErrorOnce(
+                                "Avatar page failed to load (HTTP ${errorResponse.statusCode})"
+                            )
+                        }
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        // The page's script sets __jarvesAvatarAlive as
+                        // its very first statement. If it is still false
+                        // a few seconds after the page finished, the
+                        // script never ran — the silent death of 0.2.49.
+                        view.postDelayed({
+                            view.evaluateJavascript(
+                                "(window.__jarvesAvatarAlive === true) ? 'alive' : 'dead'"
+                            ) { result ->
+                                if (result != "\"alive\"") {
+                                    reportErrorOnce("Avatar page did not start")
+                                }
+                            }
+                        }, 4000)
+                    }
+                }
+                webChromeClient = object : WebChromeClient() {
+                    override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                        if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                            reportErrorOnce("Avatar error: ${message.message()}")
+                        }
+                        return true
+                    }
                 }
                 addJavascriptInterface(
-                    Avatar3dBridge(this, onReady, onError),
+                    Avatar3dBridge(
+                        this,
+                        onReady = ::reportReadyOnce,
+                        onError = ::reportErrorOnce
+                    ),
                     "JarvesAvatar"
                 )
                 controller.webView = this
-                // A synthetic https origin: the page is local HTML, but
-                // with an https base URL its fetches follow normal CORS
-                // rules (the CDNs send Access-Control-Allow-Origin: *).
+                // A synthetic https origin: the page is local HTML, and
+                // with an https base URL its (zero) fetches would follow
+                // normal CORS rules.
                 val html = context.assets.open("avatar3d/avatar.html")
                     .bufferedReader().use { it.readText() }
                 loadDataWithBaseURL(
