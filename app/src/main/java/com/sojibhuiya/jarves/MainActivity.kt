@@ -248,42 +248,6 @@ private fun AgiApp() {
         }
     }
 
-    // 0.2.49: the avatar's voice — about 7 times a second, read the real
-    // audio level and the speech timestamps from the engine, derive the
-    // voice state (speaking / thinking / listening / idle) and feed the
-    // level into the 3D page so the glow and mouth follow the voice. With
-    // no session the level is 0 and the state comes from the wake machine.
-    LaunchedEffect(engine, connected, connecting, wakeState) {
-        while (true) {
-            val eng = engine
-            if (eng != null && connected) {
-                val level = eng.playbackLevel()
-                talkLevel = level
-                avatar3dController.setTalkLevel(level)
-                avatarVoice = avatarVoiceState(
-                    connected = true,
-                    connecting = false,
-                    wakeState = wakeState,
-                    nowMillis = System.currentTimeMillis(),
-                    lastUserSpeechMillis = eng.lastUserSpeechMillis(),
-                    lastResponseAudioMillis = eng.lastResponseAudioMillis()
-                )
-            } else {
-                talkLevel = 0f
-                avatar3dController.setTalkLevel(0f)
-                avatarVoice = avatarVoiceState(
-                    connected = false,
-                    connecting = connecting,
-                    wakeState = wakeState,
-                    nowMillis = System.currentTimeMillis(),
-                    lastUserSpeechMillis = 0L,
-                    lastResponseAudioMillis = 0L
-                )
-            }
-            kotlinx.coroutines.delay(150)
-        }
-    }
-
     /** Keeps the Compose-visible wake state in sync with the state machine. */
     fun refreshWakeState() {
         wakeState = wakeMachine.state
@@ -369,6 +333,44 @@ private fun AgiApp() {
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf<GeminiLiveVoice?>(null) }
+
+    // 0.2.49: the avatar's voice — about 7 times a second, read the real
+    // audio level and the speech timestamps from the engine, derive the
+    // voice state (speaking / thinking / listening / idle) and feed the
+    // level into the 3D page so the glow and mouth follow the voice. With
+    // no session the level is 0 and the state comes from the wake machine.
+    // (Sits here, after engine/connected/connecting are declared above:
+    // Kotlin locals cannot be referenced before their declaration.)
+    LaunchedEffect(engine, connected, connecting, wakeState) {
+        while (true) {
+            val eng = engine
+            if (eng != null && connected) {
+                val level = eng.playbackLevel()
+                talkLevel = level
+                avatar3dController.setTalkLevel(level)
+                avatarVoice = avatarVoiceState(
+                    connected = true,
+                    connecting = false,
+                    wakeState = wakeState,
+                    nowMillis = System.currentTimeMillis(),
+                    lastUserSpeechMillis = eng.lastUserSpeechMillis(),
+                    lastResponseAudioMillis = eng.lastResponseAudioMillis()
+                )
+            } else {
+                talkLevel = 0f
+                avatar3dController.setTalkLevel(0f)
+                avatarVoice = avatarVoiceState(
+                    connected = false,
+                    connecting = connecting,
+                    wakeState = wakeState,
+                    nowMillis = System.currentTimeMillis(),
+                    lastUserSpeechMillis = 0L,
+                    lastResponseAudioMillis = 0L
+                )
+            }
+            kotlinx.coroutines.delay(150)
+        }
+    }
     var providers by remember { mutableStateOf<List<ApiProviderRecord>>(emptyList()) }
     var providersLoaded by remember { mutableStateOf(false) }
 

@@ -982,11 +982,11 @@ internal class GeminiLiveVoice(
                                 // phone test can show numbers instead of guesses.
                                 if (firstAudioOutMillis == null) {
                                     firstAudioOutMillis = now()
-                                    searchTimeline.mark(now(), "first audio out ${now() - sessionTimeline.sessionStartMillis}ms after session start")
+                                    searchTimeline.mark("first audio out ${now() - sessionTimeline.sessionStartMillis}ms after session start", now())
                                 }
                                 if (lastUserSpeechMillis > 0L && lastResponseAudioDelayMillis == null) {
                                     lastResponseAudioDelayMillis = now() - lastUserSpeechMillis
-                                    searchTimeline.mark(now(), "first response audio ${lastResponseAudioDelayMillis}ms after user speech")
+                                    searchTimeline.mark("first response audio ${lastResponseAudioDelayMillis}ms after user speech", now())
                                 }
                                 // Task B evidence: did the model speak *before* the result came, or
                                 // only alongside it? This mark is what the phone report needs.
