@@ -1,5 +1,8 @@
 package com.sojibhuiya.jarves.ui.home
 
+import android.speech.SpeechRecognizer
+import com.sojibhuiya.jarves.chat.ChatMessage
+import com.sojibhuiya.jarves.chat.Conversation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -172,4 +175,208 @@ class HomeStateTest {
         val links = extractLinks("https://a.com/x https://a.com/x")
         assertEquals(listOf("https://a.com/x"), links)
     }
+
+    // ---- 0.2.48: mic handover ----------------------------------------------
+
+    @Test
+    fun `chat mic started stops the wake listener`() {
+        val handover = MicHandover()
+        assertTrue(handover.wakeListenerShouldRun())
+        handover.onChatMicStarted()
+        assertFalse(handover.wakeListenerShouldRun())
+        assertEquals(MicOwner.CHAT_STT, handover.owner)
+    }
+
+    @Test
+    fun `chat mic ended lets the wake listener run again`() {
+        val handover = MicHandover()
+        handover.onChatMicStarted()
+        handover.onChatMicEnded()
+        assertTrue(handover.wakeListenerShouldRun())
+        assertEquals(MicOwner.WAKE_LISTENER, handover.owner)
+    }
+
+    @Test
+    fun `a live session owns the mic and neither recogniser runs`() {
+        val handover = MicHandover()
+        handover.onLiveSessionStarted()
+        assertFalse(handover.wakeListenerShouldRun())
+        assertEquals(MicOwner.NONE, handover.owner)
+    }
+
+    @Test
+    fun `a live session ending goes back to listening for the name`() {
+        val handover = MicHandover()
+        handover.onLiveSessionStarted()
+        handover.onLiveSessionEnded()
+        assertTrue(handover.wakeListenerShouldRun())
+    }
+
+    @Test
+    fun `ending a chat mic that never started changes nothing`() {
+        val handover = MicHandover()
+        handover.onChatMicEnded()
+        assertTrue(handover.wakeListenerShouldRun())
+    }
+
+    // ---- 0.2.48: home navigation (no drawer) -------------------------------
+
+    @Test
+    fun `home nav is Home, Plugins, Projects in that order`() {
+        val dests = homeNavDestinations()
+        assertEquals(listOf("home", "plugins", "projects"), dests.map { it.route })
+        assertEquals(listOf("Home", "Plugins", "Projects"), dests.map { it.label })
+    }
+
+    // ---- 0.2.48: avatar idle motion ----------------------------------------
+
+    @Test
+    fun `avatar motion is slow and gentle`() {
+        assertTrue(AvatarMotion.DRIFT_DP <= 8f)
+        assertTrue(AvatarMotion.DRIFT_MILLIS >= 3000)
+        assertTrue(AvatarMotion.BREATHE_MAX <= 1.05f)
+        assertTrue(AvatarMotion.BREATHE_MILLIS >= 3000)
+        assertTrue(AvatarMotion.GLOW_MIN >= 0f && AvatarMotion.GLOW_MAX <= 1f)
+        assertTrue(AvatarMotion.SWAY_DEGREES <= 1f)
+        assertTrue(AvatarMotion.SWAY_MILLIS >= 3000)
+    }
+
+    // ---- 0.2.48: friendly speech errors -------------------------------------
+
+    @Test
+    fun `error 7 becomes a friendly Bengali retryable message`() {
+        val error = SpeechToText.mapError(SpeechRecognizer.ERROR_NO_MATCH)
+        assertEquals(SpeechErrorKind.NO_MATCH, error.kind)
+        assertEquals("শুনতে পাইনি, আবার বলো", error.message)
+        assertTrue(error.retryable)
+        assertFalse(error.message.contains("error 7"))
+    }
+
+    @Test
+    fun `speech timeout is also a retryable no-match`() {
+        val error = SpeechToText.mapError(SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+        assertEquals(SpeechErrorKind.NO_MATCH, error.kind)
+        assertTrue(error.retryable)
+    }
+
+    @Test
+    fun `busy recogniser is unavailable and not retryable`() {
+        val error = SpeechToText.mapError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        assertEquals(SpeechErrorKind.UNAVAILABLE, error.kind)
+        assertFalse(error.retryable)
+    }
+
+    @Test
+    fun `missing mic permission is unavailable`() {
+        val error = SpeechToText.mapError(SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+        assertEquals(SpeechErrorKind.UNAVAILABLE, error.kind)
+        assertTrue(error.message.contains("মাইক্রোফোন"))
+    }
+
+    @Test
+    fun `an unknown error is a plain retry hint`() {
+        val error = SpeechToText.mapError(12345)
+        assertEquals(SpeechErrorKind.OTHER, error.kind)
+        assertFalse(error.retryable)
+    }
+
+    // ---- 0.2.48: chat history — New Chat in the popup, MEMORY as history ---
+
+    private fun chat(id: String, title: String, updatedAt: Long, vararg texts: String) =
+        Conversation(
+            id = id,
+            title = title,
+            createdAt = updatedAt,
+            updatedAt = updatedAt,
+            messages = texts.mapIndexed { index, text ->
+                ChatMessage(
+                    id = "$id-m$index",
+                    conversationId = id,
+                    text = text,
+                    fromUser = index % 2 == 0,
+                    timestamp = updatedAt + index
+                )
+            }
+        )
+
+    @Test
+    fun `the popup shows the active chats messages`() {
+        val chats = listOf(
+            chat("a", "First", 100, "hello", "hi there"),
+            chat("b", "Second", 200, "other")
+        )
+        assertEquals(
+            listOf("hello", "hi there"),
+            popupMessages(chats, "a").map { it.text }
+        )
+    }
+
+    @Test
+    fun `the popup is empty with no active chat`() {
+        val chats = listOf(chat("a", "First", 100, "hello"))
+        assertTrue(popupMessages(chats, null).isEmpty())
+        assertTrue(popupMessages(chats, "missing").isEmpty())
+    }
+
+    @Test
+    fun `new chat in the popup becomes active and old chats stay saved`() {
+        val history = ChatPopupHistory(
+            conversations = listOf(chat("a", "First", 100, "hello")),
+            activeId = "a"
+        )
+        val fresh = chat("b", "New Chat", 200)
+        assertTrue(history.newChat(fresh))
+        assertEquals("b", history.activeId)
+        assertTrue(history.activeMessages().isEmpty())
+        assertEquals(listOf("a", "b"), history.conversations.map { it.id }.sorted())
+        // The old chat kept its message and can be reopened.
+        assertTrue(history.openChat("a"))
+        assertEquals(listOf("hello"), history.activeMessages().map { it.text })
+    }
+
+    @Test
+    fun `a new chat with a duplicate id is rejected`() {
+        val history = ChatPopupHistory(
+            conversations = listOf(chat("a", "First", 100, "hello")),
+            activeId = "a"
+        )
+        assertFalse(history.newChat(chat("a", "Copy", 200)))
+        assertEquals("a", history.activeId)
+        assertEquals(1, history.conversations.size)
+    }
+
+    @Test
+    fun `reopening an old chat restores its messages for continuing`() {
+        val history = ChatPopupHistory(
+            conversations = listOf(
+                chat("a", "First", 100, "hello", "hi there"),
+                chat("b", "Second", 200, "other")
+            ),
+            activeId = "b"
+        )
+        assertTrue(history.openChat("a"))
+        assertEquals("a", history.activeId)
+        assertEquals(listOf("hello", "hi there"), history.activeMessages().map { it.text })
+    }
+
+    @Test
+    fun `reopening an unknown chat changes nothing`() {
+        val history = ChatPopupHistory(
+            conversations = listOf(chat("a", "First", 100, "hello")),
+            activeId = "a"
+        )
+        assertFalse(history.openChat("missing"))
+        assertEquals("a", history.activeId)
+    }
+
+    @Test
+    fun `memory lists every saved chat newest first`() {
+        val chats = listOf(
+            chat("a", "First", 100, "hello"),
+            chat("b", "Second", 300, "other"),
+            chat("c", "Third", 200, "more")
+        )
+        assertEquals(listOf("b", "c", "a"), historyForMemory(chats).map { it.id })
+    }
 }
+
