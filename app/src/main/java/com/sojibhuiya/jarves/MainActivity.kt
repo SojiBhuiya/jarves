@@ -69,6 +69,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.datastore.preferences.core.edit
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.sojibhuiya.jarves.apiproviders.ApiProviderRecord
 import com.sojibhuiya.jarves.apiproviders.ApiProviderResult
 import com.sojibhuiya.jarves.apiproviders.CredentialResult
@@ -133,7 +136,6 @@ import com.sojibhuiya.jarves.ui.plugins.PluginsScreen
 import com.sojibhuiya.jarves.ui.projects.ProjectsScreen
 import com.sojibhuiya.jarves.storage.jarvesDataStore
 import com.sojibhuiya.jarves.ui.apiproviders.ApiProvidersScreen
-import com.sojibhuiya.jarves.ui.components.CompactActionButton
 import com.sojibhuiya.jarves.ui.components.JarvesBackRow
 import com.sojibhuiya.jarves.ui.components.JarvesCard
 import com.sojibhuiya.jarves.ui.components.JarvesIcon
@@ -145,6 +147,15 @@ import com.sojibhuiya.jarves.ui.components.JarvesTextField
 import com.sojibhuiya.jarves.ui.components.NavigationDrawer
 import com.sojibhuiya.jarves.ui.components.SectionLabel
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
+import com.sojibhuiya.jarves.ui.home.ChatPopupDialog
+import com.sojibhuiya.jarves.ui.home.HomePopup
+import com.sojibhuiya.jarves.ui.home.JarvesHomeScreen
+import com.sojibhuiya.jarves.ui.home.MemoryScreen
+import com.sojibhuiya.jarves.ui.home.WakeWordListener
+import com.sojibhuiya.jarves.ui.home.WakeWordSpeech
+import com.sojibhuiya.jarves.ui.home.WakeWordStateMachine
+import com.sojibhuiya.jarves.ui.home.YourWorldDialog
+import com.sojibhuiya.jarves.ui.home.demoYourWorldItems
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
 import kotlinx.coroutines.Dispatchers
@@ -195,6 +206,22 @@ private fun AgiApp() {
     }
     var lastEndDiagnostics by remember { mutableStateOf("none") }
     var screen by remember { mutableStateOf(JarvesNavigation.HOME) }
+
+    // ---- 0.2.47: the new home page — which popup is open, the wake-word
+    // state machine (the single source of truth for silent / listening /
+    // awake), and text typed in the chat popup that is still waiting for a
+    // live session to send it into.
+    var homePopup by remember { mutableStateOf(HomePopup.NONE) }
+    val wakeMachine = remember { WakeWordStateMachine() }
+    var wakeState by remember { mutableStateOf(wakeMachine.state) }
+    var wakeListenerAvailable by remember { mutableStateOf(true) }
+    var pendingChatText by remember { mutableStateOf<String?>(null) }
+    var isForeground by remember { mutableStateOf(true) }
+
+    /** Keeps the Compose-visible wake state in sync with the state machine. */
+    fun refreshWakeState() {
+        wakeState = wakeMachine.state
+    }
 
     // ---- 0.2.40: plugin + skill toggles, read from the same DataStore as the
     // rest of the settings. 0.2.42: connected ids come from the stored
@@ -442,9 +469,43 @@ private fun AgiApp() {
         }
     }
 
+    /**
+     * 0.2.47: moved above [onTranscriptChunk] — the silence-command path
+     * stops the session from inside the transcript callback, and Kotlin
+     * local functions cannot be called before their declaration.
+     */
+    fun stopLive(initiator: CloseInitiator) {
+        val live = engine ?: return
+        live.stop(initiator)
+        if (engine === live) lastEndDiagnostics = live.endDiagnostics()
+        status = "ভয়েস সেশন বন্ধ হয়েছে।"
+        engine = null
+        connected = false
+        connecting = false
+        LiveSessionService.stop(context.applicationContext)
+        // 0.2.47: a stopped session drops the queued chat text — the message
+        // itself is already saved in the conversation, so nothing is lost.
+        pendingChatText = null
+    }
+
     /** Live chunks arrive incrementally: accumulate per speaker and flush when they switch/idle. */
     fun onTranscriptChunk(text: String, isAssistant: Boolean) {
         if (text.isBlank()) return
+        // 0.2.47: the user told Jarves to be quiet — stop the session at once
+        // and stay silent until the name is heard again. Silence wins over
+        // the name, so "Jarves, চুপ থাকো" is an order to be quiet.
+        if (!isAssistant &&
+            WakeWordStateMachine.classifyUserSpeech(text) == WakeWordSpeech.SILENCE_COMMAND
+        ) {
+            scope.launch {
+                flushTranscript(fromUser = true)
+                flushTranscript(fromUser = false)
+                wakeMachine.onSilenceCommand()
+                refreshWakeState()
+                stopLive(CloseInitiator.USER_STOP)
+            }
+            return
+        }
         if (isAssistant) {
             if (userBuffer.isNotEmpty()) flushTranscript(fromUser = true)
             assistantBuffer.append(text)
@@ -474,17 +535,6 @@ private fun AgiApp() {
             conversationRepository.appendMessage(conversationId, report, fromUser = false)
                 ?.let { conversations = it }
         }
-    }
-
-    fun stopLive(initiator: CloseInitiator) {
-        val live = engine ?: return
-        live.stop(initiator)
-        if (engine === live) lastEndDiagnostics = live.endDiagnostics()
-        status = "ভয়েস সেশন বন্ধ হয়েছে।"
-        engine = null
-        connected = false
-        connecting = false
-        LiveSessionService.stop(context.applicationContext)
     }
 
     /**
@@ -685,6 +735,11 @@ private fun AgiApp() {
         }
     }
     val hasKey = geminiRecord?.hasCredential == true || legacyEncryptedKey.isNotBlank()
+    // 0.2.47: read fresh on every recomposition — the wake listener and the
+    // avatar tap both depend on it.
+    val micPermissionGranted = ContextCompat.checkSelfPermission(
+        context, Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
 
     /**
      * F6 — a deliberate credential/configuration change is the moment to re-check grounding.
@@ -842,12 +897,26 @@ private fun AgiApp() {
                         val next = LiveStateRouting.route(state)
                         connected = next.connected
                         connecting = next.connecting
+                        // 0.2.47: a connected session is awake, however it started.
+                        if (next.connected) {
+                            wakeMachine.onSessionStarted()
+                            refreshWakeState()
+                            // A chat-popup message was waiting for a session —
+                            // send it as the first turn now.
+                            pendingChatText?.let { queued ->
+                                if (created?.sendUserText(queued) == true) pendingChatText = null
+                            }
+                        }
                         if (next.releaseEngine) {
                             // The engine owns audio and wake lock teardown; keep its diagnostics
                             // in Settings only and remove the foreground notification.
                             lastEndDiagnostics = created?.endDiagnostics() ?: lastEndDiagnostics
                             LiveSessionService.stop(context.applicationContext)
                             engine = null
+                            // 0.2.47: the session ended on its own — back to
+                            // listening for the name.
+                            wakeMachine.onSessionEnded()
+                            refreshWakeState()
                             if (state == LiveState.ENDED) {
                                 flushTranscript(fromUser = true)
                                 flushTranscript(fromUser = false)
@@ -898,6 +967,33 @@ private fun AgiApp() {
     }
 
     /**
+     * 0.2.47: send typed text from the chat popup. The message is always saved
+     * to the active conversation. When a live session is running, the text is
+     * sent into it as a real user turn and Jarves answers by voice; otherwise
+     * the live session starts and the text is sent as its first turn once it
+     * connects (pendingChatText). Starting needs the mic permission — without
+     * it the message stays saved and the popup says so.
+     */
+    fun sendChatText(text: String) {
+        val conversationId = activeConversationId ?: return
+        scope.launch {
+            conversationRepository.appendMessage(conversationId, text, fromUser = true)
+                ?.let { conversations = it }
+        }
+        val live = engine
+        if (live != null) {
+            if (!live.sendUserText(text)) pendingChatText = text
+            return
+        }
+        pendingChatText = text
+        if (micPermissionGranted) {
+            startLive()
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    /**
      * 0.2.9: the microphone foreground service shows a notification. On Android 13+ that needs
      * POST_NOTIFICATIONS; refusing it does not stop the session, it only hides the notification,
      * so the request is fire-and-forget.
@@ -913,6 +1009,73 @@ private fun AgiApp() {
         }
     }
 
+    // ---- 0.2.47: wake-word listening. The listener runs Android's
+    // SpeechRecognizer in a loop while the app is on Home, in the foreground,
+    // with the mic permission, and with no live session. It never runs while
+    // a session is live (the session owns the mic) and never after the app
+    // leaves the foreground (the mic goes off with it).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val wakeListener = remember {
+        WakeWordListener(
+            context = context.applicationContext,
+            onWakeWord = {
+                // The name was heard: wake up and start the live session.
+                wakeMachine.onNameHeard()
+                refreshWakeState()
+                startLive()
+            },
+            onUnavailable = { message ->
+                wakeListenerAvailable = false
+                status = message
+            }
+        )
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isForeground = true
+                Lifecycle.Event.ON_STOP -> {
+                    isForeground = false
+                    // Leaving the foreground: the wake listener stops and the
+                    // mic goes off. A live session keeps running (foreground
+                    // service) until the user stops it or the task is removed.
+                    wakeListener.stop()
+                    if (engine == null) {
+                        wakeMachine.onAppExited()
+                        refreshWakeState()
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted) {
+        if (screen == JarvesNavigation.HOME && engine == null && micPermissionGranted && isForeground) {
+            wakeMachine.onAppOpened()
+            refreshWakeState()
+            if (wakeMachine.shouldListen()) {
+                wakeListenerAvailable = true
+                wakeListener.start()
+            } else {
+                wakeListener.stop()
+            }
+        } else {
+            wakeListener.stop()
+        }
+    }
+    // 0.2.47: a chat-popup message waiting for a session is sent as the first
+    // turn once the session is connected — retried here because the connected
+    // state can arrive just before the session finishes its setup.
+    LaunchedEffect(connected) {
+        if (connected) {
+            pendingChatText?.let { queued ->
+                if (engine?.sendUserText(queued) == true) pendingChatText = null
+            }
+        }
+    }
+
     val latestEngine = rememberUpdatedState(engine)
     DisposableEffect(Unit) {
         onDispose {
@@ -921,6 +1084,10 @@ private fun AgiApp() {
             latestEngine.value?.stop(CloseInitiator.LIFECYCLE)
             LiveSessionService.stop(context.applicationContext)
             networkMonitor.close()
+            // 0.2.47: the app is leaving — the wake listener stops and the
+            // mic goes off with it.
+            wakeListener.stop()
+            wakeMachine.onAppExited()
         }
     }
 
@@ -1063,6 +1230,12 @@ private fun AgiApp() {
                             onConnected = { ids -> connectedPluginIds = connectedPluginIds + ids },
                             onBack = { screen = JarvesNavigation.HOME }
                         )
+                        screen == JarvesNavigation.MEMORY -> MemoryScreen(
+                            conversations = conversations,
+                            projects = projects,
+                            onOpenChat = { id -> continueChat(id) },
+                            onBack = { screen = JarvesNavigation.HOME }
+                        )
                         screen == JarvesNavigation.SETTINGS -> SettingsScreen(
                             assistantName = assistantNameInput.ifBlank { assistantName },
                             appVersionName = appVersionName,
@@ -1166,26 +1339,50 @@ private fun AgiApp() {
                                 }
                             }
                         )
-                        else -> HomeScreen(
-                            assistantName = assistantName,
+                        else -> JarvesHomeScreen(
                             geminiEnabled = geminiEnabled,
                             hasKey = hasKey,
                             connected = connected,
                             connecting = connecting,
                             status = status,
+                            wakeState = wakeState,
+                            wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
                             onOpenDrawer = { scope.launch { drawerState.open() } },
-                            // 0.2.43: New Chat at the top of Home, like Claude / ChatGPT.
-                            onNewChat = { startNewChat() },
                             onVoiceClick = {
                                 if (engine != null) {
                                     flushTranscript(fromUser = true)
                                     flushTranscript(fromUser = false)
                                     stopLive(CloseInitiator.USER_STOP)
-                                } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    // 0.2.47: stopping by hand is not a silence
+                                    // command — back to listening for the name.
+                                    wakeMachine.onSessionEnded()
+                                    refreshWakeState()
+                                } else if (micPermissionGranted) {
                                     startLive()
                                 } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                            }
+                            },
+                            onOpenMemory = { screen = JarvesNavigation.MEMORY },
+                            onOpenSkills = { screen = JarvesNavigation.PLUGINS },
+                            onOpenSettings = { screen = JarvesNavigation.SETTINGS },
+                            onOpenChat = { homePopup = HomePopup.CHAT },
+                            onOpenYourWorld = { homePopup = HomePopup.YOUR_WORLD }
                         )
+                    }
+                    // ---- 0.2.47: home-page popups — only one opens at a time.
+                    when (homePopup) {
+                        HomePopup.YOUR_WORLD -> YourWorldDialog(
+                            items = demoYourWorldItems(),
+                            onDismiss = { homePopup = HomePopup.NONE }
+                        )
+                        HomePopup.CHAT -> ChatPopupDialog(
+                            messages = conversations.firstOrNull { it.id == activeConversationId }
+                                ?.messages.orEmpty(),
+                            liveConnected = connected,
+                            onSend = { text -> sendChatText(text) },
+                            onOpenLink = { url -> openBrowserPage(url) },
+                            onDismiss = { homePopup = HomePopup.NONE }
+                        )
+                        HomePopup.NONE -> Unit
                     }
                     // ---- 0.2.20: the version list ("কোনটা শুনবেন?") floats
                     // above every screen; a tap opens the browser player.
@@ -1267,99 +1464,6 @@ private fun NameSetup(value: String, onChange: (String) -> Unit, onSave: () -> U
         )
         Spacer(Modifier.height(16.dp))
         Button(onClick = onSave, enabled = value.trim().isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Continue") }
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    assistantName: String,
-    geminiEnabled: Boolean,
-    hasKey: Boolean,
-    connected: Boolean,
-    connecting: Boolean,
-    status: String,
-    onOpenDrawer: () -> Unit,
-    onVoiceClick: () -> Unit,
-    // 0.2.43: New Chat at the top of Home, like Claude / ChatGPT.
-    onNewChat: () -> Unit
-) {
-    Column(Modifier.fillMaxSize()) {
-        // Fixed top app bar: the menu icon never scrolls away from the Home screen.
-        HomeTopBar(onOpenDrawer = onOpenDrawer, onNewChat = onNewChat)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-        Box(
-            Modifier.size(166.dp)
-                .background(if (connected) Color(0xFF12465A) else Color(0xFF0D2940), CircleShape)
-                .clickable(onClick = onVoiceClick),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(if (connected) "◉" else if (connecting) "…" else "◎", color = Color(0xFF55D9FF), fontSize = 76.sp)
-        }
-        Spacer(Modifier.height(24.dp))
-        Text("হ্যালো! আমি $assistantName।", color = Color(0xFFEAF7FF), fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-        Text("কীভাবে আপনাকে সাহায্য করতে পারি?", color = Color(0xFFB8C9D8), fontSize = 15.sp)
-        Spacer(Modifier.height(14.dp))
-        Text(
-            when { !geminiEnabled -> "Gemini: OFF"; !hasKey -> "Gemini API Key প্রয়োজন"; connected -> "LIVE VOICE CONNECTED"; connecting -> "CONNECTING TO GEMINI LIVE"; else -> "Gemini Live প্রস্তুত" },
-            color = if (connected) Color(0xFF66D9A8) else Color(0xFFFFC36B),
-            fontSize = 12.sp
-        )
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = onVoiceClick, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-            Icon(
-                imageVector = if (connected || connecting) JarvesIcons.X else JarvesIcons.Mic,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(if (connected || connecting) "Stop Live Voice" else "Start Live Conversation")
-        }
-        Spacer(Modifier.height(12.dp))
-        SelectableText(status, color = Color(0xFF9FB3C5))
-        Spacer(Modifier.height(20.dp))
-        Text("Live audio-to-audio • বাংলা • English • Banglish", color = Color(0xFF70899B), fontSize = 11.sp)
-        }
-    }
-}
-
-/**
- * Fixed top bar: the menu icon on the left, a New Chat action on the right — the New Chat
- * button sits at the top of Home, like Claude / ChatGPT.
- */
-@Composable
-private fun HomeTopBar(onOpenDrawer: () -> Unit, onNewChat: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 10.dp, end = 22.dp, top = 6.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        JarvesIconButton(
-            icon = JarvesIcons.Menu,
-            contentDescription = "Open navigation",
-            onClick = onOpenDrawer,
-            tint = Color(0xFFB8C9D8)
-        )
-        Spacer(Modifier.weight(1f))
-        CompactActionButton(
-            icon = JarvesIcons.SquarePen,
-            label = "New Chat",
-            onClick = onNewChat
-        )
-    }
-}
-
-@Composable
-private fun SelectableText(value: String, color: Color) {
-    SelectionContainer {
-        Text(value, color = color, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
     }
 }
 
