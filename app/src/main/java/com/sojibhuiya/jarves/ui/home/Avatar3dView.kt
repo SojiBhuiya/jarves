@@ -7,7 +7,9 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -136,7 +138,7 @@ fun Avatar3dView(
                 // The page is local HTML with no downloads at all (0.2.50:
                 // the figure is built into the page), so the cache only
                 // matters for the second open.
-                settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+                settings.cacheMode = WebSettings.LOAD_DEFAULT
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 // Only the first report wins: onReady, onError, the page
                 // watchdog and console errors all funnel through these.
