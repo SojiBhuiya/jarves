@@ -78,7 +78,7 @@ jobs:
           echo "$BADGING" | grep -F "versionCode='65'"
           echo "$BADGING" | grep -F "versionName='0.2.63'"
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
-          curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.62/jarves-0.2.61.apk" -o previous.apk
+          curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.62/jarves-0.2.62.apk" -o previous.apk
           OLD_CERT="$("$APKSIGNER" verify --print-certs previous.apk | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
           test -n "$NEW_CERT" && test "$NEW_CERT" = "$OLD_CERT" || {
             echo "::error::New APK signing certificate does not match the currently published v0.2.62 APK"
@@ -109,7 +109,7 @@ jobs:
             dist/jarves-0.2.63.apk.sha256 \
             --target "$GITHUB_SHA" \
             --title "Jarves 0.2.63" \
-            --notes "Jarves 0.2.63 (versionCode 64)
+            --notes "Jarves 0.2.63 (versionCode 65)
 
           - Replaces the home avatar with the supplied subdued animated hologram artwork.
           - Locks the portrait at a fixed size and position. No whole-image zoom, drift, or tilt.
