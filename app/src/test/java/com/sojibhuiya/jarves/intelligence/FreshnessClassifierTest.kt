@@ -88,4 +88,11 @@ class FreshnessClassifierTest {
         assertEquals(Kind.STABLE, FreshnessClassifier.classify("Tell me a poem about rain").kind)
         assertFalse(FreshnessClassifier.needsLiveSources(""))
     }
+
+    @Test
+    fun scenario6_ajkeKiBarIsATimeQuestion() {
+        assertEquals(Kind.TIME, FreshnessClassifier.classify("বলতো আজকে কি বার?").kind)
+        assertEquals(Kind.TIME, FreshnessClassifier.classify("আজকে কী বার?").kind)
+        assertFalse(FreshnessClassifier.needsLiveSources("বলতো আজকে কি বার?"))
+    }
 }

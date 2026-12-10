@@ -104,8 +104,9 @@ object LiveSessionConfig {
      */
     fun languageRule(): String = buildString {
         append(MARK_LANGUAGE_RULE).append(": ")
-        append("Speak ONLY Bengali when the user speaks Bengali, and English only when the user ")
-        append("speaks English. Quote foreign words only when they are part of a Bengali sentence. ")
+        append("Speak ONLY Bengali when the user speaks Bengali, English only when the user ")
+        append("speaks English, Hindi only when the user speaks Hindi, and Urdu only when the user ")
+        append("speaks Urdu. Quote foreign words only when they are part of a Bengali sentence. ")
         append("NEVER switch language because of background noise, a TV, music, a nearby voice, or ")
         append("any speech that is not clearly addressed to you — if the sound is unclear or is not ")
         append("clearly addressed to you — if the sound is unclear or is not ")
@@ -127,7 +128,7 @@ object LiveSessionConfig {
     ): String = buildString {
         appendLine(
             "You are $assistantName, a warm and capable personal voice assistant. " +
-                "Speak naturally. Understand Bengali, English and Banglish, " +
+                "Speak naturally. Understand Bengali, English, Hindi, Urdu and Banglish, " +
                 "but the strict LANGUAGE RULE below decides which language you speak in. " +
                 "Keep responses clear and concise. " +
                 "Do not say you are reading a transcript."
@@ -562,8 +563,9 @@ object LiveSessionConfig {
         //   "`languageCodes[]` — Optional. BCP-47 language codes providing hints about the languages
         //    present in the audio. If omitted or empty, defaults to automatic language detection."
         // With no hints the transcriber guessed, which is the phone report "Bengali spoken, Spanish
-        // written". Two hints only (the user speaks Bengali, English and Banglish) — a longer list
-        // would dilute the hint.
+        // written". Four hints now (the user speaks Bengali, English, Hindi and Urdu, plus Banglish)
+        // because every one of those languages must be transcribed correctly; a longer list would
+        // dilute the hint, so it stops at these four.
         // Honest limit: this steers the *transcription text*, not the spoken language. The spoken
         // language is governed by the LANGUAGE RULE in the system instruction (the docs offer no
         // languageCode field for the native-audio output).
@@ -633,7 +635,7 @@ object LiveSessionConfig {
      * first because it is the language the user mostly speaks, English second because Banglish
      * mixes it in.
      */
-    val TRANSCRIPTION_LANGUAGE_CODES: List<String> = listOf("bn-BD", "en-US")
+    val TRANSCRIPTION_LANGUAGE_CODES: List<String> = listOf("bn-BD", "en-US", "hi-IN", "ur-PK")
 
     /**
      * 0.2.12 (B1): text the app injects into a running session (the "could not verify" notice and

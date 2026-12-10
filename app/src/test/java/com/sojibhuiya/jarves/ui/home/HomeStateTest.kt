@@ -770,4 +770,19 @@ class HomeStateTest {
         assertTrue(gestureEnvelope(0.1f, 0.2f, 0.3f) > 0f)
         assertTrue(gestureEnvelope(0.1f, 0.2f, 0.3f) < 1f)
     }
+
+    // ---- 0.2.57: chat-mic language ------------------------------------------
+
+    @Test
+    fun `chat mic language round-trips through its tag and falls back to Bengali`() {
+        ChatMicLanguage.values().forEach { language ->
+            assertEquals(language, ChatMicLanguage.fromTag(language.tag))
+        }
+        assertEquals(ChatMicLanguage.BENGALI, ChatMicLanguage.fromTag("bn-BD"))
+        assertEquals(ChatMicLanguage.HINDI, ChatMicLanguage.fromTag("hi-IN"))
+        assertEquals(ChatMicLanguage.URDU, ChatMicLanguage.fromTag("ur-PK"))
+        assertEquals(ChatMicLanguage.BENGALI, ChatMicLanguage.fromTag("xx-YY"))
+        assertEquals(ChatMicLanguage.BENGALI, ChatMicLanguage.fromTag(null))
+        assertEquals(ChatMicLanguage.BENGALI, ChatMicLanguage.fromTag(""))
+    }
 }

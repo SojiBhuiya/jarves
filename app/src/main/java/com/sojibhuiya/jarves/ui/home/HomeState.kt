@@ -23,6 +23,24 @@ enum class HomePopup {
 }
 
 /**
+ * 0.2.57: the chat mic's speech language. The phone's recogniser listens in
+ * ONE language at a time, so the user picks it in the chat popup — Bengali
+ * by default. [tag] is the BCP-47 tag passed to the recogniser, [label] the
+ * short name shown on the picker chip.
+ */
+enum class ChatMicLanguage(val tag: String, val label: String) {
+    BENGALI("bn-BD", "বাংলা"),
+    ENGLISH("en-US", "English"),
+    HINDI("hi-IN", "हिन्दी"),
+    URDU("ur-PK", "اردو");
+
+    companion object {
+        fun fromTag(tag: String?): ChatMicLanguage =
+            values().firstOrNull { it.tag == tag } ?: BENGALI
+    }
+}
+
+/**
  * One item in the Your World feed. [demo] is true while the feed is a
  * placeholder: the real feed (memory + web search) is not connected yet, so
  * demo items must never be shown as real news.

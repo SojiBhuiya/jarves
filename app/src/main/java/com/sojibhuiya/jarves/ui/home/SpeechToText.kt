@@ -40,6 +40,11 @@ data class SpeechError(
  * (MainActivity does it in onChatMicStart) — two SpeechRecognizers cannot
  * share the mic, and the second one hears nothing (ERROR_NO_MATCH).
  *
+ * 0.2.57: [languageTag] is the BCP-47 language the recogniser listens in
+ * (default "bn-BD"). With no EXTRA_LANGUAGE the recogniser defaulted to
+ * English, so Bengali speech came back as English words ("Toledo Escape key
+ * Corbin"). The caller passes the user's chosen chat-mic language.
+ *
  * Must be called on the main thread. Exactly one of [onResult] / [onError]
  * is called, at most once.
  */
@@ -47,6 +52,7 @@ object SpeechToText {
 
     fun recognizeOnce(
         context: Context,
+        languageTag: String = "bn-BD",
         onResult: (String) -> Unit,
         onError: (SpeechError) -> Unit
     ) {
@@ -111,6 +117,7 @@ object SpeechToText {
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
         runCatching { recognizer.startListening(intent) }.onFailure {

@@ -147,6 +147,7 @@ import com.sojibhuiya.jarves.ui.home.Avatar3dController
 import com.sojibhuiya.jarves.ui.home.Avatar3dLoadState
 import com.sojibhuiya.jarves.ui.home.AvatarVoiceState
 import com.sojibhuiya.jarves.ui.home.avatarDiagnosticsText
+import com.sojibhuiya.jarves.ui.home.ChatMicLanguage
 import com.sojibhuiya.jarves.ui.home.ChatPopupDialog
 import com.sojibhuiya.jarves.ui.home.HomePopup
 import com.sojibhuiya.jarves.ui.home.JarvesHomeScreen
@@ -346,6 +347,9 @@ private fun AgiApp() {
     }
     LaunchedEffect(Unit) { UpdateManager.pruneCache(context.applicationContext.cacheDir) }
     var assistantNameInput by remember(prefs) { mutableStateOf(prefs?.get(PrefKeys.ASSISTANT_NAME).orEmpty()) }
+    // 0.2.57: the chat mic's speech language — Bengali by default, picked
+    // in the chat popup and stored like the assistant name above.
+    var chatMicLanguage by remember(prefs) { mutableStateOf(ChatMicLanguage.fromTag(prefs?.get(PrefKeys.CHAT_MIC_LANGUAGE))) }
     var status by remember { mutableStateOf("মাঝের বাটনে চাপ দিয়ে Live Voice চালু করুন") }
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
@@ -1502,7 +1506,14 @@ private fun AgiApp() {
                                 wakeListener.stop()
                                 chatMicActive = true
                             },
-                            onChatMicEnd = { chatMicActive = false }
+                            onChatMicEnd = { chatMicActive = false },
+                            // 0.2.57: the chat mic listens in the picked
+                            // language; the choice is saved like the name.
+                            micLanguage = chatMicLanguage,
+                            onMicLanguageChange = { language ->
+                                chatMicLanguage = language
+                                scope.launch { context.jarvesDataStore.edit { it[PrefKeys.CHAT_MIC_LANGUAGE] = language.tag } }
+                            }
                         )
                         HomePopup.NONE -> Unit
                     }

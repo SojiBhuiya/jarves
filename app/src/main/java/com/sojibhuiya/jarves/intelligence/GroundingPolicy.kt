@@ -36,13 +36,19 @@ object GroundingPolicy {
     const val NO_SOURCES_NOTICE =
         "[verification notice] Your previous answer used no live web sources. Briefly tell the " +
             "user, in the language they are speaking, that you could not verify this against live " +
-            "sources just now and that they should double-check it. Do not repeat the whole answer."
+            "sources just now and that they should double-check it. Do not repeat the whole answer. " +
+            "Only say this while the user is still talking about that same answer — never bring it " +
+            "up later as a reply to a different message, a greeting, or a simple acknowledgement " +
+            "such as 'বুঝতে পারছি', 'আচ্ছা' or 'ঠিক আছে'."
 
     /** Spoken when Google Search grounding is not available in this session at all. */
     const val GROUNDING_UNAVAILABLE_NOTICE =
         "[verification notice] Web search is NOT available in this session. Briefly tell the user, " +
             "in their language, that you cannot verify live information right now, and do not " +
-            "present remembered facts as confirmed current information."
+            "present remembered facts as confirmed current information. Only say this while the " +
+            "user is asking about live information — never bring it up later as a reply to a " +
+            "different message, a greeting, or a simple acknowledgement such as 'বুঝতে পারছি', " +
+            "'আচ্ছা' or 'ঠিক আছে'."
 
     fun assess(report: GroundingReport): GroundingAssessment {
         val hosts = report.sources.map { it.host }.filter { it.isNotEmpty() }.distinct()

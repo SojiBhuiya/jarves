@@ -28,7 +28,7 @@ object FreshnessClassifier {
     private val TIME_HINTS = listOf(
         "what time", "what's the time", "current time", "time now", "today's date", "todays date",
         "what is the date", "what's the date", "what day is it", "what day is today", "date today",
-        "কত তারিখ", "আজ কী বার", "আজ কি বার", "সময় কত", "এখন কটা", "এখন কয়টা", "তারিখ কত", "আজকের তারিখ"
+        "কত তারিখ", "আজ কী বার", "আজ কি বার", "আজকে কী বার", "আজকে কি বার", "সময় কত", "এখন কটা", "এখন কয়টা", "তারিখ কত", "আজকের তারিখ"
     )
 
     /** Explicit "this is about the past" markers — checked before current-affairs keywords. */

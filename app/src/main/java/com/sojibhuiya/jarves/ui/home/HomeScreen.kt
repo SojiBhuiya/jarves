@@ -663,6 +663,33 @@ private fun AvatarTabButton(label: String, selected: Boolean, onClick: () -> Uni
     }
 }
 
+/**
+ * 0.2.57: one chat-mic language chip — same pill style as [AvatarTabButton],
+ * only smaller, so the four languages fit in one row.
+ */
+@Composable
+private fun MicLanguageChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) JarvesColors.ButtonPrimary else JarvesColors.Surface)
+            .border(
+                1.dp,
+                if (selected) JarvesColors.Accent else JarvesColors.Border,
+                RoundedCornerShape(16.dp)
+            )
+            .clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) JarvesColors.TextPrimary else JarvesColors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+        )
+    }
+}
+
 @Composable
 private fun GestureButton(label: String, onClick: () -> Unit) {
     Box(
@@ -943,7 +970,10 @@ fun ChatPopupDialog(
     // and resumes when it ends.
     onNewChat: () -> Unit,
     onChatMicStart: () -> Unit,
-    onChatMicEnd: () -> Unit
+    onChatMicEnd: () -> Unit,
+    // 0.2.57: the chat mic's speech language, picked on the chips below.
+    micLanguage: ChatMicLanguage = ChatMicLanguage.BENGALI,
+    onMicLanguageChange: (ChatMicLanguage) -> Unit = {}
 ) {
     var input by remember { mutableStateOf("") }
     var listening by remember { mutableStateOf(false) }
@@ -973,6 +1003,7 @@ fun ChatPopupDialog(
         onChatMicStart()
         SpeechToText.recognizeOnce(
             context = context,
+            languageTag = micLanguage.tag,
             onResult = { heard ->
                 listening = false
                 micRetries = 0
@@ -1072,6 +1103,20 @@ fun ChatPopupDialog(
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 6.dp)
                 )
+            }
+            // 0.2.57: the mic listens in one language at a time — the
+            // user picks it here (Bengali by default).
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(top = 8.dp)
+            ) {
+                ChatMicLanguage.values().forEach { language ->
+                    MicLanguageChip(
+                        label = language.label,
+                        selected = language == micLanguage,
+                        onClick = { onMicLanguageChange(language) }
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {

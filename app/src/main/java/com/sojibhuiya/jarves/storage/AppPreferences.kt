@@ -60,4 +60,9 @@ object PrefKeys {
 
     /** Shopify Partner app client ID — public identifier, not a secret. */
     val SHOPIFY_CLIENT_ID = stringPreferencesKey("shopify_client_id")
+
+    // ---- 0.2.57: chat-mic speech language. BCP-47 tag, e.g. "bn-BD". ----
+
+    /** Chat-mic speech language — the BCP-47 tag the recogniser listens in. */
+    val CHAT_MIC_LANGUAGE = stringPreferencesKey("chat_mic_language")
 }
