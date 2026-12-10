@@ -1863,7 +1863,7 @@ private fun SettingsScreen(
                                 onSelect = { onSelectMode(entry) })
                         }
                     }
-                    Divider(color = JarvesColors.Border)
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(JarvesColors.Border))
                     Row(
                         Modifier.fillMaxWidth().clickable { voiceExpanded = !voiceExpanded }
                             .padding(vertical = 12.dp),
@@ -1880,7 +1880,7 @@ private fun SettingsScreen(
                                 onSelect = { onSelectVoice(entry) })
                         }
                     }
-                    Divider(color = JarvesColors.Border)
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(JarvesColors.Border))
                     Row(
                         Modifier.fillMaxWidth().clickable { diagnosticsExpanded = !diagnosticsExpanded }
                             .padding(vertical = 12.dp),
