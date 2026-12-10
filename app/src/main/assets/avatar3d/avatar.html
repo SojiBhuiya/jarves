@@ -266,7 +266,7 @@ function computeFaceState(t) {
 // Eyeballed from the approved image: tune on the phone. If the face
 // wobbles, make FACE_RX/RY bigger; if the hair barely moves, make them smaller.
 var FACE_CX = 0.59, FACE_CY = 0.36, FACE_RX = 0.10, FACE_RY = 0.17;
-var STRIPS = 48;
+var STRIPS = 64;
 var hairA = null, hairB = null;
 
 function smooth01(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
@@ -313,7 +313,7 @@ function buildHairLayer(w, h, dw, dh, s) {
   // seam, the still layer underneath shows through, so the smoke
   // stays continuous.
   b.clearRect(0, 0, w, h);
-  var ROWS2 = 12;
+  var ROWS2 = 20;
   for (var k = 0; k < STRIPS; k++) {
     var x0 = Math.floor(k * w / STRIPS);
     var x1 = Math.floor((k + 1) * w / STRIPS);
@@ -423,8 +423,8 @@ function startWebgl() {
 
   // The offscreen canvas the face is drawn into, once per frame.
   offCanvas = document.createElement('canvas');
-  offCanvas.width = 448;
-  offCanvas.height = 448;
+  offCanvas.width = 560;
+  offCanvas.height = 560;
   offCtx = offCanvas.getContext('2d');
   if (!offCtx) {
     startCanvas2d('Canvas 2D is not available on this device');
@@ -510,8 +510,8 @@ function startWebgl() {
     // 0.2.55 (Claude review): the offscreen canvas was a fixed 448x448
     // square stretched onto a non-square panel, which squashed the face.
     // Match the panel's shape instead.
-    offCanvas.width = 448;
-    offCanvas.height = Math.max(64, Math.round(448 * h / w));
+    offCanvas.width = 560;
+    offCanvas.height = Math.max(64, Math.round(560 * h / w));
   }
   window.addEventListener('resize', resize);
   resize();
