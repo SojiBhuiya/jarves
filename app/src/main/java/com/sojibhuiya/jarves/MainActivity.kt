@@ -1360,7 +1360,7 @@ private fun AgiApp() {
                                         InstallOutcome.NeedsPermission -> {
                                             installer.openInstallPermissionSettings()
                                             updateState = UpdateUiState.Message(
-                                                "Allow app installs, then tap "Install Update" again."
+                                                "Allow app installs, then tap \"Install Update\" again."
                                             )
                                         }
                                         is InstallOutcome.Failed -> updateState =
