@@ -1,5 +1,5 @@
 name: Hologram Avatar Signed Release Candidate
-# Runs on this feature branch only; publishing a public release remains a separate approval step.
+# Builds, verifies, and publishes v0.2.60 so the in-app updater can discover it.
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: hologram-avatar-release-candidate
@@ -99,3 +99,21 @@ jobs:
             dist/jarves-0.2.60.apk.sha256
           if-no-files-found: error
           retention-days: 14
+      - name: Publish GitHub release for in-app updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create v0.2.60 \
+            dist/jarves-0.2.60.apk \
+            dist/jarves-0.2.60.apk.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "Jarves 0.2.60" \
+            --notes "Jarves 0.2.60 (versionCode 62)
+
+          - Replaces the home avatar with the supplied subdued animated hologram artwork.
+          - Keeps breathing motion, hair movement, scarf sway, and live voice-reactive glow.
+          - Uses the same fixed signing certificate as v0.2.59, so Android can install it as an update.
+          - APK integrity is checked with SHA-256 by the in-app updater.
+
+          Built from $GITHUB_SHA after unit tests and release-signature verification passed."
