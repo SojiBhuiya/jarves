@@ -7,9 +7,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 0.2.28: the Settings voice picker — Aoede (current, breezy) stays the default,
+ * 0.2.28: the Settings voice picker — Aoede (current, breezy) was the default,
  * and the three soft female voices Sojeeb asked for (Achernar, Vindemiatrix,
  * Sulafat) can be picked, persist, and reach both Live sessions.
+ * 0.2.59: the default is now Sulafat — the first soft voice he tries (he picked
+ * Sulafat first); Aoede stays pickable in Settings.
  */
 class LiveVoiceTest {
 
@@ -25,12 +27,12 @@ class LiveVoiceTest {
     }
 
     @Test
-    fun `default voice is Aoede everywhere`() {
-        assertEquals(LiveVoice.AOEDE, LiveVoice.DEFAULT)
-        assertEquals("Aoede", LiveVoice.DEFAULT.voiceName)
+    fun `default voice is Sulafat everywhere`() {
+        assertEquals(LiveVoice.SULAFAT, LiveVoice.DEFAULT)
+        assertEquals("Sulafat", LiveVoice.DEFAULT.voiceName)
         // The old single-source constants must not drift from the default.
-        assertEquals("Aoede", LiveModels.VOICE_NAME)
-        assertEquals("Aoede", GeminiLiveVoice.VOICE_NAME)
+        assertEquals("Sulafat", LiveModels.VOICE_NAME)
+        assertEquals("Sulafat", GeminiLiveVoice.VOICE_NAME)
         assertEquals(LiveModels.VOICE_NAME, LiveVoice.DEFAULT.voiceName)
     }
 
@@ -44,12 +46,12 @@ class LiveVoiceTest {
     }
 
     @Test
-    fun `unknown or blank stored voice falls back to Aoede`() {
-        assertEquals(LiveVoice.AOEDE, LiveVoice.fromStored(null))
-        assertEquals(LiveVoice.AOEDE, LiveVoice.fromStored(""))
-        assertEquals(LiveVoice.AOEDE, LiveVoice.fromStored("   "))
-        assertEquals(LiveVoice.AOEDE, LiveVoice.fromStored("NotARealVoice"))
-        assertEquals(LiveVoice.AOEDE, LiveVoiceSettings().current())
+    fun `unknown or blank stored voice falls back to Sulafat`() {
+        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored(null))
+        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored(""))
+        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored("   "))
+        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored("NotARealVoice"))
+        assertEquals(LiveVoice.SULAFAT, LiveVoiceSettings().current())
     }
 
     @Test
@@ -64,10 +66,10 @@ class LiveVoiceTest {
     fun `choice persists and survives a new settings instance`() {
         val store = InMemoryLiveVoiceStore()
         val settings = LiveVoiceSettings(store)
-        assertEquals(LiveVoice.AOEDE, settings.current())
-        settings.save(LiveVoice.SULAFAT)
         assertEquals(LiveVoice.SULAFAT, settings.current())
-        assertEquals(LiveVoice.SULAFAT, LiveVoiceSettings(store).current())
+        settings.save(LiveVoice.AOEDE)
+        assertEquals(LiveVoice.AOEDE, settings.current())
+        assertEquals(LiveVoice.AOEDE, LiveVoiceSettings(store).current())
         settings.save(LiveVoice.ACHERNAR)
         assertEquals(LiveVoice.ACHERNAR, LiveVoiceSettings(store).current())
     }

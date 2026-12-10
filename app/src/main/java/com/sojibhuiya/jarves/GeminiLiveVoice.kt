@@ -173,8 +173,8 @@ internal class GeminiLiveVoice(
      */
     private val mode: VoiceSearchMode = VoiceSearchMode.VOICE_ONLY,
     /**
-     * 0.2.28: the chosen Live voice (Settings → Voice). Default Aoede, so the
-     * video test stays clean — the default voice is unchanged.
+     * 0.2.28: the chosen Live voice (Settings → Voice). 0.2.59: the default is
+     * now Sulafat (was Aoede) — the first soft voice Sojeeb tries.
      */
     private val voice: LiveVoice = LiveVoice.DEFAULT,
     /**
@@ -241,7 +241,8 @@ internal class GeminiLiveVoice(
         const val INPUT_RATE = 16000
         const val OUTPUT_RATE = 24000
         const val CHUNK_BYTES = 640
-        const val VOICE_NAME = "Aoede"
+        // 0.2.59: Sulafat — must stay equal to LiveVoice.DEFAULT.voiceName (see LiveVoiceTest).
+        const val VOICE_NAME = "Sulafat"
 
         /** How often the live session's date/time context is re-checked (also on midnight crossing). */
         const val TIME_SYNC_INTERVAL_MILLIS = 30 * 60 * 1000L

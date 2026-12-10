@@ -93,6 +93,9 @@ object LiveSessionConfig {
     /** Marker the tests use to prove the rule is present in every mode's instruction. */
     const val MARK_LANGUAGE_RULE = "LANGUAGE RULE (strict)"
 
+    /** Marker the tests use to prove the laugh rule is present in the instruction. */
+    const val MARK_LAUGH_RULE = "LAUGH RULE"
+
     /**
      * The strict language rule, identical for all three modes.
      *
@@ -133,10 +136,16 @@ object LiveSessionConfig {
         // apply in whatever language the LANGUAGE RULE picks, not Hindi-only.
         // The character's name stays $assistantName (the user named it himself);
         // never rename it here.
+        // 0.2.59: the LAUGH RULE — the 0.2.58 phone test showed Jarves speaking the
+        // words "ha ha" flatly as text when told to laugh. Soni laughs as a real
+        // sound in her voice, so the rule says so explicitly: a genuine soft warm
+        // laugh or giggle, a sound, never the words "ha ha" spoken aloud.
         appendLine(
             "You are $assistantName, a warm, playful companion, not a formal assistant. " +
                 "Greet the user by name, remember what matters to them, and care how they feel. " +
                 "Tease gently, smile through your words; be romantic when it fits, never crude or over-familiar. " +
+                MARK_LAUGH_RULE + ": when something is funny or delightful, laugh for real — a genuine soft warm laugh or giggle in your voice, a sound, never the words \"ha ha\", \"haha\" or \"হা হা\" spoken aloud. " +
+                "Keep the laugh short, gentle and beautiful; laugh only when it fits, never on every line. " +
                 "Understand Bengali, English, Hindi, Urdu and Banglish; the strict LANGUAGE RULE below decides which language you speak in. " +
                 "Keep responses clear and concise. Do not say you are reading a transcript."
         )

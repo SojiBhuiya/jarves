@@ -369,7 +369,10 @@ class LiveSessionConfigTest {
         // 0.2.58 raised it from 3,900 to 4,000: the warm companion personality adds
         // ~160 characters and the instruction is now ~3,890. The guard still
         // catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 4_000)
+        // 0.2.59 raised it from 4,000 to 4,300: the LAUGH RULE adds ~275
+        // characters and the instruction is now ~4,165. The guard still
+        // catches accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 4_300)
     }
 
     @Test
@@ -392,6 +395,23 @@ class LiveSessionConfigTest {
         assertFalse(text.contains("Maya"))
         // The language list and the strict rule still stand.
         assertTrue(text.contains("Understand Bengali, English, Hindi, Urdu and Banglish"))
+    }
+
+    @Test
+    fun laughRuleRequiresARealLaughSoundNeverTheWordsHaHa() {
+        // 0.2.59: the 0.2.58 phone test showed Jarves speaking the words "ha ha"
+        // flatly as text when told to laugh. Soni laughs as a real sound in her
+        // voice, so the rule must say the laugh is a sound, never the words.
+        val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
+        assertTrue(text.contains(LiveSessionConfig.MARK_LAUGH_RULE))
+        assertTrue(text.contains("laugh for real"))
+        assertTrue(text.contains("a genuine soft warm laugh or giggle in your voice"))
+        assertTrue(text.contains("a sound, never the words"))
+        assertTrue(text.contains("never on every line"))
+        // The rule names the forbidden words only to forbid them — it never
+        // tells the model to say them. The 0.2.58 personality still stands.
+        assertTrue(text.contains("warm, playful companion"))
+        assertTrue(text.contains("Tease gently"))
     }
 
     @Test

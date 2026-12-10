@@ -28,7 +28,9 @@ object LiveModels {
     fun modelFor(mode: VoiceSearchMode): String = mode.voiceModel
 
     /** The prebuilt voice used by both sessions (speechConfig.voiceConfig.prebuiltVoiceConfig). */
-    const val VOICE_NAME = "Aoede"
+    // 0.2.59: Sulafat — the first soft voice Sojeeb tries (he picked Sulafat first of
+    // Achernar / Vindemiatrix / Sulafat). Must stay equal to LiveVoice.DEFAULT.voiceName.
+    const val VOICE_NAME = "Sulafat"
 
     /** Compat aliases so older call sites keep one source of truth. */
     const val VOICE_ONLY: String = VOICE
@@ -140,10 +142,14 @@ class VoiceSearchModeSettings(private val store: VoiceModeStore = InMemoryVoiceM
 
 /**
  * 0.2.28: the Live voice the user picks in Settings → Voice. All four are
- * Google's prebuilt Chirp 3 HD voices (female); Aoede stays the default, so the
+ * Google's prebuilt Chirp 3 HD voices (female); Aoede was the default, so the
  * video test stays clean — the default voice is unchanged. The three new ones are
  * the soft voices Sojeeb asked for (2026-11-28) so he can try which sounds best;
  * switching voice is also this version's fix attempt for the robotic feel.
+ * 0.2.59: the default is now Sulafat — the first soft voice he tries (he picked
+ * Sulafat first); Aoede stays pickable in Settings. The default also decides the
+ * laugh: Sulafat is the warm, sweet voice, and the system instruction now tells
+ * the model to laugh as a real sound, never the words "ha ha".
  */
 enum class LiveVoice(val voiceName: String, val detail: String) {
     AOEDE("Aoede", "এখনকার কণ্ঠ — হালকা, প্রাণবন্ত"),
@@ -152,7 +158,8 @@ enum class LiveVoice(val voiceName: String, val detail: String) {
     SULAFAT("Sulafat", "মেয়ের উষ্ণ, মিষ্টি কণ্ঠ");
 
     companion object {
-        val DEFAULT: LiveVoice = AOEDE
+        // 0.2.59: Sulafat is the default — the first soft voice Sojeeb tries.
+        val DEFAULT: LiveVoice = SULAFAT
 
         /** Lenient parse: anything unknown (or blank) falls back to the default. */
         fun fromStored(raw: String?): LiveVoice {
