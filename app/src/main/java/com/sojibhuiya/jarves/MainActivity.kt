@@ -333,7 +333,7 @@ private fun AgiApp() {
                 InstallResultBus.clear()
             }
             is InstallOutcome.Failed -> {
-                updateState = UpdateUiState.Message("ইনস্টল হয়নি — ${outcome.message}")
+                updateState = UpdateUiState.Message("Installation failed: ${outcome.message}")
                 InstallResultBus.clear()
             }
             InstallOutcome.NeedsPermission -> {
@@ -1360,11 +1360,11 @@ private fun AgiApp() {
                                         InstallOutcome.NeedsPermission -> {
                                             installer.openInstallPermissionSettings()
                                             updateState = UpdateUiState.Message(
-                                                "অ্যাপ ইনস্টল করার অনুমতি দিন, তারপর আবার \"ইনস্টল করুন\" চাপুন।"
+                                                "Allow app installs, then tap "Install Update" again."
                                             )
                                         }
                                         is InstallOutcome.Failed -> updateState =
-                                            UpdateUiState.Message("ইনস্টল হয়নি — ${outcome.message}")
+                                            UpdateUiState.Message("Installation failed: ${outcome.message}")
                                         else -> Unit // Started: InstallResultBus reports the truth.
                                     }
                                 }
