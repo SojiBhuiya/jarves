@@ -267,6 +267,9 @@ function computeFaceState(t) {
 // wobbles, make FACE_RX/RY bigger; if the hair barely moves, make them smaller.
 var FACE_CX = 0.59, FACE_CY = 0.36, FACE_RX = 0.10, FACE_RY = 0.17;
 var STRIPS = 64;
+// Render near the embedded source image's native 740px width without
+// oversampling it excessively on mid-range Android devices.
+var AVATAR_RENDER_WIDTH = 720;
 var hairA = null, hairB = null;
 
 function smooth01(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
@@ -285,6 +288,10 @@ function buildHairLayer(w, h, dw, dh, s) {
   if (!hairA) { hairA = document.createElement('canvas'); hairB = document.createElement('canvas'); }
   if (hairA.width !== w || hairA.height !== h) { hairA.width = hairB.width = w; hairA.height = hairB.height = h; }
   var a = hairA.getContext('2d'), b = hairB.getContext('2d');
+  a.imageSmoothingEnabled = true;
+  a.imageSmoothingQuality = 'high';
+  b.imageSmoothingEnabled = true;
+  b.imageSmoothingQuality = 'high';
   var left = (w - dw) / 2, top = (h - dh) / 2;
   var t = s.t;
   var amp = s.hairBoost * (1 + s.talkGlow * 2); // flows more while speaking
@@ -423,8 +430,8 @@ function startWebgl() {
 
   // The offscreen canvas the face is drawn into, once per frame.
   offCanvas = document.createElement('canvas');
-  offCanvas.width = 560;
-  offCanvas.height = 560;
+  offCanvas.width = AVATAR_RENDER_WIDTH;
+  offCanvas.height = AVATAR_RENDER_WIDTH;
   offCtx = offCanvas.getContext('2d');
   if (!offCtx) {
     startCanvas2d('Canvas 2D is not available on this device');
@@ -509,9 +516,9 @@ function startWebgl() {
     gl.viewport(0, 0, canvas.width, canvas.height);
     // 0.2.55 (Claude review): the offscreen canvas was a fixed 448x448
     // square stretched onto a non-square panel, which squashed the face.
-    // Match the panel's shape instead.
-    offCanvas.width = 560;
-    offCanvas.height = Math.max(64, Math.round(560 * h / w));
+    // Match the panel's shape instead, at 720px wide (near source resolution).
+    offCanvas.width = AVATAR_RENDER_WIDTH;
+    offCanvas.height = Math.max(64, Math.round(AVATAR_RENDER_WIDTH * h / w));
   }
   window.addEventListener('resize', resize);
   resize();
@@ -608,10 +615,9 @@ function resize2d() {
   if (!canvas2d) return;
   var w = window.innerWidth, h = window.innerHeight;
   if (w === 0 || h === 0) return;
-  // 0.2.55: cap at dpr 1 — the 2D backend now warps the picture every
-  // frame (48 strips x 2 passes, the second a 12-row grid); on this
-  // budget phone the extra pixels buy nothing and cost frames.
-  var dpr = 1;
+  // Keep the fallback crisp without rendering at the full device DPR.
+  // The 720px WebGL texture is the normal path; 1.25x is a safe 2D fallback.
+  var dpr = Math.min(window.devicePixelRatio || 1, 1.25);
   canvas2d.width = Math.round(w * dpr);
   canvas2d.height = Math.round(h * dpr);
 }
