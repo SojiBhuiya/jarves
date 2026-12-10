@@ -42,7 +42,7 @@ class UpdateResultLineTest {
     }
 
     @Test
-    fun everyNonIdleStateHasAReadableBengaliLine() {
+    fun everyNonIdleStateHasAReadableEnglishLine() {
         val states = listOf(
             UpdateUiState.Checking,
             UpdateUiState.UpToDate(version(), "0.2.8"),
@@ -57,8 +57,8 @@ class UpdateResultLineTest {
             assertTrue("${state::class.simpleName} needs a line", line.isNotBlank())
             if (state !is UpdateUiState.Message) {
                 assertTrue(
-                    "${state::class.simpleName} must be readable Bengali",
-                    line.any { c -> c.code in 0x0980..0x09FF }
+                    "${state::class.simpleName} must be readable English",
+                    line.any { c -> c.isLetter() && c.code < 0x0980 }
                 )
             }
         }
