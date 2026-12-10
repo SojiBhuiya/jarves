@@ -710,7 +710,7 @@ fun hairMeshVertices(tSec: Float, amp: Float, dw: Float, dh: Float, out: FloatAr
             val hairMaskV = smooth01((FaceFigure.SHOULDER_V - v) / 0.15f)
             val scarfBand = smooth01((v - FaceFigure.SCARF_V0) / 0.08f) *
                 (1f - smooth01((v - FaceFigure.SCARF_V1) / 0.08f))
-            val dx = 0.026f * amp * weight * mask * hairMaskV *
+            val dx = 0.04f * amp * weight * mask * hairMaskV *
                 (sin(v * 7f - tSec * 1.1f) + 0.5f * sin(v * 13f - tSec * 1.9f + 1.3f)) +
                 0.008f * scarfBand * sin(tSec * (PI.toFloat() * 2f / 8f) + v * 1.8f)
             val hairDy = 0.009f * amp * mask * hairMaskV * sin(u * 9f - tSec * 0.9f)
