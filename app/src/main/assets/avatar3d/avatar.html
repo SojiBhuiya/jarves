@@ -18,7 +18,7 @@
 <canvas id="scene2d"></canvas>
 <script>
 /*
- * 0.2.60: the avatar is the exact user-supplied cyan hologram portrait. The user
+ * 0.2.61: the avatar is the exact user-supplied cyan hologram portrait. The user
  * rejected the 0.2.53 cartoon doll ("তুমি এগুলা কি বানাচ্ছি...") and asked
  * for the earlier face back: the glowing smoke-girl face from the af92efcc
  * mockup — the same face that was the avatar in 0.2.47 and rendered fine
@@ -48,11 +48,11 @@
  *   fallback with the same face bitmap (see HomeScreen.kt) — so a dead
  *   WebView can no longer leave the panel empty.
  *
- * Movement (Stonic spec, unchanged): slow breathing (the face scales
- * 1.0 -> 1.03), a slow drift and slight tilt, glow pulsing softly;
- * speaking = glow brightens with the real voice level; thinking /
- * quiet come from the app's status line and the figure calms back to
- * idle; Wave / Nod move the face and make the strands flow.
+ * 0.2.61 motion: the portrait itself is locked at a constant size and
+ * position. No breathing zoom, drift, tilt, nod, or wave on the face.
+ * Only the hair mesh flows more visibly; the scarf has a separate,
+ * very gentle two-axis breeze sway. Voice still affects the glow and
+ * slightly boosts hair movement.
  *
  * 0.2.55 (Claude review of 0.2.54): the 8 strands were near-straight
  * (~7 px bend over ~440 px), all identical, sitting at the panel edges
@@ -205,28 +205,24 @@ function gestureEnvelope(progress, fadeIn, fadeOut) {
 }
 
 function computeFaceState(t) {
-  // Breathing: the face scales 1.0 -> 1.03 over a ~4.5 s breath.
-  var scale = 1.0 + 0.03 * (0.5 + 0.5 * Math.sin(t * (Math.PI * 2 / 4.5)));
-  // Slow drift: a gentle sway, never still.
-  var driftX = 0.003 * Math.sin(t * (Math.PI * 2 / 6)); // 0.2.55: was 0.012
-  var driftY = 0.002 * Math.sin(t * (Math.PI * 2 / 4.5)); // 0.2.55: was 0.008
-  // Slight tilt, drifting slowly.
-  var tiltDeg = 0.15 * Math.sin(t * (Math.PI * 2 / 7)); // 0.2.55: was 0.7
+  // 0.2.61: lock the portrait. No whole-image zoom, drift, or rotation.
+  var scale = 1.0;
+  var driftX = 0;
+  var driftY = 0;
+  var tiltDeg = 0;
   var hairBoost = 1;
   if (activeGesture) {
     if (activeGesture.type === 'nod') {
       var p = (performance.now() - activeGesture.startMs) / 1200;
       if (p >= 1) { activeGesture = null; }
-      // One dip, deepest halfway through: sin(p * PI) is 0 at the ends
-      // and 1 at p = 0.5, so the face bows down mid-nod.
-      else { driftY += 0.02 * Math.sin(p * Math.PI) * gestureEnvelope(p, 0.5, 0.5); }
+      // Keep the face locked; a nod gesture only gives the hair a soft breeze pulse.
+      else { hairBoost = 1 + 0.9 * gestureEnvelope(p, 0.5, 0.5); }
     } else if (activeGesture.type === 'wave') {
       var pw = (performance.now() - activeGesture.startMs) / 1800;
       if (pw >= 1) { activeGesture = null; }
       else {
         var env = gestureEnvelope(pw, 0.5, 0.5);
-        tiltDeg += 1.2 * Math.sin(pw * Math.PI * 4) * env;
-        hairBoost = 1 + 1.5 * env; // the strands sweep with the wave
+        hairBoost = 1 + 1.8 * env; // increase hair flow only, never move the face
       }
     }
   }
@@ -302,10 +298,10 @@ function buildHairLayer(w, h, dw, dh, s) {
     var v = (j + 0.5) / STRIPS;
     var weight = smooth01((v - 0.1) / 0.8); // top calm, tips free
     var hairMaskV = smooth01((SHOULDER_V - v) / 0.15);
-    var waveDx = amp * dw * 0.018 * weight * hairMaskV *
+    var waveDx = amp * dw * 0.026 * weight * hairMaskV *
       (Math.sin(v * 7 - t * 1.1) + 0.5 * Math.sin(v * 13 - t * 1.9 + 1.3));
     var scarfBand = smooth01((v - SCARF_V0) / 0.08) * (1 - smooth01((v - SCARF_V1) / 0.08));
-    var scarfDx = 0.004 * dw * Math.sin(t * (Math.PI * 2 / 9) + v * 1.5);
+    var scarfDx = 0.008 * dw * Math.sin(t * (Math.PI * 2 / 8) + v * 1.8);
     var dx = waveDx + scarfDx * scarfBand;
     a.drawImage(faceImg, 0, sy0, FACE_W, sy1 - sy0,
       left + dx, top + j * dh / STRIPS, dw, dh / STRIPS + 1);
@@ -327,7 +323,12 @@ function buildHairLayer(w, h, dw, dh, s) {
       var y1 = Math.floor((m + 1) * h / ROWS2);
       var vm = (m + 0.5) / ROWS2;
       var hairMaskVm = smooth01((SHOULDER_V - vm) / 0.15);
-      var dy = amp * dh * 0.006 * hairMaskVm * Math.sin(u * 9 - t * 0.9);
+      var scarfBandVm = smooth01((vm - SCARF_V0) / 0.08) *
+        (1 - smooth01((vm - SCARF_V1) / 0.08));
+      var hairDy = amp * dh * 0.009 * hairMaskVm * Math.sin(u * 9 - t * 0.9);
+      var scarfDy = dh * 0.0025 * scarfBandVm *
+        Math.sin(t * (Math.PI * 2 / 7.5) + u * 2.0);
+      var dy = hairDy + scarfDy;
       b.drawImage(hairA, x0, y0, x1 - x0, y1 - y0, x0, y0 + dy, x1 - x0 + 1, y1 - y0 + 1);
     }
   }
