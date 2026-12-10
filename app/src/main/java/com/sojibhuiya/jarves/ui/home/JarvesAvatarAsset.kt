@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 
 /**
- * 0.2.60: the home-page avatar, the subdued cyan hologram portrait approved in chat
+ * 0.2.60: the home-page avatar, the exact user-supplied cyan hologram portrait
  * (media-generation-voice-jarves-memory-skills-ch-0-af92efcc-...webp).
  *
  * The GitHub write path only carries UTF-8 text, so the picture cannot be
