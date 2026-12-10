@@ -78,10 +78,10 @@ jobs:
           echo "$BADGING" | grep -F "versionCode='63'"
           echo "$BADGING" | grep -F "versionName='0.2.61'"
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
-          curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.61/jarves-0.2.61.apk" -o previous.apk
+          curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.60/jarves-0.2.60.apk" -o previous.apk
           OLD_CERT="$("$APKSIGNER" verify --print-certs previous.apk | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
           test -n "$NEW_CERT" && test "$NEW_CERT" = "$OLD_CERT" || {
-            echo "::error::New APK signing certificate does not match the currently published v0.2.61 APK"
+            echo "::error::New APK signing certificate does not match the currently published v0.2.60 APK"
             exit 1
           }
           mkdir -p dist
@@ -112,8 +112,11 @@ jobs:
             --notes "Jarves 0.2.61 (versionCode 63)
 
           - Replaces the home avatar with the supplied subdued animated hologram artwork.
-          - Keeps breathing motion, hair movement, scarf sway, and live voice-reactive glow.
-          - Uses the same fixed signing certificate as v0.2.59, so Android can install it as an update.
+          - Locks the portrait at a fixed size and position. No whole-image zoom, drift, or tilt.
+          - Increases natural hair flow while keeping the face still.
+          - Adds a subtle two-axis scarf sway, like cloth moving in a light breeze.
+          - Keeps live voice-reactive glow.
+          - Uses the same fixed signing certificate as v0.2.60, so Android can install it as an update.
           - APK integrity is checked with SHA-256 by the in-app updater.
 
           Built from $GITHUB_SHA after unit tests and release-signature verification passed."
