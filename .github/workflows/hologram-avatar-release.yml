@@ -2,9 +2,6 @@ name: Hologram Avatar Signed Release Candidate
 # Builds, verifies, and publishes v0.2.60 so the in-app updater can discover it.
 
 on:
-  push:
-    branches:
-      - feature/soft-hologram-avatar
   workflow_dispatch:
 
 permissions:
