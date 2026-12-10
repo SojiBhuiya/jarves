@@ -85,9 +85,11 @@ class LanguageAndMicTest {
         // 0.2.12 (D1): AudioTranscriptionConfig.languageCodes is the one documented language field
         // (https://ai.google.dev/api/live#AudioTranscriptionConfig) and it steers the *transcription*
         // only. It must be a hint list, Bengali first, and never a forced single code.
+        // 0.2.57: the list grows to four — Bengali, English, Hindi, Urdu — because the user
+        // requires all four to be transcribed correctly.
         val setupMap = setup(VoiceSearchMode.AUTO)
         val transcription = setupMap["inputAudioTranscription"] as Map<*, *>
-        assertEquals(listOf("bn-BD", "en-US"), transcription["languageCodes"])
+        assertEquals(listOf("bn-BD", "en-US", "hi-IN", "ur-PK"), transcription["languageCodes"])
         assertEquals(setOf("languageCodes"), transcription.keys)
         // The output side stays untouched, so nothing claims to control the spoken language.
         assertEquals(emptyMap<String, Any?>(), setupMap["outputAudioTranscription"])

@@ -154,7 +154,7 @@ class VoiceSearchModeTest {
         assertFalse("no top-level language field", setup.containsKey("languageCode"))
         assertTrue(
             "the transcription hint is the only language field",
-            MiniJson.encode(setup).contains("\"languageCodes\":[\"bn-BD\",\"en-US\"]")
+            MiniJson.encode(setup).contains("\"languageCodes\":[\"bn-BD\",\"en-US\",\"hi-IN\",\"ur-PK\"]")
         )
     }
 

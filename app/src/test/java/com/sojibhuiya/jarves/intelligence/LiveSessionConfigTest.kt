@@ -304,13 +304,15 @@ class LiveSessionConfigTest {
     // ---- 0.2.12 (D1): transcription language hints ---------------------------------------
 
     @Test
-    fun inputTranscriptionCarriesBengaliAndEnglishHints() {
+    fun inputTranscriptionCarriesBengaliEnglishHindiAndUrduHints() {
         // API reference, AudioTranscriptionConfig (https://ai.google.dev/api/live):
         // "`languageCodes[]` — Optional. BCP-47 language codes providing hints about the languages
         //  present in the audio. If omitted or empty, defaults to automatic language detection."
+        // 0.2.57: Hindi and Urdu join Bengali and English — the user requires all four to be
+        // transcribed correctly, so the hint list grows to four.
         val setup = setup(true)["setup"] as Map<*, *>
         val transcription = setup["inputAudioTranscription"] as Map<*, *>
-        assertEquals(listOf("bn-BD", "en-US"), transcription["languageCodes"])
+        assertEquals(listOf("bn-BD", "en-US", "hi-IN", "ur-PK"), transcription["languageCodes"])
         assertEquals(LiveSessionConfig.TRANSCRIPTION_LANGUAGE_CODES, transcription["languageCodes"])
         assertEquals(setOf("languageCodes"), transcription.keys)
     }
@@ -362,7 +364,9 @@ class LiveSessionConfigTest {
         // adds ~200 characters and the instruction is ~3,540. 0.2.39 keeps the ceiling
         // at 3,700: minimize/maximize in the VIDEOS rule adds ~20 characters and the
         // instruction is ~3,560. The guard still catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 3_700)
+        // 0.2.57 raised it from 3,700 to 3,900: the Hindi/Urdu language rule adds
+        // ~90 characters and the instruction is now ~3,700-3,790.
+        assertTrue("instruction length ${text.length}", text.length < 3_900)
     }
 
     @Test
