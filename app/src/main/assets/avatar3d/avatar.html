@@ -433,6 +433,10 @@ function startWebgl() {
   offCanvas.width = AVATAR_RENDER_WIDTH;
   offCanvas.height = AVATAR_RENDER_WIDTH;
   offCtx = offCanvas.getContext('2d');
+  if (offCtx) {
+    offCtx.imageSmoothingEnabled = true;
+    offCtx.imageSmoothingQuality = 'high';
+  }
   if (!offCtx) {
     startCanvas2d('Canvas 2D is not available on this device');
     return;
@@ -601,6 +605,8 @@ function startCanvas2d(reason) {
     }
     canvas2d = c;
     ctx2d = ctx;
+    ctx2d.imageSmoothingEnabled = true;
+    ctx2d.imageSmoothingQuality = 'high';
     document.getElementById('scene').style.display = 'none';
     c.style.display = 'block';
     resize2d();
