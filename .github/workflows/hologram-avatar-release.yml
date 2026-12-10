@@ -1,4 +1,5 @@
 name: Hologram Avatar Signed Release Candidate
+# Runs on this feature branch only; publishing a public release remains a separate approval step.
 
 on:
   push:
