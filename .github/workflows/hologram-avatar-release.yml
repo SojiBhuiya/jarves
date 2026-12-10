@@ -78,15 +78,15 @@ jobs:
           echo "$BADGING" | grep -F "versionCode='64'"
           echo "$BADGING" | grep -F "versionName='0.2.62'"
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
-          curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.62/jarves-0.2.62.apk" -o previous.apk
+          curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.61/jarves-0.2.61.apk" -o previous.apk
           OLD_CERT="$("$APKSIGNER" verify --print-certs previous.apk | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
           test -n "$NEW_CERT" && test "$NEW_CERT" = "$OLD_CERT" || {
-            echo "::error::New APK signing certificate does not match the currently published v0.2.60 APK"
+            echo "::error::New APK signing certificate does not match the currently published v0.2.61 APK"
             exit 1
           }
           mkdir -p dist
           cp "$APK" dist/jarves-0.2.62.apk
-          (cd dist && sha256sum jarves-0.2.61.apk > jarves-0.2.62.apk.sha256)
+          (cd dist && sha256sum jarves-0.2.62.apk > jarves-0.2.62.apk.sha256)
           echo "::notice::Package/version and existing release certificate verified: $NEW_CERT"
           cat dist/jarves-0.2.62.apk.sha256
 
@@ -95,8 +95,8 @@ jobs:
         with:
           name: jarves-hologram-release-candidate-0.2.62
           path: |
-            dist/jarves-0.2.61.apk
-            dist/jarves-0.2.61.apk.sha256
+            dist/jarves-0.2.62.apk
+            dist/jarves-0.2.62.apk.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Publish GitHub release for in-app updater
@@ -104,12 +104,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create v0.2.61 \
+          gh release create v0.2.62 \
             dist/jarves-0.2.61.apk \
             dist/jarves-0.2.61.apk.sha256 \
             --target "$GITHUB_SHA" \
             --title "Jarves 0.2.62" \
-            --notes "Jarves 0.2.61 (versionCode 64)
+            --notes "Jarves 0.2.62 (versionCode 64)
 
           - Replaces the home avatar with the supplied subdued animated hologram artwork.
           - Locks the portrait at a fixed size and position. No whole-image zoom, drift, or tilt.
