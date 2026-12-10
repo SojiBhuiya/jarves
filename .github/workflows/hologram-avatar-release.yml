@@ -1,5 +1,5 @@
 name: Hologram Avatar Signed Release Candidate
-# Builds, verifies, and publishes v0.2.61 so the in-app updater can discover it.
+# Builds, verifies, and publishes v0.2.61 for the in-app updater.
 
 on:
   push:
