@@ -105,8 +105,8 @@ jobs:
         run: |
           set -euo pipefail
           gh release create v0.2.62 \
-            dist/jarves-0.2.61.apk \
-            dist/jarves-0.2.61.apk.sha256 \
+            dist/jarves-0.2.62.apk \
+            dist/jarves-0.2.62.apk.sha256 \
             --target "$GITHUB_SHA" \
             --title "Jarves 0.2.62" \
             --notes "Jarves 0.2.62 (versionCode 64)
