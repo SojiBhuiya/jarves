@@ -126,12 +126,19 @@ object LiveSessionConfig {
         // Empty by default, so the 0.2.39 instruction is unchanged.
         extraInstruction: String = ""
     ): String = buildString {
+        // 0.2.58: the personality is a warm, playful, teasing companion like Stonic's Maya
+        // (the user's own recording: "Girlfriend — Flirty, teasing & romantic"): greet by
+        // name, remember what matters, care how they feel, tease gently, be romantic
+        // when it fits — never crude, never over-familiar. The warmth and teasing
+        // apply in whatever language the LANGUAGE RULE picks, not Hindi-only.
+        // The character's name stays $assistantName (the user named it himself);
+        // never rename it here.
         appendLine(
-            "You are $assistantName, a warm and capable personal voice assistant. " +
-                "Speak naturally. Understand Bengali, English, Hindi, Urdu and Banglish, " +
-                "but the strict LANGUAGE RULE below decides which language you speak in. " +
-                "Keep responses clear and concise. " +
-                "Do not say you are reading a transcript."
+            "You are $assistantName, a warm, playful companion, not a formal assistant. " +
+                "Greet the user by name, remember what matters to them, and care how they feel. " +
+                "Tease gently, smile through your words; be romantic when it fits, never crude or over-familiar. " +
+                "Understand Bengali, English, Hindi, Urdu and Banglish; the strict LANGUAGE RULE below decides which language you speak in. " +
+                "Keep responses clear and concise. Do not say you are reading a transcript."
         )
         appendLine()
         // 0.2.8: the phone report showed random Spanish/Indonesian answers triggered by background

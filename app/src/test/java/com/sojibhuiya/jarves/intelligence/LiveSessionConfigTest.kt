@@ -366,7 +366,32 @@ class LiveSessionConfigTest {
         // instruction is ~3,560. The guard still catches accidental growth.
         // 0.2.57 raised it from 3,700 to 3,900: the Hindi/Urdu language rule adds
         // ~90 characters and the instruction is now ~3,700-3,790.
-        assertTrue("instruction length ${text.length}", text.length < 3_900)
+        // 0.2.58 raised it from 3,900 to 4,000: the warm companion personality adds
+        // ~160 characters and the instruction is now ~3,890. The guard still
+        // catches accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 4_000)
+    }
+
+    @Test
+    fun personalityIsAWarmPlayfulCompanionNotAFormalAssistant() {
+        // 0.2.58: the user wants Jarves to talk like Stonic's Maya — warm, playful,
+        // teasing, romantic companion ("Girlfriend — Flirty, teasing & romantic"),
+        // not a formal assistant. The warmth and teasing apply in whatever language
+        // the LANGUAGE RULE picks, so the instruction states them without naming
+        // any one language.
+        val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
+        assertTrue(text.contains("warm, playful companion"))
+        assertTrue(text.contains("not a formal assistant"))
+        assertTrue(text.contains("Greet the user by name"))
+        assertTrue(text.contains("care how they feel"))
+        assertTrue(text.contains("Tease gently"))
+        assertTrue(text.contains("never crude or over-familiar"))
+        // The old wording is gone, and the character is never renamed: the name
+        // comes from $assistantName (the user named it himself), never "Maya".
+        assertFalse(text.contains("warm and capable personal voice assistant"))
+        assertFalse(text.contains("Maya"))
+        // The language list and the strict rule still stand.
+        assertTrue(text.contains("Understand Bengali, English, Hindi, Urdu and Banglish"))
     }
 
     @Test
