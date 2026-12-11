@@ -372,7 +372,10 @@ class LiveSessionConfigTest {
         // 0.2.59 raised it from 4,000 to 4,300: the LAUGH RULE adds ~275
         // characters and the instruction is now ~4,165. The guard still
         // catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 4_300)
+        // 0.2.64 raised it from 4,300 to 4,500: the LAUGH RULE now also forbids
+        // writing the laugh as text, which adds ~126 characters and the
+        // instruction is now ~4,293. The guard still catches accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 4_500)
     }
 
     @Test
@@ -408,6 +411,9 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("a genuine soft warm laugh or giggle in your voice"))
         assertTrue(text.contains("a sound, never the words"))
         assertTrue(text.contains("never on every line"))
+        assertTrue(text.contains("Never write the laugh as text"))
+        assertTrue(text.contains("stage directions"))
+        assertTrue(text.contains("write nothing"))
         // The rule names the forbidden words only to forbid them — it never
         // tells the model to say them. The 0.2.58 personality still stands.
         assertTrue(text.contains("warm, playful companion"))

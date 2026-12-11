@@ -311,6 +311,55 @@ class LiveTurnRulesTest {
         assertEquals(0, turn.chunks)
     }
 
+    // ------------------------------------------- 0.2.64: strip stage directions --
+
+    @Test(timeout = 20_000)
+    fun `a laugh-only turn leaves nothing to display`() {
+        // 0.2.64: the 0.2.59 phone test showed the model replying "*a soft gentle
+        // giggle*" — a laugh is a sound, not a message, so nothing is shown.
+        assertEquals("", stripStageDirections("*a soft gentle giggle*"))
+    }
+
+    @Test(timeout = 20_000)
+    fun `a stage direction mid-sentence is removed and the words survive`() {
+        assertEquals(
+            "আপনার দিনটি খুব সুন্দর কাটুক!",
+            stripStageDirections("আপনার দিনটি খুব সুন্দর কাটুক! *a soft gentle giggle*")
+        )
+    }
+
+    @Test(timeout = 20_000)
+    fun `single-word emphasis is kept`() {
+        // Only a segment that names a laugh/sound is stripped; emphasis survives.
+        assertEquals("that was *amazing*", stripStageDirections("that was *amazing*"))
+        assertEquals("that was *laughable*", stripStageDirections("that was *laughable*"))
+    }
+
+    @Test(timeout = 20_000)
+    fun `ordinary text in all four languages is unchanged`() {
+        assertEquals("আপনার দিনটি খুব সুন্দর কাটুক!", stripStageDirections("আপনার দিনটি খুব সুন্দর কাটুক!"))
+        assertEquals("Have a wonderful day!", stripStageDirections("Have a wonderful day!"))
+        assertEquals("आपका दिन शुभ हो!", stripStageDirections("आपका दिन शुभ हो!"))
+        assertEquals("آپ کا دن اچھا گزرے!", stripStageDirections("آپ کا دن اچھا گزرے!"))
+    }
+
+    @Test(timeout = 20_000)
+    fun `bracketed and bare laugh forms are stripped`() {
+        assertEquals("", stripStageDirections("[laughs]"))
+        assertEquals("", stripStageDirections("*laughs*"))
+        assertEquals("", stripStageDirections("**giggle**"))
+        assertEquals("", stripStageDirections("হা হা"))
+        assertEquals("[see Fig. 1]", stripStageDirections("[see Fig. 1]"))
+    }
+
+    @Test(timeout = 20_000)
+    fun `several directions in one turn are all removed`() {
+        assertEquals(
+            "Hello!",
+            stripStageDirections("*a soft gentle giggle* Hello! [laughs] *chuckles*")
+        )
+    }
+
     // ------------------------------------------------------- rule 7/9: the diagnostics ledger --
 
     @Test(timeout = 20_000)

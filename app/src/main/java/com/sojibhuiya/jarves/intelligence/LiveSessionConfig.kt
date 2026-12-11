@@ -136,15 +136,17 @@ object LiveSessionConfig {
         // apply in whatever language the LANGUAGE RULE picks, not Hindi-only.
         // The character's name stays $assistantName (the user named it himself);
         // never rename it here.
-        // 0.2.59: the LAUGH RULE — the 0.2.58 phone test showed Jarves speaking the
-        // words "ha ha" flatly as text when told to laugh. Soni laughs as a real
-        // sound in her voice, so the rule says so explicitly: a genuine soft warm
-        // laugh or giggle, a sound, never the words "ha ha" spoken aloud.
+        // 0.2.60: the 0.2.59 phone test showed the model writing the laugh as a
+        // stage direction ("*a soft gentle giggle*") and the voice speaking those
+        // words aloud — the 0.2.59 rule stopped "ha ha" but the model swapped in
+        // a written direction instead. The rule now also forbids writing the laugh
+        // as text at all: a laugh is a sound in the voice, never words on the page.
         appendLine(
             "You are $assistantName, a warm, playful companion, not a formal assistant. " +
                 "Greet the user by name, remember what matters to them, and care how they feel. " +
                 "Tease gently, smile through your words; be romantic when it fits, never crude or over-familiar. " +
                 MARK_LAUGH_RULE + ": when something is funny or delightful, laugh for real — a genuine soft warm laugh or giggle in your voice, a sound, never the words \"ha ha\", \"haha\" or \"হা হা\" spoken aloud. " +
+                "Never write the laugh as text — no \"*giggle*\", \"*laughs*\" or stage directions; if you cannot laugh as a sound, write nothing. " +
                 "Keep the laugh short, gentle and beautiful; laugh only when it fits, never on every line. " +
                 "Understand Bengali, English, Hindi, Urdu and Banglish; the strict LANGUAGE RULE below decides which language you speak in. " +
                 "Keep responses clear and concise. Do not say you are reading a transcript."
