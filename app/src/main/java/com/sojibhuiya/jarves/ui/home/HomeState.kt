@@ -329,6 +329,22 @@ enum class AvatarVoiceState {
     SPEAKING
 }
 
+/** The explicit Live connection state shown on the Home screen. */
+enum class LiveIndicatorState {
+    LIVE,
+    CONNECTING,
+    OFFLINE
+}
+
+/** Connected takes precedence so a brief reconnect flag cannot hide a live session. */
+fun liveIndicatorState(connected: Boolean, connecting: Boolean): LiveIndicatorState =
+    when {
+        connected -> LiveIndicatorState.LIVE
+        connecting -> LiveIndicatorState.CONNECTING
+        else -> LiveIndicatorState.OFFLINE
+    }
+
+
 /**
  * The avatar's voice state, from the live session's timestamps. Pure, so the
  * phone test can be argued from numbers instead of guesses:
