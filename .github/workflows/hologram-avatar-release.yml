@@ -111,16 +111,9 @@ jobs:
             --title "Jarves 0.2.64" \
             --notes "Jarves 0.2.64 (versionCode 66)
 
-          - Replaces the home avatar with the supplied subdued animated hologram artwork.
-          - Locks the portrait at a fixed size and position. No whole-image zoom, drift, or tilt.
-          - Increases natural hair flow while keeping the face still.
-          - Renders the avatar at 720px, near the embedded source image's native resolution, with high-quality smoothing.
-          - Keeps the hair and scarf motion gentle while improving render clarity.
-          - Removes the extra status labels and Visual Hub / Gesture chips from the home screen.
-          - Fixes the four avatar frame corners and aligns the corner brackets.
-          - Moves Voice & Search Mode, Voice, and Advanced Diagnostics into a hidden popup opened by three quick taps on the version label.
-          - Keeps update controls and messages in English.
-          - Keeps live voice-reactive glow.
+          - Never write the laugh as text: the instruction now forbids writing the laugh (*giggle*, *laughs* or any stage direction) — a laugh is a sound in the voice, never words on the page.
+          - The chat no longer shows stage directions like *a soft gentle giggle*; a laugh-only turn shows no bubble.
+          - Avatar (0.2.63 hologram work) and Settings are unchanged.
           - Uses the same fixed signing certificate as v0.2.63, so Android can install it as an update.
           - APK integrity is checked with SHA-256 by the in-app updater.
 
