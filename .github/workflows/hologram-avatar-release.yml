@@ -109,7 +109,7 @@ jobs:
             dist/jarves-0.2.64.apk.sha256 \
             --target "$GITHUB_SHA" \
             --title "Jarves 0.2.64" \
-            --notes "Jarves 0.2.64 (versionCode 65)
+            --notes "Jarves 0.2.64 (versionCode 66)
 
           - Replaces the home avatar with the supplied subdued animated hologram artwork.
           - Locks the portrait at a fixed size and position. No whole-image zoom, drift, or tilt.
