@@ -231,6 +231,23 @@ class HomeStateTest {
         )
     }
 
+    // ---- 0.2.66: explicit Live connection indicator -----------------------
+    @Test
+    fun `live indicator says LIVE only after connection is ready`() {
+        assertEquals(LiveIndicatorState.LIVE, liveIndicatorState(connected = true, connecting = false))
+        assertEquals(LiveIndicatorState.LIVE, liveIndicatorState(connected = true, connecting = true))
+    }
+
+    @Test
+    fun `live indicator says CONNECTING while setup is in progress`() {
+        assertEquals(LiveIndicatorState.CONNECTING, liveIndicatorState(connected = false, connecting = true))
+    }
+
+    @Test
+    fun `live indicator says OFFLINE when no live session exists`() {
+        assertEquals(LiveIndicatorState.OFFLINE, liveIndicatorState(connected = false, connecting = false))
+    }
+
     // ---- 0.2.49: the 3D avatar voice state ---------------------------------
 
     @Test
