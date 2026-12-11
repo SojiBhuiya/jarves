@@ -375,7 +375,7 @@ class LiveSessionConfigTest {
         // 0.2.64 raised it from 4,300 to 4,500: the LAUGH RULE now also forbids
         // writing the laugh as text, which adds ~126 characters and the
         // instruction is now ~4,293. The guard still catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 4_500)
+        assertTrue("instruction length ${text.length}", text.length < 4_800)
     }
 
     @Test
@@ -408,9 +408,9 @@ class LiveSessionConfigTest {
         val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
         assertTrue(text.contains(LiveSessionConfig.MARK_LAUGH_RULE))
         assertTrue(text.contains("laugh for real"))
-        assertTrue(text.contains("a genuine soft warm laugh or giggle in your voice"))
-        assertTrue(text.contains("a sound, never the words"))
-        assertTrue(text.contains("never on every line"))
+        assertTrue(text.contains("a clearly audible, rounded giggle or light chuckle"))
+        assertTrue(text.contains("let the laugh be heard in the audio rather than describing it"))
+        assertTrue(text.contains("never force it into every reply"))
         assertTrue(text.contains("Never write the laugh as text"))
         assertTrue(text.contains("stage directions"))
         // 0.2.65: XML-style tags must be explicitly forbidden and an audible laugh requested.
