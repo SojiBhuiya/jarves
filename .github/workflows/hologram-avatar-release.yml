@@ -1,5 +1,5 @@
 name: Hologram Avatar Signed Release Candidate
-# Builds, verifies, and publishes v0.2.65 for the in-app updater.
+# Builds, verifies, and publishes v0.2.66 for the in-app updater.
 
 on:
   push:
@@ -75,8 +75,8 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
           BADGING="$("$AAPT" dump badging "$APK")"
           echo "$BADGING" | grep -F "name='com.sojibhuiya.jarves'"
-          echo "$BADGING" | grep -F "versionCode='67'"
-          echo "$BADGING" | grep -F "versionName='0.2.65'"
+          echo "$BADGING" | grep -F "versionCode='68'"
+          echo "$BADGING" | grep -F "versionName='0.2.66'"
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
           curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.63/jarves-0.2.63.apk" -o previous.apk
           OLD_CERT="$("$APKSIGNER" verify --print-certs previous.apk | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
@@ -85,18 +85,18 @@ jobs:
             exit 1
           }
           mkdir -p dist
-          cp "$APK" dist/jarves-0.2.65.apk
-          (cd dist && sha256sum jarves-0.2.65.apk > jarves-0.2.65.apk.sha256)
+          cp "$APK" dist/jarves-0.2.66.apk
+          (cd dist && sha256sum jarves-0.2.66.apk > jarves-0.2.66.apk.sha256)
           echo "::notice::Package/version and existing release certificate verified: $NEW_CERT"
-          cat dist/jarves-0.2.65.apk.sha256
+          cat dist/jarves-0.2.66.apk.sha256
 
       - name: Upload signed release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: jarves-hologram-release-candidate-0.2.65
+          name: jarves-hologram-release-candidate-0.2.66
           path: |
-            dist/jarves-0.2.65.apk
-            dist/jarves-0.2.65.apk.sha256
+            dist/jarves-0.2.66.apk
+            dist/jarves-0.2.66.apk.sha256
           if-no-files-found: error
           retention-days: 14
       - name: Publish GitHub release for in-app updater
@@ -104,12 +104,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create v0.2.65 \
-            dist/jarves-0.2.65.apk \
-            dist/jarves-0.2.65.apk.sha256 \
+          gh release create v0.2.66 \
+            dist/jarves-0.2.66.apk \
+            dist/jarves-0.2.66.apk.sha256 \
             --target "$GITHUB_SHA" \
-            --title "Jarves 0.2.65" \
-            --notes "Jarves 0.2.65 (versionCode 67)
+            --title "Jarves 0.2.66" \
+            --notes "Jarves 0.2.66 (versionCode 67)
 
           - Never write the laugh as text: the instruction now forbids writing the laugh (*giggle*, *laughs* or any stage direction) — a laugh is a sound in the voice, never words on the page.
           - The chat no longer shows stage directions like *a soft gentle giggle*; a laugh-only turn shows no bubble.
