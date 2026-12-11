@@ -388,6 +388,12 @@ fun JarvesHomeScreen(
             // Sci-fi corner brackets, like Stonic's panel frame.
             PanelCornerBrackets(Modifier.fillMaxSize())
         }
+        // 0.2.66: make the Live connection state unmistakable at a glance.
+        LiveConnectionIndicator(
+            connected = connected,
+            connecting = connecting,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        )
         // Bottom row: modules box on the left, Your World bar on the right.
         Row(
             Modifier
@@ -435,6 +441,39 @@ private object StonicPanelShape : Shape {
             close()
         }
         return Outline.Generic(path)
+    }
+}
+
+/**
+ * 0.2.66: a simple, always-visible connection pill. This reports the actual
+ * Live session state, not the avatar's speaking/listening animation state.
+ */
+@Composable
+private fun LiveConnectionIndicator(
+    connected: Boolean,
+    connecting: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val state = liveIndicatorState(connected, connecting)
+    val (label, tint) = when (state) {
+        LiveIndicatorState.LIVE -> "LIVE" to Color(0xFF66D9A8)
+        LiveIndicatorState.CONNECTING -> "CONNECTING" to Color(0xFFFFC56B)
+        LiveIndicatorState.OFFLINE -> "OFFLINE" to Color(0xFFFF8A8A)
+    }
+    Row(modifier = modifier, horizontalArrangement = Arrangement.Center) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF0B1C27))
+                .border(1.dp, tint.copy(alpha = 0.48f), RoundedCornerShape(50))
+                .padding(horizontal = 13.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(tint))
+            Spacer(Modifier.width(8.dp))
+            Text(label, color = tint, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
     }
 }
 
