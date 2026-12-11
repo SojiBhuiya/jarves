@@ -109,7 +109,7 @@ jobs:
             dist/jarves-0.2.65.apk.sha256 \
             --target "$GITHUB_SHA" \
             --title "Jarves 0.2.65" \
-            --notes "Jarves 0.2.65 (versionCode 66)
+            --notes "Jarves 0.2.65 (versionCode 67)
 
           - Never write the laugh as text: the instruction now forbids writing the laugh (*giggle*, *laughs* or any stage direction) — a laugh is a sound in the voice, never words on the page.
           - The chat no longer shows stage directions like *a soft gentle giggle*; a laugh-only turn shows no bubble.
