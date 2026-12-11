@@ -360,6 +360,19 @@ class LiveTurnRulesTest {
         )
     }
 
+    @Test(timeout = 20_000)
+    fun `angle bracket laugh tags are stripped`() {
+        // 0.2.65: the model wrote tag soup instead of making a laugh sound.
+        assertEquals("", stripStageDirections("<laughter>"))
+        assertEquals(
+            "",
+            stripStageDirections(
+                "<laughter> <giggle> <snicker> <chuckle> </laughter> </giggle> </snicker> </chuckle>"
+            )
+        )
+        assertEquals("Hello world", stripStageDirections("Hello <laughter> world"))
+    }
+
     // ------------------------------------------------------- rule 7/9: the diagnostics ledger --
 
     @Test(timeout = 20_000)
