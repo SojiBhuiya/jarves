@@ -244,13 +244,15 @@ class TurnTranscript {
  */
 private val STAGE_DIRECTION_LAUGH_WORDS = setOf(
     "giggle", "giggles", "giggling", "laugh", "laughs", "laughing", "laughter",
-    "chuckle", "chuckles", "chuckling", "snort", "snorts", "sigh", "sighs", "sighing",
+    "chuckle", "chuckles", "chuckling", "snicker", "snickers", "snickering",
+    "snort", "snorts", "sigh", "sighs", "sighing",
     "smile", "smiles", "smiling", "grin", "grins", "grinning",
     "হাসি", "হেসে", "হাসছে"
 )
 
 private val ASTERISK_DIRECTION = Regex("\\*{1,2}([^*\\n]{1,120})\\*{1,2}")
 private val BRACKET_DIRECTION = Regex("\\[([^\\]\\n]{1,80})\\]")
+private val ANGLE_TAG_DIRECTION = Regex("<\\s*/?\\s*([A-Za-z][^<>\\n]{0,60})>")
 private val BARE_LAUGH_TOKENS =
     Regex("(?i)(?<![\\p{L}])((ha\\s+ha)|haha|হা\\s*হা)(?![\\p{L}])")
 
@@ -260,6 +262,9 @@ internal fun stripStageDirections(text: String): String {
         if (containsLaughWord(m.groupValues[1])) "" else m.value
     }
     out = BRACKET_DIRECTION.replace(out) { m ->
+        if (containsLaughWord(m.groupValues[1])) "" else m.value
+    }
+    out = ANGLE_TAG_DIRECTION.replace(out) { m ->
         if (containsLaughWord(m.groupValues[1])) "" else m.value
     }
     out = BARE_LAUGH_TOKENS.replace(out, "")
