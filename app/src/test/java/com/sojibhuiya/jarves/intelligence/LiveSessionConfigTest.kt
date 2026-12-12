@@ -350,8 +350,8 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("দেখে নিচ্ছি"))
         // 0.2.68: the waiting line must come before the search, never after,
         // and the wording is varied naturally, not one fixed line.
-        assertTrue(text.contains("never after"))
-        assertTrue(text.contains("vary it naturally"))
+        assertTrue(text.contains("Say it BEFORE calling"))
+        assertTrue(text.contains("Vary the wording naturally"))
     }
 
     @Test
