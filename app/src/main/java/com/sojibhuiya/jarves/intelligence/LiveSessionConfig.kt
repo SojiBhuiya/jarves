@@ -199,7 +199,7 @@ object LiveSessionConfig {
             appendLine(
                 "STEP 1 — the moment you decide to search, FIRST " +
                     "say exactly one short line aloud, in the user's language, then call " +
-                    `$FUNCTION_SEARCH_WEB` at once. Choose the wording yourself and vary it " +
+                    "\$FUNCTION_SEARCH_WEB" at once. Choose the wording yourself and vary it " +
                     "naturally each time — for example \"একটু সময় দিন, দেখে জানাচ্ছি\", " +
                     "\"দেখছি\", \"দেখে নিচ্ছি\" or \"এক মিনিট, খুঁজে বলছি\" — never the same " +
                     "fixed line every time. The waiting line comes BEFORE the search, never " +
