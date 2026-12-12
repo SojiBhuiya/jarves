@@ -407,7 +407,7 @@ class LiveSessionConfigTest {
         // voice, so the rule must say the laugh is a sound, never the words.
         val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
         assertTrue(text.contains(LiveSessionConfig.MARK_LAUGH_RULE))
-        assertTrue(text.contains("laugh for real"))
+        assertTrue(text.contains("lively, warm, expressive real laugh"))
         assertTrue(text.contains("a bright playful giggle that naturally grows into a soft chuckle"))
         assertTrue(text.contains("unfolds naturally for a few beats"))
         assertTrue(text.contains("Let the laugh itself be heard in the audio, not described in words"))
