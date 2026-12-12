@@ -1145,25 +1145,14 @@ private fun AgiApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted, chatMicActive, connecting) {
-        // 0.2.48: the chat popup's mic owns the mic while it is on — the
-        // wake listener stays stopped until speech-to-text ends.
-        // 0.2.49: the listener must also stay stopped while a session is
-        // being connected. startLive() stops it synchronously, but `engine`
-        // stays null for the whole async credential-resolution window — any
-        // key change in that window (permission result, wake state) used to
-        // restart the listener and hand the mic back to it just as the live
-        // session's AudioRecord started, which is what made voice choppy.
-        if (screen == JarvesNavigation.HOME && engine == null && !connecting && micPermissionGranted && isForeground && !chatMicActive) {
-            wakeMachine.onAppOpened()
+        // 0.2.67: wake-word / always-listening is intentionally disabled for now.
+        // The SpeechRecognizer restart loop repeatedly opens the microphone
+        // and can produce Android's start/stop beep. Keep it stopped in every
+        // screen/session state; the user starts Live by tapping the avatar.
+        wakeListener.stop()
+        if (wakeState != WakeWordState.SLEEPING) {
+            wakeMachine.onAppExited()
             refreshWakeState()
-            if (wakeMachine.shouldListen()) {
-                wakeListenerAvailable = true
-                wakeListener.start()
-            } else {
-                wakeListener.stop()
-            }
-        } else {
-            wakeListener.stop()
         }
     }
     // 0.2.47: a chat-popup message waiting for a session is sent as the first
