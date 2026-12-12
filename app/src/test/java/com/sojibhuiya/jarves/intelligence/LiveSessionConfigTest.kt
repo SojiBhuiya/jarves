@@ -340,7 +340,7 @@ class LiveSessionConfigTest {
         val text = LiveSessionConfig.systemInstruction(
             "Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING
         )
-        assertEquals("one acknowledgement rule, not two", 1, countOf(text, "say exactly one short line"))
+        assertEquals("one acknowledgement rule, not two", 1, countOf(text, "STEP 1 — FIRST"))
         assertFalse(
             "the second, contradictory 'Before calling it, say one short line' rule is gone",
             text.contains("Before calling it, say one short line")
@@ -348,6 +348,10 @@ class LiveSessionConfigTest {
         // ...and the wording the phone asked for is still offered.
         assertTrue(text.contains("দেখছি"))
         assertTrue(text.contains("দেখে নিচ্ছি"))
+        // 0.2.68: the waiting line must come before the search, never after,
+        // and the wording is varied naturally, not one fixed line.
+        assertTrue(text.contains("Say it BEFORE calling"))
+        assertTrue(text.contains("Vary the wording naturally"))
     }
 
     @Test
@@ -372,7 +376,10 @@ class LiveSessionConfigTest {
         // 0.2.59 raised it from 4,000 to 4,300: the LAUGH RULE adds ~275
         // characters and the instruction is now ~4,165. The guard still
         // catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 4_300)
+        // 0.2.64 raised it from 4,300 to 4,500: the LAUGH RULE now also forbids
+        // writing the laugh as text, which adds ~126 characters and the
+        // instruction is now ~4,293. The guard still catches accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 4_800)
     }
 
     @Test
@@ -388,6 +395,9 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("Greet the user by name"))
         assertTrue(text.contains("care how they feel"))
         assertTrue(text.contains("Tease gently"))
+        // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
+        assertTrue(text.contains("bright, youthful and lively"))
+        assertTrue(text.contains("playful nakhre"))
         assertTrue(text.contains("never crude or over-familiar"))
         // The old wording is gone, and the character is never renamed: the name
         // comes from $assistantName (the user named it himself), never "Maya".
@@ -404,14 +414,26 @@ class LiveSessionConfigTest {
         // voice, so the rule must say the laugh is a sound, never the words.
         val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
         assertTrue(text.contains(LiveSessionConfig.MARK_LAUGH_RULE))
-        assertTrue(text.contains("laugh for real"))
+        // 0.2.68: back to the soft laugh the user loved — the fuller, lively
+        // 0.2.66/0.2.67 laugh was too big and he did not like it.
         assertTrue(text.contains("a genuine soft warm laugh or giggle in your voice"))
-        assertTrue(text.contains("a sound, never the words"))
+        assertTrue(text.contains("actually laugh out loud"))
+        assertTrue(text.contains("heart-warming giggle"))
+        assertTrue(text.contains("never loud, never forced"))
+        assertTrue(text.contains("short, gentle and beautiful"))
         assertTrue(text.contains("never on every line"))
+        assertTrue(text.contains("Never write the laugh as text"))
+        assertTrue(text.contains("stage directions"))
+        // 0.2.65: XML-style tags must be explicitly forbidden and an audible laugh requested.
+        assertTrue(text.contains("<laughter>"))
+        assertTrue(text.contains("Never write the laugh as text in any form"))
         // The rule names the forbidden words only to forbid them — it never
         // tells the model to say them. The 0.2.58 personality still stands.
         assertTrue(text.contains("warm, playful companion"))
         assertTrue(text.contains("Tease gently"))
+        // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
+        assertTrue(text.contains("bright, youthful and lively"))
+        assertTrue(text.contains("playful nakhre"))
     }
 
     @Test

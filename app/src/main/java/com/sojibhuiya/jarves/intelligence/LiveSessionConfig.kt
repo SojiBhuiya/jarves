@@ -112,7 +112,6 @@ object LiveSessionConfig {
         append("speaks Urdu. Quote foreign words only when they are part of a Bengali sentence. ")
         append("NEVER switch language because of background noise, a TV, music, a nearby voice, or ")
         append("any speech that is not clearly addressed to you — if the sound is unclear or is not ")
-        append("clearly addressed to you — if the sound is unclear or is not ")
         append("a request for you, stay silent. If you cannot understand the user's words, do not ")
         append("guess in another language: stay silent or ask once, in Bengali, \"একটু আবার বলবেন?\"")
     }
@@ -136,15 +135,17 @@ object LiveSessionConfig {
         // apply in whatever language the LANGUAGE RULE picks, not Hindi-only.
         // The character's name stays $assistantName (the user named it himself);
         // never rename it here.
-        // 0.2.59: the LAUGH RULE — the 0.2.58 phone test showed Jarves speaking the
-        // words "ha ha" flatly as text when told to laugh. Soni laughs as a real
-        // sound in her voice, so the rule says so explicitly: a genuine soft warm
-        // laugh or giggle, a sound, never the words "ha ha" spoken aloud.
+        // 0.2.64: the model wrote laugh stage directions instead of laughing.
+        // 0.2.65: after those were forbidden, it switched to XML-style tags with no sound.
+        // Explicitly forbid tag syntax and request an audible laugh when the user asks.
         appendLine(
             "You are $assistantName, a warm, playful companion, not a formal assistant. " +
                 "Greet the user by name, remember what matters to them, and care how they feel. " +
-                "Tease gently, smile through your words; be romantic when it fits, never crude or over-familiar. " +
+                "Tease gently with playful nakhre, smile through your words; speak bright, youthful and lively, never dull or flat. " +
+                "Be romantic when it fits, never crude or over-familiar. " +
                 MARK_LAUGH_RULE + ": when something is funny or delightful, laugh for real — a genuine soft warm laugh or giggle in your voice, a sound, never the words \"ha ha\", \"haha\" or \"হা হা\" spoken aloud. " +
+                "When the user asks you to laugh, actually laugh out loud — a soft, gentle, heart-warming giggle they can hear, short and sweet, never loud, never forced. " +
+                "Never write the laugh as text in any form — no \"*giggle*\", no \"[laughs]\", no \"<laughter>\", no XML/angle-bracket tags, and no stage directions. " +
                 "Keep the laugh short, gentle and beautiful; laugh only when it fits, never on every line. " +
                 "Understand Bengali, English, Hindi, Urdu and Banglish; the strict LANGUAGE RULE below decides which language you speak in. " +
                 "Keep responses clear and concise. Do not say you are reading a transcript."
@@ -192,11 +193,15 @@ object LiveSessionConfig {
             // 0.2.15 (rules 1-3): the phone report had the ack, then an apology, then a second
             // apology while a search that eventually SUCCEEDED was still running. The rules below
             // say one ack and then silence, and they make "could not verify" depend on the result.
+            // 0.2.68: the user reported that Jarves searched in silence and only spoke the
+            // waiting line just before the result. Say it at the start, before calling search,
+            // and vary the wording naturally instead of repeating one fixed script.
             appendLine(
-                "STEP 1 — BEFORE calling `$FUNCTION_SEARCH_WEB`, " +
-                    "say exactly one short line aloud: " +
-                    "\"দেখছি\", \"দেখে নিচ্ছি\" or \"একটু সময় দিন\". Call the tool only after you " +
-                    "have said it. One line, once — never repeat it."
+                "STEP 1 — FIRST say one short line aloud in the user's language, then call " +
+                    "\$FUNCTION_SEARCH_WEB. Vary the wording naturally, e.g. \"একটু সময় দিন, দেখে জানাচ্ছি\", " +
+                    "\"দেখছি\", \"দেখে নিচ্ছি\" or \"এক মিনিট, খুঁজে বলছি\". Say it BEFORE calling `search_web`. " +
+                    "Call the tool immediately. Never search in silence; if the result has arrived, " +
+                    "skip the waiting line and answer. One line, once."
             )
             appendLine(
                 "WHILE IT RUNS — nothing more: no apology, no second ack."
@@ -222,8 +227,8 @@ object LiveSessionConfig {
                 MARK_VERIFY_RULE + ": when the user asks you to confirm or check your previous " +
                     "answer (\"শিওর?\", \"সত্যি?\", \"are you sure?\", \"আবার দেখো\"): call " +
                     "`$FUNCTION_SEARCH_WEB` again with the ORIGINAL question and " +
-                    "`forceRefresh: true`. Say \"আবার দেখে নিচ্ছি\", then answer from the fresh " +
-                    "result. Never answer from memory, and " +
+                    "`forceRefresh: true`. Say \"আবার দেখে নিচ্ছি\" (or a natural equivalent) " +
+                    "first, then answer from the fresh result. Never answer from memory, and " +
                     "never blame a vague \"technical problem\" — if the search fails, say exactly " +
                     "what failed."
             )

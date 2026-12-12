@@ -45,6 +45,7 @@ import com.sojibhuiya.jarves.intelligence.LivePingSetting
 import com.sojibhuiya.jarves.intelligence.SearchTurnGuard
 import com.sojibhuiya.jarves.intelligence.TurnRules
 import com.sojibhuiya.jarves.intelligence.TurnTranscript
+import com.sojibhuiya.jarves.intelligence.stripStageDirections
 import com.sojibhuiya.jarves.intelligence.formatRelativeMillis
 import com.sojibhuiya.jarves.intelligence.formatSeconds
 import com.sojibhuiya.jarves.intelligence.LiveSearchTool
@@ -173,8 +174,8 @@ internal class GeminiLiveVoice(
      */
     private val mode: VoiceSearchMode = VoiceSearchMode.VOICE_ONLY,
     /**
-     * 0.2.28: the chosen Live voice (Settings → Voice). 0.2.59: the default is
-     * now Sulafat (was Aoede) — the first soft voice Sojeeb tries.
+     * 0.2.28: the chosen Live voice (Settings → Voice). 0.2.69: the default is
+     * now Leda — youthful and bright, like the Maya voice Sojeeb liked.
      */
     private val voice: LiveVoice = LiveVoice.DEFAULT,
     /**
@@ -241,8 +242,8 @@ internal class GeminiLiveVoice(
         const val INPUT_RATE = 16000
         const val OUTPUT_RATE = 24000
         const val CHUNK_BYTES = 640
-        // 0.2.59: Sulafat — must stay equal to LiveVoice.DEFAULT.voiceName (see LiveVoiceTest).
-        const val VOICE_NAME = "Sulafat"
+        // 0.2.69: Leda — must stay equal to LiveVoice.DEFAULT.voiceName (see LiveVoiceTest).
+        const val VOICE_NAME = "Leda"
 
         /** How often the live session's date/time context is re-checked (also on midnight crossing). */
         const val TIME_SYNC_INTERVAL_MILLIS = 30 * 60 * 1000L
@@ -1222,12 +1223,21 @@ internal class GeminiLiveVoice(
      */
     private fun flushAssistantTurn() {
         val text = assistantTurn.flush() ?: return
-        assistantTurnFlushes += 1
-        // 0.2.15 (rule 1): a finished turn while the search is pending is the acknowledgement, so the
-        // guard can count them and the diagnostics can prove there was only one.
+        // 0.2.64: strip stage directions the model wrote instead of laughing
+        // ("*a soft gentle giggle*") so the chat never shows them. Display-only:
+        // the live voice is the model's own audio (no TTS step exists), so this
+        // cannot silence words already spoken — the instruction is the only lever
+        // on the voice. A laugh-only turn shows no bubble at all, which is correct:
+        // a laugh is a sound, not a message.
+        val displayText = stripStageDirections(text)
+        // The search-turn guard counts every finished model turn (0.2.15 rule 1),
+        // so it runs even when the display is suppressed — only the chat bubble
+        // and the flush counter are skipped.
         searchTurnGuard.onAssistantTurnEnded()
-        searchTimeline.mark("model turn flushed as one message (${text.length} chars)")
-        runCatching { onTranscript(text, true) }
+        if (displayText.isBlank()) return
+        assistantTurnFlushes += 1
+        searchTimeline.mark("model turn flushed as one message (${displayText.length} chars)")
+        runCatching { onTranscript(displayText, true) }
     }
 
     private fun startTimeSyncLoop() {

@@ -156,6 +156,7 @@ import com.sojibhuiya.jarves.ui.home.WakeWordListener
 import com.sojibhuiya.jarves.ui.home.avatarVoiceState
 import com.sojibhuiya.jarves.ui.home.popupMessages
 import com.sojibhuiya.jarves.ui.home.WakeWordSpeech
+import com.sojibhuiya.jarves.ui.home.WakeWordState
 import com.sojibhuiya.jarves.ui.home.WakeWordStateMachine
 import com.sojibhuiya.jarves.ui.home.YourWorldDialog
 import com.sojibhuiya.jarves.ui.home.demoYourWorldItems
@@ -333,7 +334,7 @@ private fun AgiApp() {
                 InstallResultBus.clear()
             }
             is InstallOutcome.Failed -> {
-                updateState = UpdateUiState.Message("ইনস্টল হয়নি — ${outcome.message}")
+                updateState = UpdateUiState.Message("Installation failed: ${outcome.message}")
                 InstallResultBus.clear()
             }
             InstallOutcome.NeedsPermission -> {
@@ -1145,25 +1146,14 @@ private fun AgiApp() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted, chatMicActive, connecting) {
-        // 0.2.48: the chat popup's mic owns the mic while it is on — the
-        // wake listener stays stopped until speech-to-text ends.
-        // 0.2.49: the listener must also stay stopped while a session is
-        // being connected. startLive() stops it synchronously, but `engine`
-        // stays null for the whole async credential-resolution window — any
-        // key change in that window (permission result, wake state) used to
-        // restart the listener and hand the mic back to it just as the live
-        // session's AudioRecord started, which is what made voice choppy.
-        if (screen == JarvesNavigation.HOME && engine == null && !connecting && micPermissionGranted && isForeground && !chatMicActive) {
-            wakeMachine.onAppOpened()
+        // 0.2.67: wake-word / always-listening is intentionally disabled for now.
+        // The SpeechRecognizer restart loop repeatedly opens the microphone
+        // and can produce Android's start/stop beep. Keep it stopped in every
+        // screen/session state; the user starts Live by tapping the avatar.
+        wakeListener.stop()
+        if (wakeState != WakeWordState.SLEEPING) {
+            wakeMachine.onAppExited()
             refreshWakeState()
-            if (wakeMachine.shouldListen()) {
-                wakeListenerAvailable = true
-                wakeListener.start()
-            } else {
-                wakeListener.stop()
-            }
-        } else {
-            wakeListener.stop()
         }
     }
     // 0.2.47: a chat-popup message waiting for a session is sent as the first
@@ -1360,11 +1350,11 @@ private fun AgiApp() {
                                         InstallOutcome.NeedsPermission -> {
                                             installer.openInstallPermissionSettings()
                                             updateState = UpdateUiState.Message(
-                                                "অ্যাপ ইনস্টল করার অনুমতি দিন, তারপর আবার \"ইনস্টল করুন\" চাপুন।"
+                                                "Allow app installs, then tap \"Install Update\" again."
                                             )
                                         }
                                         is InstallOutcome.Failed -> updateState =
-                                            UpdateUiState.Message("ইনস্টল হয়নি — ${outcome.message}")
+                                            UpdateUiState.Message("Installation failed: ${outcome.message}")
                                         else -> Unit // Started: InstallResultBus reports the truth.
                                     }
                                 }
@@ -1637,8 +1627,13 @@ private fun SettingsScreen(
 ) {
     var editingName by remember(assistantName) { mutableStateOf(assistantName.isBlank()) }
     var draftName by remember(assistantName) { mutableStateOf(assistantName) }
-    // 0.2.8: everything technical lives in one collapsed section at the bottom.
-    var advancedOpen by remember { mutableStateOf(false) }
+    // Developer tools are intentionally hidden behind three quick taps on the version.
+    var developerPopupOpen by remember { mutableStateOf(false) }
+    var versionTapCount by remember { mutableStateOf(0) }
+    var lastVersionTapAt by remember { mutableStateOf(0L) }
+    var voiceSearchExpanded by remember { mutableStateOf(false) }
+    var voiceExpanded by remember { mutableStateOf(false) }
+    var diagnosticsExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val diagnostics = buildString {
         append("Jarves $appVersionName").append('\n')
@@ -1649,7 +1644,7 @@ private fun SettingsScreen(
         append(avatarDiagnostics).append('\n')
         // 0.2.55: the beep-mute status line.
         append(beepMuteDiagnostics).append('\n')
-        append("--- শেষ সেশন ---").append('\n')
+        append("--- Last session ---").append('\n')
         append(lastEndDiagnostics).append('\n')
         // 0.2.34: the last crash lives outside the session block — a crash
         // ends the session, so the engine never reports it.
@@ -1760,40 +1755,6 @@ private fun SettingsScreen(
             }
         }
 
-        // ---------------- 3. Voice and search mode ------------------------------------
-        Spacer(Modifier.height(JarvesDimens.SectionGap))
-        SectionLabel("Voice and search mode")
-        Spacer(Modifier.height(8.dp))
-        JarvesCard {
-            Column(Modifier.padding(horizontal = JarvesDimens.CardPadding)) {
-                VoiceSearchMode.entries.forEach { entry ->
-                    VoiceModeRow(
-                        mode = entry,
-                        selected = entry == voiceMode,
-                        onSelect = { onSelectMode(entry) }
-                    )
-                }
-            }
-        }
-
-        // ---------------- 3b. Voice (0.2.28) ------------------------------------------
-        // The Live voice, listed inline like the mode above — no new screen, no redesign.
-        // Default Aoede; the three soft voices are the ones Sojeeb asked to try.
-        Spacer(Modifier.height(JarvesDimens.SectionGap))
-        SectionLabel("Voice")
-        Spacer(Modifier.height(8.dp))
-        JarvesCard {
-            Column(Modifier.padding(horizontal = JarvesDimens.CardPadding)) {
-                LiveVoice.entries.forEach { entry ->
-                    LiveVoiceRow(
-                        voice = entry,
-                        selected = entry == liveVoice,
-                        onSelect = { onSelectVoice(entry) }
-                    )
-                }
-            }
-        }
-
         // ---------------- 4. Update ---------------------------------------------------
         Spacer(Modifier.height(JarvesDimens.SectionGap))
         SectionLabel("Update")
@@ -1809,24 +1770,34 @@ private fun SettingsScreen(
                         updateState !is UpdateUiState.ReadyToInstall
                     ) {
                         JarvesTextAction(
-                            text = "আপডেট আছে কি দেখুন",
+                            text = "Check for Updates",
                             onClick = onCheckUpdate,
                             enabled = !updateState.isBusy
                         )
                     } else if (updateState is UpdateUiState.Available) {
                         JarvesTextAction(
-                            text = "ডাউনলোড ও ইনস্টল",
+                            text = "Download and Install",
                             onClick = onDownloadUpdate,
                             enabled = !updateState.isBusy
                         )
                     } else {
-                        JarvesTextAction(text = "ইনস্টল করুন", onClick = onInstallUpdate)
+                        JarvesTextAction(text = "Install Update", onClick = onInstallUpdate)
                     }
                     Spacer(Modifier.weight(1f))
                     Text(
                         text = "v$appVersionName",
                         color = JarvesColors.TextMuted,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        modifier = Modifier.clickable(onClickLabel = "Open developer options") {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            versionTapCount = if (now - lastVersionTapAt > 900L) 1 else versionTapCount + 1
+                            lastVersionTapAt = now
+                            if (versionTapCount >= 3) {
+                                developerPopupOpen = true
+                                versionTapCount = 0
+                                lastVersionTapAt = 0L
+                            }
+                        }
                     )
                 }
                 if (updateState is UpdateUiState.Available) {
@@ -1857,75 +1828,90 @@ private fun SettingsScreen(
 
         BatteryOptimizationOption()
 
-        // ---------------- 5. Advanced / Diagnostics (collapsed) -----------------------
-        Spacer(Modifier.height(JarvesDimens.SectionGap))
-        SectionLabel("Advanced")
-        Spacer(Modifier.height(8.dp))
-        JarvesCard {
-            Column(Modifier.padding(JarvesDimens.CardPadding)) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = JarvesDimens.TouchTarget)
-                        .clickable(onClickLabel = "Toggle diagnostics") { advancedOpen = !advancedOpen },
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Diagnostics",
-                        color = JarvesColors.TextPrimary,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = if (advancedOpen) "লুকান" else "দেখুন",
-                        color = JarvesColors.TextMuted,
-                        fontSize = 11.sp
-                    )
-                }
-                if (advancedOpen) {
-                    SectionLabel("Mic sensitivity")
-                    Spacer(Modifier.height(4.dp))
-                    MicSensitivity.entries.forEach { option ->
-                        MicSensitivityRow(
-                            option = option,
-                            selected = option == micSensitivity,
-                            onSelect = { onSelectMicSensitivity(option) }
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    // 0.2.13 (task 3): HIDDEN EXPERIMENT. Off by default; it only changes how OkHttp
-                    // watches the socket for a half-open connection. Real Gemini behaviour with ping
-                    // frames is NOT-RUN until it is measured on the phone.
-                    SectionLabel("Ping experiment (half-open test)")
-                    Spacer(Modifier.height(4.dp))
-                    LivePingSetting.OPTIONS.forEach { seconds ->
-                        MicSensitivityRow(
-                            label = LivePingSetting.label(seconds),
-                            selected = seconds == pingSeconds,
-                            onClickLabel = "Ping ${LivePingSetting.label(seconds)}",
-                            onSelect = { onSelectPingSeconds(seconds) }
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    JarvesTextAction(
-                        text = "Copy diagnostics",
-                        onClick = { copyToClipboard(context, "Jarves diagnostics", diagnostics) }
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    SelectionContainer {
-                        Text(
-                            text = diagnostics,
-                            color = JarvesColors.TextMuted,
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp
-                        )
-                    }
-                }
-            }
-        }
-
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (developerPopupOpen) {
+        AlertDialog(
+            onDismissRequest = { developerPopupOpen = false },
+            title = { Text("Developer Options", color = JarvesColors.TextPrimary) },
+            text = {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { voiceSearchExpanded = !voiceSearchExpanded }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Voice & Search Mode", color = JarvesColors.TextPrimary,
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f))
+                        Text(if (voiceSearchExpanded) "−" else "+", color = JarvesColors.Accent)
+                    }
+                    if (voiceSearchExpanded) {
+                        VoiceSearchMode.entries.forEach { entry ->
+                            VoiceModeRow(mode = entry, selected = entry == voiceMode,
+                                onSelect = { onSelectMode(entry) })
+                        }
+                    }
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(JarvesColors.Border))
+                    Row(
+                        Modifier.fillMaxWidth().clickable { voiceExpanded = !voiceExpanded }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Voice", color = JarvesColors.TextPrimary,
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f))
+                        Text(if (voiceExpanded) "−" else "+", color = JarvesColors.Accent)
+                    }
+                    if (voiceExpanded) {
+                        LiveVoice.entries.forEach { entry ->
+                            LiveVoiceRow(voice = entry, selected = entry == liveVoice,
+                                onSelect = { onSelectVoice(entry) })
+                        }
+                    }
+                    Spacer(Modifier.fillMaxWidth().height(1.dp).background(JarvesColors.Border))
+                    Row(
+                        Modifier.fillMaxWidth().clickable { diagnosticsExpanded = !diagnosticsExpanded }
+                            .padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Advanced Diagnostics", color = JarvesColors.TextPrimary,
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f))
+                        Text(if (diagnosticsExpanded) "−" else "+", color = JarvesColors.Accent)
+                    }
+                    if (diagnosticsExpanded) {
+                        SectionLabel("Mic sensitivity")
+                        Spacer(Modifier.height(4.dp))
+                        MicSensitivity.entries.forEach { option ->
+                            MicSensitivityRow(option = option, selected = option == micSensitivity,
+                                onSelect = { onSelectMicSensitivity(option) })
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        SectionLabel("Ping experiment (half-open test)")
+                        Spacer(Modifier.height(4.dp))
+                        LivePingSetting.OPTIONS.forEach { seconds ->
+                            MicSensitivityRow(label = LivePingSetting.label(seconds),
+                                selected = seconds == pingSeconds,
+                                onClickLabel = "Ping " + LivePingSetting.label(seconds),
+                                onSelect = { onSelectPingSeconds(seconds) })
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        JarvesTextAction(text = "Copy diagnostics",
+                            onClick = { copyToClipboard(context, "Jarves diagnostics", diagnostics) })
+                        Spacer(Modifier.height(8.dp))
+                        SelectionContainer {
+                            Text(text = diagnostics, color = JarvesColors.TextMuted,
+                                fontSize = 10.5.sp, lineHeight = 14.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { developerPopupOpen = false }) { Text("Close") }
+            }
+        )
     }
 }
 

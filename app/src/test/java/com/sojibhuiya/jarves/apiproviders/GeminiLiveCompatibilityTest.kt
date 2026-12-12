@@ -29,10 +29,10 @@ class GeminiLiveCompatibilityTest {
         assertEquals(16_000, GeminiLiveVoice.INPUT_RATE)
         assertEquals(24_000, GeminiLiveVoice.OUTPUT_RATE)
         assertEquals(640, GeminiLiveVoice.CHUNK_BYTES)
-        // 0.2.59: the deliberate, reviewed voice change — the default is now
-        // Sulafat (the first soft voice Sojeeb tries); the model and audio
-        // settings above are untouched.
-        assertEquals("Sulafat", GeminiLiveVoice.VOICE_NAME)
+        // 0.2.69: the deliberate, reviewed voice change — the default is now
+        // Leda (youthful and bright, like the Maya voice Sojeeb liked); the
+        // model and audio settings above are untouched.
+        assertEquals("Leda", GeminiLiveVoice.VOICE_NAME)
     }
 
     @Test

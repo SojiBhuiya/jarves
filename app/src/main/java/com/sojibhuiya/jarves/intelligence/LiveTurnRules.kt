@@ -232,6 +232,51 @@ class TurnTranscript {
 }
 
 /**
+ * 0.2.64: stage directions the model writes instead of laughing.
+ *
+ * The 0.2.59 phone test showed the model replying "*a soft gentle giggle*"
+ * and the voice speaking those words aloud. The instruction (part a) is the
+ * only lever on the voice — there is no TTS step in the app to filter. This
+ * function only cleans the DISPLAYED transcript so the chat never shows the
+ * stage direction. A segment is stripped only when its content is a
+ * laugh/sound direction; single-word emphasis ("*amazing*") and ordinary
+ * Bengali/English/Hindi/Urdu text are left alone.
+ */
+private val STAGE_DIRECTION_LAUGH_WORDS = setOf(
+    "giggle", "giggles", "giggling", "laugh", "laughs", "laughing", "laughter",
+    "chuckle", "chuckles", "chuckling", "snicker", "snickers", "snickering",
+    "snort", "snorts", "sigh", "sighs", "sighing",
+    "smile", "smiles", "smiling", "grin", "grins", "grinning",
+    "হাসি", "হেসে", "হাসছে"
+)
+
+private val ASTERISK_DIRECTION = Regex("\\*{1,2}([^*\\n]{1,120})\\*{1,2}")
+private val BRACKET_DIRECTION = Regex("\\[([^\\]\\n]{1,80})\\]")
+private val ANGLE_TAG_DIRECTION = Regex("<\\s*/?\\s*([A-Za-z][^<>\\n]{0,60})>")
+private val BARE_LAUGH_TOKENS =
+    Regex("(?i)(?<![\\p{L}])((ha\\s+ha)|haha|হা\\s*হা)(?![\\p{L}])")
+
+internal fun stripStageDirections(text: String): String {
+    var out = text
+    out = ASTERISK_DIRECTION.replace(out) { m ->
+        if (containsLaughWord(m.groupValues[1])) "" else m.value
+    }
+    out = BRACKET_DIRECTION.replace(out) { m ->
+        if (containsLaughWord(m.groupValues[1])) "" else m.value
+    }
+    out = ANGLE_TAG_DIRECTION.replace(out) { m ->
+        if (containsLaughWord(m.groupValues[1])) "" else m.value
+    }
+    out = BARE_LAUGH_TOKENS.replace(out, "")
+    return out.replace(Regex("\\s{2,}"), " ").trim()
+}
+
+private fun containsLaughWord(inner: String): Boolean {
+    val words = inner.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
+    return words.any { it in STAGE_DIRECTION_LAUGH_WORDS }
+}
+
+/**
  * Rule 7: the ledger of everything the app itself pushed into the session, and whether the model
  * answered it. This is the measurement that settles the 0.2.12 hypothesis (injecting with
  * `turnComplete = true` made the model talk) instead of arguing about it.

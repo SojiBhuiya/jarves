@@ -207,10 +207,6 @@ fun JarvesHomeScreen(
         (glow + AvatarMotion.SPEAK_GLOW_BOOST * speakBoost).coerceIn(0.15f, 1f)
     var panelWidthPx by remember { mutableFloatStateOf(0f) }
 
-    // The selected panel tab lives here (Visual Hub / Gesture) — it is
-    // only home-page chrome, so MainActivity does not own it.
-    var avatarTab by remember { mutableStateOf(AvatarTab.VISUAL_HUB) }
-
     Column(Modifier.fillMaxSize()) {
         // The avatar takes the whole upper space, inside a Stonic-style
         // framed panel: cut corners, a glowing border and sci-fi corner
@@ -392,27 +388,11 @@ fun JarvesHomeScreen(
             // Sci-fi corner brackets, like Stonic's panel frame.
             PanelCornerBrackets(Modifier.fillMaxSize())
         }
-        // Status line under the panel, Stonic-style: "Jarves is speaking"
-        // with audio bars, "Jarves is thinking" with a spinner, listening
-        // or silent otherwise. The figure calms back to idle when quiet.
-        AvatarStatusRow(
-            voiceState = voiceState,
-            wakeState = wakeState,
-            talkLevel = talkLevel,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp)
-        )
-        // The two tabs under the panel: Visual Hub and Gesture.
-        AvatarTabsRow(
-            selected = avatarTab,
-            onSelect = { avatarTab = it },
-            yourWorldItems = yourWorldItems,
-            onOpenYourWorld = onOpenYourWorld,
-            onGesture = onGesture,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp)
+        // 0.2.66: make the Live connection state unmistakable at a glance.
+        LiveConnectionIndicator(
+            connected = connected,
+            connecting = connecting,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
         )
         // Bottom row: modules box on the left, Your World bar on the right.
         Row(
@@ -435,25 +415,6 @@ fun JarvesHomeScreen(
                 modifier = Modifier.weight(1f)
             )
         }
-        // One-line status: the only place that says what Jarves is doing.
-        Text(
-            text = homeStatusLine(
-                geminiEnabled = geminiEnabled,
-                hasKey = hasKey,
-                connected = connected,
-                connecting = connecting,
-                status = status,
-                wakeState = wakeState,
-                wakeListenerAvailable = wakeListenerAvailable
-            ),
-            color = if (connected) Color(0xFF66D9A8) else Color(0xFF9FB3C5),
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 14.dp)
-        )
     }
 }
 
@@ -480,6 +441,39 @@ private object StonicPanelShape : Shape {
             close()
         }
         return Outline.Generic(path)
+    }
+}
+
+/**
+ * 0.2.66: a simple, always-visible connection pill. This reports the actual
+ * Live session state, not the avatar's speaking/listening animation state.
+ */
+@Composable
+private fun LiveConnectionIndicator(
+    connected: Boolean,
+    connecting: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val state = liveIndicatorState(connected, connecting)
+    val (label, tint) = when (state) {
+        LiveIndicatorState.LIVE -> "LIVE" to Color(0xFF66D9A8)
+        LiveIndicatorState.CONNECTING -> "CONNECTING" to Color(0xFFFFC56B)
+        LiveIndicatorState.OFFLINE -> "OFFLINE" to Color(0xFFFF8A8A)
+    }
+    Row(modifier = modifier, horizontalArrangement = Arrangement.Center) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Color(0xFF0B1C27))
+                .border(1.dp, tint.copy(alpha = 0.48f), RoundedCornerShape(50))
+                .padding(horizontal = 13.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(tint))
+            Spacer(Modifier.width(8.dp))
+            Text(label, color = tint, fontSize = 11.sp,
+                fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        }
     }
 }
 
@@ -713,7 +707,7 @@ private fun GestureButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun PanelCornerBrackets(modifier: Modifier = Modifier) {
     val color = JarvesColors.Accent
-    Canvas(modifier.padding(6.dp)) {
+    Canvas(modifier.padding(18.dp)) {
         val arm = 22.dp.toPx()
         val sw = 2.dp.toPx()
         val w = size.width
