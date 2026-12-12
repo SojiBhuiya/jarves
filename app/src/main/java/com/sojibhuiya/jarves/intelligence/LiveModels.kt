@@ -28,9 +28,10 @@ object LiveModels {
     fun modelFor(mode: VoiceSearchMode): String = mode.voiceModel
 
     /** The prebuilt voice used by both sessions (speechConfig.voiceConfig.prebuiltVoiceConfig). */
-    // 0.2.59: Sulafat — the first soft voice Sojeeb tries (he picked Sulafat first of
-    // Achernar / Vindemiatrix / Sulafat). Must stay equal to LiveVoice.DEFAULT.voiceName.
-    const val VOICE_NAME = "Sulafat"
+    // 0.2.69: Leda — youthful and bright, like the Maya voice Sojeeb heard and liked
+    // (Sulafat was warm and calm; he wants livelier). Must stay equal to
+    // LiveVoice.DEFAULT.voiceName.
+    const val VOICE_NAME = "Leda"
 
     /** Compat aliases so older call sites keep one source of truth. */
     const val VOICE_ONLY: String = VOICE
@@ -155,11 +156,16 @@ enum class LiveVoice(val voiceName: String, val detail: String) {
     AOEDE("Aoede", "এখনকার কণ্ঠ — হালকা, প্রাণবন্ত"),
     ACHERNAR("Achernar", "মেয়ের নরম কণ্ঠ"),
     VINDEMIATRIX("Vindemiatrix", "মেয়ের কোমল কণ্ঠ"),
-    SULAFAT("Sulafat", "মেয়ের উষ্ণ, মিষ্টি কণ্ঠ");
+    SULAFAT("Sulafat", "মেয়ের উষ্ণ, মিষ্টি কণ্ঠ"),
+    // 0.2.69: the bright/youthful voices, for the livelier tone Sojeeb asked for
+    // after hearing Maya (Hunter Ai). Leda is the default he tests first.
+    LEDA("Leda", "মেয়ের তরুণ, উজ্জ্বল কণ্ঠ"),
+    ZEPHYR("Zephyr", "মেয়ের উজ্জ্বল, প্রাণবন্ত কণ্ঠ"),
+    LAOMEDEIA("Laomedeia", "মেয়ের উচ্ছ্বসিত, চঞ্চল কণ্ঠ");
 
     companion object {
-        // 0.2.59: Sulafat is the default — the first soft voice Sojeeb tries.
-        val DEFAULT: LiveVoice = SULAFAT
+        // 0.2.69: Leda is the default — youthful and bright, like Maya's voice.
+        val DEFAULT: LiveVoice = LEDA
 
         /** Lenient parse: anything unknown (or blank) falls back to the default. */
         fun fromStored(raw: String?): LiveVoice {
