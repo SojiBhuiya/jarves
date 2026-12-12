@@ -315,16 +315,21 @@ function buildHairLayer(w, h, dw, dh, s) {
   }
 
   // Pass 2: vertical strips, also masked to the hair zone — the body
-  // gets no vertical ripple either. Drawn as a grid (48 columns x 12
-  // rows) so the mask can fade with v; where the warped layer has a
-  // seam, the still layer underneath shows through, so the smoke
-  // stays continuous.
+  // gets no vertical ripple either. Drawn as a grid so the mask can
+  // fade with v; where the warped layer has a seam, the still layer
+  // underneath shows through, so the smoke stays continuous.
+  // 0.2.70: the grid was 64 columns x 20 rows and the coarse rows made
+  // a moving horizontal seam line across the hair (Sojeeb's screenshot,
+  // 2026-12-12). dy varies slowly across the width, so 24 columns are
+  // plenty; 64 rows make the vertical step between rows too small to
+  // see. Draw count stays close to before (1536 vs 1280 cells).
   b.clearRect(0, 0, w, h);
-  var ROWS2 = 20;
-  for (var k = 0; k < STRIPS; k++) {
-    var x0 = Math.floor(k * w / STRIPS);
-    var x1 = Math.floor((k + 1) * w / STRIPS);
-    var u = (k + 0.5) / STRIPS;
+  var COLS2 = 24;
+  var ROWS2 = 64;
+  for (var k = 0; k < COLS2; k++) {
+    var x0 = Math.floor(k * w / COLS2);
+    var x1 = Math.floor((k + 1) * w / COLS2);
+    var u = (k + 0.5) / COLS2;
     for (var m = 0; m < ROWS2; m++) {
       var y0 = Math.floor(m * h / ROWS2);
       var y1 = Math.floor((m + 1) * h / ROWS2);
