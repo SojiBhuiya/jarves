@@ -348,6 +348,10 @@ class LiveSessionConfigTest {
         // ...and the wording the phone asked for is still offered.
         assertTrue(text.contains("দেখছি"))
         assertTrue(text.contains("দেখে নিচ্ছি"))
+        // 0.2.68: the waiting line must come before the search, never after,
+        // and the wording is varied naturally, not one fixed line.
+        assertTrue(text.contains("never after"))
+        assertTrue(text.contains("vary it naturally"))
     }
 
     @Test
@@ -407,17 +411,18 @@ class LiveSessionConfigTest {
         // voice, so the rule must say the laugh is a sound, never the words.
         val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
         assertTrue(text.contains(LiveSessionConfig.MARK_LAUGH_RULE))
-        assertTrue(text.contains("lively, warm, expressive real laugh"))
-        assertTrue(text.contains("a bright playful giggle that naturally grows into a soft chuckle"))
-        assertTrue(text.contains("unfolds naturally for a few beats"))
-        assertTrue(text.contains("Let the laugh itself be heard in the audio, not described in words"))
-        assertTrue(text.contains("never force it into every reply"))
+        // 0.2.68: back to the soft laugh the user loved — the fuller, lively
+        // 0.2.66/0.2.67 laugh was too big and he did not like it.
+        assertTrue(text.contains("a genuine soft warm laugh or giggle in your voice"))
+        assertTrue(text.contains("actually laugh out loud"))
+        assertTrue(text.contains("heart-warming giggle"))
+        assertTrue(text.contains("never loud, never forced"))
+        assertTrue(text.contains("short, gentle and beautiful"))
+        assertTrue(text.contains("never on every line"))
         assertTrue(text.contains("Never write the laugh as text"))
         assertTrue(text.contains("stage directions"))
         // 0.2.65: XML-style tags must be explicitly forbidden and an audible laugh requested.
         assertTrue(text.contains("<laughter>"))
-        assertTrue(text.contains("clearly audible"))
-        assertTrue(text.contains("gentle rise and fall"))
         assertTrue(text.contains("Never write the laugh as text in any form"))
         // The rule names the forbidden words only to forbid them — it never
         // tells the model to say them. The 0.2.58 personality still stands.
