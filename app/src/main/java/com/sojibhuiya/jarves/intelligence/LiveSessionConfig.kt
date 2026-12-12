@@ -196,15 +196,11 @@ object LiveSessionConfig {
             // waiting line just before the result. Say it at the start, before calling search,
             // and vary the wording naturally instead of repeating one fixed script.
             appendLine(
-                "STEP 1 — the moment you decide to search, FIRST " +
-                    "say exactly one short line aloud, in the user's language, then call " +
-                    "\$FUNCTION_SEARCH_WEB at once. Choose the wording yourself and vary it " +
-                    "naturally each time — for example \"একটু সময় দিন, দেখে জানাচ্ছি\", " +
-                    "\"দেখছি\", \"দেখে নিচ্ছি\" or \"এক মিনিট, খুঁজে বলছি\" — never the same " +
-                    "fixed line every time. Say it BEFORE calling `search_web`. Call the tool " +
-                    "immediately afterward. The waiting line comes BEFORE the search, never " +
-                    "after: never search in silence, and if the result has already arrived, " +
-                    "do not say it at all — just give the answer. One line, once."
+                "STEP 1 — FIRST say one short line aloud in the user's language, then call " +
+                    "\$FUNCTION_SEARCH_WEB. Vary the wording naturally, e.g. \"একটু সময় দিন, দেখে জানাচ্ছি\", " +
+                    "\"দেখছি\", \"দেখে নিচ্ছি\" or \"এক মিনিট, খুঁজে বলছি\". Say it BEFORE calling `search_web`. " +
+                    "Call the tool immediately. Never search in silence; if the result has arrived, " +
+                    "skip the waiting line and answer. One line, once."
             )
             appendLine(
                 "WHILE IT RUNS — nothing more: no apology, no second ack."
