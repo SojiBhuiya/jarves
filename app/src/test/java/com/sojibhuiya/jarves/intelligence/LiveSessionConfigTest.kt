@@ -379,12 +379,13 @@ class LiveSessionConfigTest {
         // 0.2.64 raised it from 4,300 to 4,500: the LAUGH RULE now also forbids
         // writing the laugh as text, which adds ~126 characters and the
         // instruction is now ~4,293. The guard still catches accidental growth.
+        // 0.2.75: raised to 5,600 for the Stonic-like delivery rules.
         // 0.2.74: raised to 5,200 for the smiling-voice and consistent-laugh rules.
         // 0.2.72: raised from 4,800 to 5,000 — the 0.2.71 voice-consistency rule
         // (never slip into a male/deeper voice) pushed the instruction just past
         // 4,800 and the length test failed both workflows. The guard still
         // catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 5_200)
+        assertTrue("instruction length ${text.length}", text.length < 5_600)
     }
 
     @Test
@@ -430,6 +431,10 @@ class LiveSessionConfigTest {
         // 0.2.74: smiling voice throughout; one consistent laugh style.
         assertTrue(text.contains("smile in your voice"))
         assertTrue(text.contains("same soft, short, gentle giggle every time"))
+        // 0.2.75: Stonic-like delivery — pauses, emphasis, end laugh, questions back.
+        assertTrue(text.contains("natural little pauses"))
+        assertTrue(text.contains("end your reply with a soft little laugh"))
+        assertTrue(text.contains("ask the user a question back"))
         assertTrue(text.contains("heart-warming giggle"))
         assertTrue(text.contains("never loud, never forced"))
         assertTrue(text.contains("short, gentle and beautiful"))
