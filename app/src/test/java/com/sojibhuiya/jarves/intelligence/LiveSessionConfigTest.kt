@@ -379,7 +379,11 @@ class LiveSessionConfigTest {
         // 0.2.64 raised it from 4,300 to 4,500: the LAUGH RULE now also forbids
         // writing the laugh as text, which adds ~126 characters and the
         // instruction is now ~4,293. The guard still catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 4_800)
+        // 0.2.72: raised from 4,800 to 5,000 — the 0.2.71 voice-consistency rule
+        // (never slip into a male/deeper voice) pushed the instruction just past
+        // 4,800 and the length test failed both workflows. The guard still
+        // catches accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 5_000)
     }
 
     @Test
