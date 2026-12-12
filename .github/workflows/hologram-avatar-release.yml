@@ -75,7 +75,7 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
           BADGING="$("$AAPT" dump badging "$APK")"
           echo "$BADGING" | grep -F "name='com.sojibhuiya.jarves'"
-          echo "$BADGING" | grep -F "versionCode='68'"
+          echo "$BADGING" | grep -F "versionCode='69'"
           echo "$BADGING" | grep -F "versionName='0.2.67'"
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
           curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.63/jarves-0.2.63.apk" -o previous.apk
