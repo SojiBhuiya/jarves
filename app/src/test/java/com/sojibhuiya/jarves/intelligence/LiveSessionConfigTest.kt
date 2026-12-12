@@ -417,7 +417,7 @@ class LiveSessionConfigTest {
         // 0.2.65: XML-style tags must be explicitly forbidden and an audible laugh requested.
         assertTrue(text.contains("<laughter>"))
         assertTrue(text.contains("clearly audible"))
-        assertTrue(text.contains("natural rise and fall"))
+        assertTrue(text.contains("gentle rise and fall"))
         assertTrue(text.contains("Never write the laugh as text in any form"))
         // The rule names the forbidden words only to forbid them — it never
         // tells the model to say them. The 0.2.58 personality still stands.
