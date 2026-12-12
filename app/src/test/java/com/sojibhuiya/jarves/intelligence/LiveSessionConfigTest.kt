@@ -432,14 +432,14 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("laugh at once"))
         // 0.2.74: smiling voice throughout; one consistent laugh style.
         assertTrue(text.contains("smile in your voice"))
-        assertTrue(text.contains("same soft, short, gentle giggle every time"))
         // 0.2.75: Stonic-like delivery — pauses, emphasis, end laugh, questions back.
         assertTrue(text.contains("natural little pauses"))
         assertTrue(text.contains("end your reply with a soft little laugh"))
         assertTrue(text.contains("ask the user a question back"))
-        assertTrue(text.contains("heart-warming giggle"))
-        assertTrue(text.contains("never loud, never forced"))
-        assertTrue(text.contains("short, gentle and beautiful"))
+        // 0.2.77: laugh sized to the moment, judged by Jarves itself.
+        assertTrue(text.contains("sized to the moment"))
+        assertTrue(text.contains("you judge how long and how big"))
+        assertTrue(text.contains("never loud for no reason"))
         assertTrue(text.contains("never on every line"))
         assertTrue(text.contains("Never write the laugh as text"))
         assertTrue(text.contains("stage directions"))
