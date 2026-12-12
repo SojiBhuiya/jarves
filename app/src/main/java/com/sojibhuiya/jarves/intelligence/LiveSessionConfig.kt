@@ -112,7 +112,6 @@ object LiveSessionConfig {
         append("speaks Urdu. Quote foreign words only when they are part of a Bengali sentence. ")
         append("NEVER switch language because of background noise, a TV, music, a nearby voice, or ")
         append("any speech that is not clearly addressed to you — if the sound is unclear or is not ")
-        append("clearly addressed to you — if the sound is unclear or is not ")
         append("a request for you, stay silent. If you cannot understand the user's words, do not ")
         append("guess in another language: stay silent or ask once, in Bengali, \"একটু আবার বলবেন?\"")
     }
@@ -202,7 +201,8 @@ object LiveSessionConfig {
                     "\$FUNCTION_SEARCH_WEB at once. Choose the wording yourself and vary it " +
                     "naturally each time — for example \"একটু সময় দিন, দেখে জানাচ্ছি\", " +
                     "\"দেখছি\", \"দেখে নিচ্ছি\" or \"এক মিনিট, খুঁজে বলছি\" — never the same " +
-                    "fixed line every time. The waiting line comes BEFORE the search, never " +
+                    "fixed line every time. Say it BEFORE calling `search_web`. Call the tool " +
+                    "immediately afterward. The waiting line comes BEFORE the search, never " +
                     "after: never search in silence, and if the result has already arrived, " +
                     "do not say it at all — just give the answer. One line, once."
             )
@@ -230,8 +230,8 @@ object LiveSessionConfig {
                 MARK_VERIFY_RULE + ": when the user asks you to confirm or check your previous " +
                     "answer (\"শিওর?\", \"সত্যি?\", \"are you sure?\", \"আবার দেখো\"): call " +
                     "`$FUNCTION_SEARCH_WEB` again with the ORIGINAL question and " +
-                    "`forceRefresh: true`. Say a short checking line first (vary the " +
-                    "wording), then answer from the fresh result. Never answer from memory, and " +
+                    "`forceRefresh: true`. Say \"আবার দেখে নিচ্ছি\" (or a natural equivalent) " +
+                    "first, then answer from the fresh result. Never answer from memory, and " +
                     "never blame a vague \"technical problem\" — if the search fails, say exactly " +
                     "what failed."
             )
