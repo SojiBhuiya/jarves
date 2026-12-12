@@ -37,9 +37,9 @@ object GroundingPolicy {
         "[verification notice] Your previous answer used no live web sources. Briefly tell the " +
             "user, in the language they are speaking, that you could not verify this against live " +
             "sources just now and that they should double-check it. Do not repeat the whole answer. " +
-            "Only say this while the user is still talking about that same answer — never bring it " +
-            "up later as a reply to a different message, a greeting, or a simple acknowledgement " +
-            "such as 'বুঝতে পারছি', 'আচ্ছা' or 'ঠিক আছে'."
+            "Say this ONLY if the user's very next message is still about that same answer. If their " +
+            "next message is about anything else — chat, a greeting, 'বুঝতে পারছি', 'আচ্ছা', 'ঠিক আছে' — " +
+            "never mention this notice at all; just answer their message normally."
 
     /** Spoken when Google Search grounding is not available in this session at all. */
     const val GROUNDING_UNAVAILABLE_NOTICE =

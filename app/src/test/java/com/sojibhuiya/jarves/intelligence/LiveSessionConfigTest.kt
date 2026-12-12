@@ -424,6 +424,8 @@ class LiveSessionConfigTest {
         // 0.2.66/0.2.67 laugh was too big and he did not like it.
         assertTrue(text.contains("a genuine soft warm laugh or giggle in your voice"))
         assertTrue(text.contains("actually laugh out loud"))
+        // 0.2.73: laugh must come at once, not after a long pause.
+        assertTrue(text.contains("laugh at once"))
         assertTrue(text.contains("heart-warming giggle"))
         assertTrue(text.contains("never loud, never forced"))
         assertTrue(text.contains("short, gentle and beautiful"))
