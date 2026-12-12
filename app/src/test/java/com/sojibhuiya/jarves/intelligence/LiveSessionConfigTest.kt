@@ -340,7 +340,7 @@ class LiveSessionConfigTest {
         val text = LiveSessionConfig.systemInstruction(
             "Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING
         )
-        assertEquals("one acknowledgement rule, not two", 1, countOf(text, "say exactly one short line"))
+        assertEquals("one acknowledgement rule, not two", 1, countOf(text, "STEP 1 — FIRST"))
         assertFalse(
             "the second, contradictory 'Before calling it, say one short line' rule is gone",
             text.contains("Before calling it, say one short line")
