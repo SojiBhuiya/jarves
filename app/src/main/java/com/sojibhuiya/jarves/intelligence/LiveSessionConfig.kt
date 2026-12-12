@@ -232,7 +232,6 @@ object LiveSessionConfig {
                     "`$FUNCTION_SEARCH_WEB` again with the ORIGINAL question and " +
                     "`forceRefresh: true`. Say a short checking line first (vary the " +
                     "wording), then answer from the fresh result. Never answer from memory, and " +
-                    "result. Never answer from memory, and " +
                     "never blame a vague \"technical problem\" — if the search fails, say exactly " +
                     "what failed."
             )
