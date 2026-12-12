@@ -156,6 +156,7 @@ import com.sojibhuiya.jarves.ui.home.WakeWordListener
 import com.sojibhuiya.jarves.ui.home.avatarVoiceState
 import com.sojibhuiya.jarves.ui.home.popupMessages
 import com.sojibhuiya.jarves.ui.home.WakeWordSpeech
+import com.sojibhuiya.jarves.ui.home.WakeWordState
 import com.sojibhuiya.jarves.ui.home.WakeWordStateMachine
 import com.sojibhuiya.jarves.ui.home.YourWorldDialog
 import com.sojibhuiya.jarves.ui.home.demoYourWorldItems
