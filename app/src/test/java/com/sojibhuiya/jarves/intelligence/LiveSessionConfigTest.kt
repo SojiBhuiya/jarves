@@ -396,7 +396,7 @@ class LiveSessionConfigTest {
         // the LANGUAGE RULE picks, so the instruction states them without naming
         // any one language.
         val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
-        assertTrue(text.contains("warm, playful companion"))
+        assertTrue(text.contains("warm, playful friend"))
         assertTrue(text.contains("not a formal assistant"))
         assertTrue(text.contains("Greet the user by name"))
         assertTrue(text.contains("care how they feel"))
@@ -407,6 +407,8 @@ class LiveSessionConfigTest {
         // 0.2.71: voice must never slip into a male/deeper voice mid-talk.
         assertTrue(text.contains("never drop into a male, deep or different voice"))
         assertTrue(text.contains("never crude or over-familiar"))
+        // 0.2.76: friend, not romantic — no jaan/babu/sona endearments.
+        assertTrue(text.contains("never call the user jaan, babu, sona"))
         // The old wording is gone, and the character is never renamed: the name
         // comes from $assistantName (the user named it himself), never "Maya".
         assertFalse(text.contains("warm and capable personal voice assistant"))
@@ -446,7 +448,7 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("Never write the laugh as text in any form"))
         // The rule names the forbidden words only to forbid them — it never
         // tells the model to say them. The 0.2.58 personality still stands.
-        assertTrue(text.contains("warm, playful companion"))
+        assertTrue(text.contains("warm, playful friend"))
         assertTrue(text.contains("Tease gently"))
         // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
         assertTrue(text.contains("bright, youthful and lively"))
