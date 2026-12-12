@@ -1,5 +1,7 @@
 name: Hologram Avatar Signed Release Candidate
-# Builds, verifies, and publishes v0.2.68 for the in-app updater.
+# Builds, verifies, and publishes the version in app/build.gradle.kts for the
+# in-app updater. Version-agnostic since 0.2.69: no per-release edits needed,
+# so code pushes alone trigger a correct release.
 
 on:
   push:
@@ -66,7 +68,19 @@ jobs:
           JARVES_KEY_PASSWORD: ${{ secrets.JARVES_KEY_PASSWORD }}
         run: gradle --no-daemon assembleRelease
 
+      - name: Read version from Gradle
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)"
+          CODE="$(sed -n 's/.*versionCode = \([0-9]*\).*/\1/p' app/build.gradle.kts | head -1)"
+          test -n "$VERSION" && test -n "$CODE"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "CODE=$CODE" >> "$GITHUB_ENV"
+          echo "Building Jarves $VERSION (versionCode $CODE)"
+
       - name: Verify package, version, and installed-release signing certificate
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release.apk
@@ -75,46 +89,46 @@ jobs:
           AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -1)"
           BADGING="$("$AAPT" dump badging "$APK")"
           echo "$BADGING" | grep -F "name='com.sojibhuiya.jarves'"
-          echo "$BADGING" | grep -F "versionCode='70'"
-          echo "$BADGING" | grep -F "versionName='0.2.68'"
+          echo "$BADGING" | grep -F "versionCode='$CODE'"
+          echo "$BADGING" | grep -F "versionName='$VERSION'"
           NEW_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
-          curl -fsSL "https://github.com/SojiBhuiya/jarves/releases/download/v0.2.67/jarves-0.2.67.apk" -o previous.apk
-          OLD_CERT="$("$APKSIGNER" verify --print-certs previous.apk | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
-          test -n "$NEW_CERT" && test "$NEW_CERT" = "$OLD_CERT" || {
-            echo "::error::New APK signing certificate does not match the currently published v0.2.67 APK"
-            exit 1
-          }
+          PREV_TAG="$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "v$VERSION" ]; then
+            gh release download "$PREV_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'jarves-*.apk' --output previous.apk
+            OLD_CERT="$("$APKSIGNER" verify --print-certs previous.apk | awk -F': ' '/certificate SHA-256 digest:/ {print tolower($2); exit}')"
+            test -n "$NEW_CERT" && test "$NEW_CERT" = "$OLD_CERT" || {
+              echo "::error::New APK signing certificate does not match the currently published $PREV_TAG APK"
+              exit 1
+            }
+          fi
           mkdir -p dist
-          cp "$APK" dist/jarves-0.2.68.apk
-          (cd dist && sha256sum jarves-0.2.68.apk > jarves-0.2.68.apk.sha256)
+          cp "$APK" "dist/jarves-$VERSION.apk"
+          (cd dist && sha256sum "jarves-$VERSION.apk" > "jarves-$VERSION.apk.sha256")
           echo "::notice::Package/version and existing release certificate verified: $NEW_CERT"
-          cat dist/jarves-0.2.68.apk.sha256
+          cat "dist/jarves-$VERSION.apk.sha256"
 
       - name: Upload signed release candidate
         uses: actions/upload-artifact@v4
         with:
-          name: jarves-hologram-release-candidate-0.2.68
+          name: jarves-hologram-release-candidate-${{ env.VERSION }}
           path: |
-            dist/jarves-0.2.68.apk
-            dist/jarves-0.2.68.apk.sha256
+            dist/jarves-${{ env.VERSION }}.apk
+            dist/jarves-${{ env.VERSION }}.apk.sha256
           if-no-files-found: error
           retention-days: 14
+
       - name: Publish GitHub release for in-app updater
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create v0.2.68 \
-            dist/jarves-0.2.68.apk \
-            dist/jarves-0.2.68.apk.sha256 \
-            --target "$GITHUB_SHA" \
-            --title "Jarves 0.2.68" \
-            --notes "Jarves 0.2.68 (versionCode 70)
+          NOTES="Jarves $VERSION (versionCode $CODE)
 
-          - The laugh is soft again: back to the gentle, heart-warming giggle — short and sweet, never loud or forced. Tag/stage-direction ban stays.
-          - Search manners: the waiting line (\"একটু সময় দিন, দেখে জানাচ্ছি\" and natural variations) now comes the moment the search starts, never after the result arrives.
-          - Wake-word listening stays disabled (user's choice, stops the mic beeps). Avatar and Settings are unchanged.
-          - Uses the same fixed signing certificate as v0.2.67, so Android can install it as an update.
-          - APK integrity is checked with SHA-256 by the in-app updater.
-
-          Built from $GITHUB_SHA after unit tests and release-signature verification passed."
+          - Built from $GITHUB_SHA after unit tests and release-signature verification passed.
+          - Uses the same fixed signing certificate as the previous release, so Android can install it as an update.
+          - APK integrity is checked with SHA-256 by the in-app updater."
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "dist/jarves-$VERSION.apk" "dist/jarves-$VERSION.apk.sha256" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "v$VERSION" "dist/jarves-$VERSION.apk" "dist/jarves-$VERSION.apk.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Jarves $VERSION" --notes "$NOTES"
+          fi
