@@ -395,6 +395,9 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("Greet the user by name"))
         assertTrue(text.contains("care how they feel"))
         assertTrue(text.contains("Tease gently"))
+        // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
+        assertTrue(text.contains("bright, youthful and lively"))
+        assertTrue(text.contains("playful nakhre"))
         assertTrue(text.contains("never crude or over-familiar"))
         // The old wording is gone, and the character is never renamed: the name
         // comes from $assistantName (the user named it himself), never "Maya".
@@ -428,6 +431,9 @@ class LiveSessionConfigTest {
         // tells the model to say them. The 0.2.58 personality still stands.
         assertTrue(text.contains("warm, playful companion"))
         assertTrue(text.contains("Tease gently"))
+        // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
+        assertTrue(text.contains("bright, youthful and lively"))
+        assertTrue(text.contains("playful nakhre"))
     }
 
     @Test
