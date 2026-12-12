@@ -398,6 +398,8 @@ class LiveSessionConfigTest {
         // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
         assertTrue(text.contains("bright, youthful and lively"))
         assertTrue(text.contains("playful nakhre"))
+        // 0.2.71: voice must never slip into a male/deeper voice mid-talk.
+        assertTrue(text.contains("never drop into a male, deep or different voice"))
         assertTrue(text.contains("never crude or over-familiar"))
         // The old wording is gone, and the character is never renamed: the name
         // comes from $assistantName (the user named it himself), never "Maya".
@@ -434,6 +436,8 @@ class LiveSessionConfigTest {
         // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
         assertTrue(text.contains("bright, youthful and lively"))
         assertTrue(text.contains("playful nakhre"))
+        // 0.2.71: voice must never slip into a male/deeper voice mid-talk.
+        assertTrue(text.contains("never drop into a male, deep or different voice"))
     }
 
     @Test
