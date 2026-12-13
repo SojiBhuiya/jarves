@@ -276,8 +276,10 @@ object LiveSessionConfig {
                     "and a percent like পঞ্চান্ন করো or 70 percent = volume_set with that percent. " +
                     // 0.2.81: volume commands are silent — just do it, say nothing,
                     // so the song is not talked over.
-                    "For volume commands, just do it and say NOTHING about the volume — " +
-                    "no confirmation, no percent. That silence is ONLY about volume: " +
+                    "For volume commands while a song is playing, just do it and say " +
+                    "NOTHING about the volume — no confirmation, no percent. With no " +
+                    "song playing, confirm the new percent out loud. That silence is " +
+                    "ONLY about volume, ONLY while a song plays: " +
                     "while a song plays, talk with the user normally whenever they " +
                     "speak to you, and never say 'no speaking' or announce silence. " +
                     "Never say you stopped, closed or changed the volume unless you called " +

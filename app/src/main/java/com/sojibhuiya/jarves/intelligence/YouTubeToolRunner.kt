@@ -192,7 +192,12 @@ class YouTubeToolRunner(
                 // Jarves claiming the volume changed when it had not.
                 delay(300)
                 val after = runCatching { onVolumePercent() }.getOrNull()
-                volumeResultText(volumeBefore, after)
+                // 0.2.83: silent only while a song is actually playing;
+                // with no song, the percent is confirmed out loud.
+                val state = withTimeoutOrNull(3_000L) { onPlaybackState() }
+                    ?.let { parsePlaybackState(it) }
+                val songPlaying = state?.first == false
+                volumeResultText(volumeBefore, after, songPlaying)
             }
             else -> "Playback: $action."
         }
@@ -389,14 +394,15 @@ class YouTubeToolRunner(
          * limit) stays silent, as the user asked; unchanged is reported
          * plainly so the model never claims a change that did not happen.
          */
-        internal fun volumeResultText(before: Int?, after: Int?): String = when {
+        internal fun volumeResultText(before: Int?, after: Int?, songPlaying: Boolean = true): String = when {
             after == null ->
                 "The volume command was sent but the volume could not be checked. " +
                     "Do not claim it changed."
             before != null && after == before && after in 1..99 ->
                 "Checked: the volume did NOT change, it is still $after percent. " +
                     "Tell the user plainly the volume did not change."
-            else -> "Volume is now $after percent. Say nothing about the volume."
+            songPlaying -> "Volume is now $after percent. Say nothing about the volume."
+            else -> "Volume is now $after percent. Tell the user the volume is now $after percent."
         }
 
         internal fun playFailureText(issue: YouTubePlaybackIssue): String =
