@@ -441,6 +441,7 @@ class LiveSessionConfigTest {
         // 0.2.80: Bengali music/volume command mapping.
         assertTrue(text.contains("volume_up"))
         assertTrue(text.contains("volume_set"))
+        assertTrue(text.contains("say NOTHING at all"))
         assertTrue(text.contains("end your reply with a soft little laugh"))
         assertTrue(text.contains("ask the user a question back"))
         // 0.2.77: laugh sized to the moment, judged by Jarves itself.

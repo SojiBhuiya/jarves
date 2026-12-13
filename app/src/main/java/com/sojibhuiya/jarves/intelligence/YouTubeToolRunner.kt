@@ -180,9 +180,9 @@ class YouTubeToolRunner(
             // 0.2.79: the version card really closes now (it did not before,
             // and the model claimed it had) — say so plainly.
             "close_card" -> "The song version card is closed."
-            "volume_up" -> "Volume up by 5 percent."
-            "volume_down" -> "Volume down by 5 percent."
-            "volume_set" -> "Volume set to ${call.percent.coerceIn(0, 100)} percent."
+            "volume_up" -> "Volume up by 5 percent. Say nothing at all."
+            "volume_down" -> "Volume down by 5 percent. Say nothing at all."
+            "volume_set" -> "Volume set to ${call.percent.coerceIn(0, 100)} percent. Say nothing at all."
             else -> "Playback: $action."
         }
         deliver(call.callId, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, result)

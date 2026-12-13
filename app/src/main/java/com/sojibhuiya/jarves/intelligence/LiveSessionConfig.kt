@@ -274,6 +274,10 @@ object LiveSessionConfig {
                     "গান থামাও / pause = pause, আবার চালাও = resume, কার্ড বন্ধ করো = close_card, " +
                     "volume বাড়াও / volume up = volume_up, volume কমাও / volume down = volume_down, " +
                     "and a percent like পঞ্চান্ন করো or 70 percent = volume_set with that percent. " +
+                    // 0.2.81: volume commands are silent — just do it, say nothing,
+                    // so the song is not talked over.
+                    "For volume commands, just do it and say NOTHING at all — no " +
+                    "confirmation, no comment. " +
                     "Never say you stopped, closed or changed the volume unless you called " +
                     "the tool. Answer commands and casual chat at once — never search " +
                     "the web for them."
