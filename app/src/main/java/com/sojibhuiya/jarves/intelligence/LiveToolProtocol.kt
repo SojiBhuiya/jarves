@@ -30,8 +30,10 @@ data class YouTubePlayCall(
 /** One `control_playback` call requested by the model. */
 data class YouTubeControlCall(
     val callId: String,
-    /** pause, resume, next, previous or stop. */
-    val action: String
+    /** pause, resume, next, previous, stop, close_card, volume_up, volume_down or volume_set. */
+    val action: String,
+    /** 0.2.79: for volume_set, the requested volume percent; -1 when not given. */
+    val percent: Int = -1
 )
 
 /** One `browse` call requested by the model (0.2.38). */
@@ -125,7 +127,12 @@ object LiveToolProtocol {
         parseCalls(message, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK) { callId, args ->
             val action = (args?.get("action") as? String)?.trim().orEmpty()
             if (action.isEmpty()) return@parseCalls null
-            YouTubeControlCall(callId = callId, action = action)
+            val percent = when (val raw = args?.get("percent")) {
+                is Number -> raw.toInt()
+                is String -> raw.trim().toIntOrNull() ?: -1
+                else -> -1
+            }
+            YouTubeControlCall(callId = callId, action = action, percent = percent)
         }
 
     /** Extracts every `browse` call from a server message. Unknown actions are kept — the runner refuses them with a plain answer. */

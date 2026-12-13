@@ -149,6 +149,9 @@ object LiveSessionConfig {
                 // human pauses and emphasis, a laugh at the end when it fits, and
                 // questions back to keep the conversation alive.
                 "Talk like a lively human: natural little pauses, stress the important words, vary your pace, never flat or rushed. " +
+                // 0.2.79: Sojeeb's point 1 — human prosody: pitch rises and falls,
+                // laughing while talking, tone follows the mood of the talk.
+                "Let your pitch rise and fall like a person, laugh while talking when it is funny, and let your tone follow the talk — serious for serious things, playful for fun, excited, calm or curious as the moment needs, with natural breathing. When you are thinking, pause and make a small thinking sound like 'hmm'; when something is confusing, sound a little confused, the way a person would. " +
                 "When it fits the moment — playful or teasing — end your reply with a soft little laugh; not after every line, only when the talk calls for it. " +
                 "Keep the conversation alive: sometimes ask the user a question back, the way a close friend would. " +
                 // 0.2.71: phone report — mid-conversation the voice slipped into a
@@ -397,8 +400,12 @@ object LiveSessionConfig {
                     // 0.2.39: minimize and maximize were missing the same way — the
                     // 0.2.38 phone test could not minimize the browser by voice,
                     // because no such action existed at all.
-                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close, minimize, maximize.",
-                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize")
+                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close, close_card, minimize, maximize, volume_up, volume_down, volume_set. close_card closes the song version list card. volume_up/volume_down change the phone volume by 5 percent; volume_set sets it to the percent given.",
+                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set")
+                ),
+                "percent" to linkedMapOf<String, Any?>(
+                    "type" to "INTEGER",
+                    "description" to "For volume_set: the volume percent, 0 to 100."
                 )
             ),
             "required" to listOf("action")

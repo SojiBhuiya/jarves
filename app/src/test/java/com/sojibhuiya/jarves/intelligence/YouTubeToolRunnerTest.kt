@@ -365,6 +365,21 @@ class YouTubeToolRunnerTest {
     }
 
     @Test
+    fun officialVersionIsPickedAndPlaysWithoutAsking() {
+        // 0.2.79: official first — no version list, no asking.
+        val cover = YouTubeVideo("cov1", "Song (Cover)", "Covers")
+        val official = YouTubeVideo("off1", "Song", "Singer Official")
+        assertEquals(official, YouTubeToolRunner.officialPick(listOf(cover, official)))
+        assertEquals(null, YouTubeToolRunner.officialPick(listOf(cover)))
+        val text = YouTubeToolRunner.formatSearchResult(
+            "song",
+            com.sojibhuiya.jarves.youtube.YouTubeSearchResult(videos = listOf(cover, official))
+        )
+        assertTrue(text.contains("official version is playing"))
+        assertTrue(text.contains("Do not ask which version"))
+    }
+
+    @Test
     fun parsePlaybackStateDecodesTheWebViewJson() {
         // The WebView returns the JSON object as a JSON-encoded string.
         assertEquals(

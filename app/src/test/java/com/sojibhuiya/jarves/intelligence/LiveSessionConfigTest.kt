@@ -92,7 +92,7 @@ class LiveSessionConfigTest {
         // 0.2.39: minimize and maximize were missing the same way — the
         // 0.2.38 phone test could not minimize the browser by voice.
         assertEquals(
-            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize"),
+            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set"),
             (((control["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
         )
         // 0.2.38: the browser function — the model only calls actions the
@@ -385,7 +385,7 @@ class LiveSessionConfigTest {
         // (never slip into a male/deeper voice) pushed the instruction just past
         // 4,800 and the length test failed both workflows. The guard still
         // catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 5_600)
+        assertTrue("instruction length ${text.length}", text.length < 6_000)
     }
 
     @Test
@@ -434,6 +434,10 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("smile in your voice"))
         // 0.2.75: Stonic-like delivery — pauses, emphasis, end laugh, questions back.
         assertTrue(text.contains("natural little pauses"))
+        // 0.2.79: human prosody — pitch movement, mood tone, thinking sounds.
+        assertTrue(text.contains("pitch rise and fall"))
+        assertTrue(text.contains("laugh while talking"))
+        assertTrue(text.contains("thinking sound"))
         assertTrue(text.contains("end your reply with a soft little laugh"))
         assertTrue(text.contains("ask the user a question back"))
         // 0.2.77: laugh sized to the moment, judged by Jarves itself.

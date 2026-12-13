@@ -38,11 +38,19 @@ private val AD_HOST_SUFFIXES = setOf(
     "googletagmanager.com",
     "googletagservices.com",
     "imasdk.googleapis.com",
-    "adservice.google.com"
+    "adservice.google.com",
+    // 0.2.79: more ad hosts.
+    "adnxs.com",
+    "adsrvr.org",
+    "amazon-adsystem.com",
+    "moatads.com",
+    "doubleverify.com"
 )
 
 private val YOUTUBE_AD_PATHS = listOf(
     "/api/stats/ads",
     "/ptracking",
-    "/pagead/"
+    "/pagead/",
+    "/pcs/activeview",
+    "/api/stats/atr"
 )

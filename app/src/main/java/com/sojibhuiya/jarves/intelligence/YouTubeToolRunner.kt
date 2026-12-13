@@ -97,7 +97,15 @@ class YouTubeToolRunner(
             withTimeoutOrNull(timeoutMillis) { searchClient.search(call.query, key) }
                 ?: YouTubeSearchResult(failure = YouTubeFailure.NETWORK, detail = "timeout")
         }
-        if (result.failure == null) runCatching { onSearchResults(result.videos) }
+        // 0.2.79: official first — when an official version is in the
+        // results, play it at once and do not show the version card or ask.
+        // Only with no official version does the user get the list to pick.
+        val official = if (result.failure == null) officialPick(result.videos) else null
+        if (official != null) {
+            runCatching { onBrowserPlay(official) }
+        } else if (result.failure == null) {
+            runCatching { onSearchResults(result.videos) }
+        }
         deliver(call.callId, LiveSessionConfig.FUNCTION_SEARCH_VIDEOS, formatSearchResult(call.query, result))
     }
 
@@ -138,15 +146,22 @@ class YouTubeToolRunner(
         busyText = "Too many video actions are running. Please wait a moment and ask again."
     ) {
         val action = call.action.trim().lowercase()
-        if (action !in setOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize")) {
+        if (action !in setOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set")) {
             deliver(
                 call.callId,
                 LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK,
-                "Unknown playback action \"$action\". Use pause, resume, mute, unmute, next, previous, stop, close, minimize or maximize."
+                "Unknown playback action \"$action\". Use pause, resume, mute, unmute, next, previous, stop, close, close_card, minimize, maximize, volume_up, volume_down or volume_set."
             )
             return@enqueue
         }
-        runCatching { onControl(action) }
+        // 0.2.79: volume_set carries its percent to the activity as
+        // "volume_set:<percent>" so the control callback stays one string.
+        val controlAction = if (action == "volume_set") {
+            "volume_set:" + call.percent.coerceIn(0, 100)
+        } else {
+            action
+        }
+        runCatching { onControl(controlAction) }
         val result = when (action) {
             "pause", "resume" -> {
                 // 0.2.39: the 0.2.38 phone test showed Jarves saying "I
@@ -162,6 +177,12 @@ class YouTubeToolRunner(
             }
             "minimize" -> "Browser minimized to the small floating window."
             "maximize" -> "Browser maximized to full screen."
+            // 0.2.79: the version card really closes now (it did not before,
+            // and the model claimed it had) — say so plainly.
+            "close_card" -> "The song version card is closed."
+            "volume_up" -> "Volume up by 5 percent."
+            "volume_down" -> "Volume down by 5 percent."
+            "volume_set" -> "Volume set to ${call.percent.coerceIn(0, 100)} percent."
             else -> "Playback: $action."
         }
         deliver(call.callId, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, result)
@@ -323,6 +344,12 @@ class YouTubeToolRunner(
                 YouTubeFailure.HTTP -> "The video search failed (HTTP ${result.statusCode})."
                 YouTubeFailure.INTERNAL -> "The video search failed inside the app."
             }
+            // 0.2.79: an official version plays at once — no asking.
+            officialPick(result.videos)?.let { official ->
+                return "Found the official version: ${official.title} — ${official.channelTitle} " +
+                    "[videoId: ${official.videoId}]. It is opening in Jarves' in-app browser now. " +
+                    "Tell the user the official version is playing. Do not ask which version they want."
+            }
             val lines = result.videos.mapIndexed { index, video ->
                 val duration = video.durationSeconds?.let { " (${formatDuration(it)})" }.orEmpty()
                 "${index + 1}. ${video.title} — ${video.channelTitle}$duration [videoId: ${video.videoId}]"
@@ -332,6 +359,19 @@ class YouTubeToolRunner(
                 "\nAsk the user which one they want. Do not play the first one by itself. " +
                 "When they pick one, call play_video with its videoId at once — do not ask again."
         }
+
+        /**
+         * 0.2.79: the official version among search results, if any — an
+         * official/VEVO/Topic channel, or "official" in the title. The
+         * first match wins (search order is relevance order).
+         */
+        internal fun officialPick(videos: List<YouTubeVideo>): YouTubeVideo? =
+            videos.firstOrNull { video ->
+                val channel = video.channelTitle.lowercase()
+                val title = video.title.lowercase()
+                channel.contains("official") || channel.contains("vevo") ||
+                    channel.endsWith("- topic") || title.contains("official")
+            }
 
         internal fun playFailureText(issue: YouTubePlaybackIssue): String =
             "That video could not be opened (${issue.diagnostic}). Ask the user for another one."

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
 import android.content.pm.PackageManager
@@ -426,6 +427,25 @@ private fun AgiApp() {
     // 0.2.36: voice control for the browser player (pause, resume, mute,
     // unmute) — the page, not an own player, plays the video there.
     val youTubeBrowserController = remember { YouTubeBrowserController() }
+    // 0.2.79: audio ducking — while Jarves speaks or the user is talking,
+    // the music volume drops so nobody shouts over it; it comes back when
+    // the talk ends, like a phone notification ducking the music.
+    LaunchedEffect(engine, connected) {
+        var ducked = false
+        while (true) {
+            val eng = engine
+            val talking = eng != null && connected && (
+                eng.playbackLevel() > 0.02f ||
+                    System.currentTimeMillis() - eng.lastUserSpeechMillis() < 1500L ||
+                    System.currentTimeMillis() - eng.lastResponseAudioMillis() < 1500L
+                )
+            if (talking != ducked) {
+                ducked = talking
+                youTubeBrowserController.setDucked(ducked)
+            }
+            kotlinx.coroutines.delay(300)
+        }
+    }
     // 0.2.34: the last crash, read once at startup from the file CrashLog
     // keeps — the 0.2.33 phone test played 12 s then the app closed, and the
     // diagnostics said nothing about why. Read-only here (a new crash
@@ -922,9 +942,25 @@ private fun AgiApp() {
                             "unmute" -> youTubeBrowserController.setMuted(false)
                             "minimize" -> setBrowserSmall(true)
                             "maximize" -> setBrowserSmall(false)
-                            "stop", "close" -> closeYouTubePlayer()
+                            // 0.2.79: close also closes the version card —
+                            // before, the card stayed while Jarves claimed
+                            // it had closed it.
+                            "stop", "close" -> {
+                                versionChoices = null
+                                closeYouTubePlayer()
+                            }
+                            "close_card" -> versionChoices = null
+                            // 0.2.79: voice volume — 5 percent steps, or a
+                            // direct percent ("volume_set:<percent>").
+                            "volume_up" -> adjustMusicVolumePercent(context, +5)
+                            "volume_down" -> adjustMusicVolumePercent(context, -5)
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
+                            else -> if (action.startsWith("volume_set:")) {
+                                action.removePrefix("volume_set:").toIntOrNull()?.let { percent ->
+                                    setMusicVolumePercent(context, percent)
+                                }
+                            }
                         }
                     }
                 },
@@ -2202,3 +2238,27 @@ internal fun projectIdOfOpenChat(
 ): String? =
     conversationId?.let { id -> conversations.firstOrNull { it.id == id }?.projectId }
 
+
+/**
+ * 0.2.79: voice volume control — the music stream volume as a percent.
+ * "Volume up/down" moves 5 percent; "70 percent" sets it directly.
+ */
+internal fun musicVolumePercent(context: Context): Int {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    return (now * 100 / max).coerceIn(0, 100)
+}
+
+internal fun setMusicVolumePercent(context: Context, percent: Int) {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val index = (percent.coerceIn(0, 100) * max + 50) / 100
+    runCatching {
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, index.coerceIn(0, max), 0)
+    }
+}
+
+internal fun adjustMusicVolumePercent(context: Context, deltaPercent: Int) {
+    setMusicVolumePercent(context, musicVolumePercent(context) + deltaPercent)
+}
