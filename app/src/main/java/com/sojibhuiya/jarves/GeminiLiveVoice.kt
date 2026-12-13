@@ -147,6 +147,8 @@ internal class GeminiLiveVoice(
      * instead of letting the model claim a pause that did not happen.
      */
     private val onYouTubePlaybackState: (suspend () -> String?)? = null,
+    /** 0.2.82: real phone music volume percent for volume read-back. */
+    private val onYouTubeVolumePercent: (suspend () -> Int?)? = null,
     /**
      * 0.2.40: plugin tools for this session. MainActivity passes ONLY tools
      * from PluginRegistry.enabledTools (enabled AND connected plugins), so a
@@ -1528,6 +1530,7 @@ internal class GeminiLiveVoice(
             onBrowseClick = { index -> onYouTubeBrowseClick?.invoke(index) },
             onListLinks = { onYouTubeListLinks?.invoke() },
             onPlaybackState = { onYouTubePlaybackState?.invoke() },
+            onVolumePercent = { onYouTubeVolumePercent?.invoke() },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic

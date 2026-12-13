@@ -1000,6 +1000,7 @@ private fun AgiApp() {
                 // 0.2.39: the real playback state read back from the page
                 // after a pause/resume, so the tool result reports what
                 // actually happened.
+                onYouTubeVolumePercent = { musicVolumePercent(context) },
                 onYouTubePlaybackState = {
                     suspendCancellableCoroutine { continuation ->
                         youTubeBrowserController.playbackState { raw ->
@@ -2260,5 +2261,14 @@ internal fun setMusicVolumePercent(context: Context, percent: Int) {
 }
 
 internal fun adjustMusicVolumePercent(context: Context, deltaPercent: Int) {
-    setMusicVolumePercent(context, musicVolumePercent(context) + deltaPercent)
+    // 0.2.82: move at least one real volume step — 5 percent of a coarse
+    // volume scale can round back to the same step and change nothing.
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val steps = maxOf(1, (max * kotlin.math.abs(deltaPercent) + 50) / 100)
+    val target = if (deltaPercent >= 0) now + steps else now - steps
+    runCatching {
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target.coerceIn(0, max), 0)
+    }
 }

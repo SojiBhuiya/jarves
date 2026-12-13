@@ -61,6 +61,8 @@ class YouTubeToolRunner(
      * cannot claim a pause or resume that did not happen.
      */
     private val onPlaybackState: suspend () -> String? = { null },
+    /** 0.2.82: the real phone music volume percent, read back around a volume command. */
+    private val onVolumePercent: suspend () -> Int? = { null },
     /** 0.2.38: open a web page in the in-app browser. */
     private val onBrowseOpen: (String) -> Unit = {},
     /** 0.2.38: scroll the browser page: "up" or "down". */
@@ -161,6 +163,11 @@ class YouTubeToolRunner(
         } else {
             action
         }
+        val volumeBefore = if (action.startsWith("volume_")) {
+            runCatching { onVolumePercent() }.getOrNull()
+        } else {
+            null
+        }
         runCatching { onControl(controlAction) }
         val result = when (action) {
             "pause", "resume" -> {
@@ -180,9 +187,13 @@ class YouTubeToolRunner(
             // 0.2.79: the version card really closes now (it did not before,
             // and the model claimed it had) — say so plainly.
             "close_card" -> "The song version card is closed."
-            "volume_up" -> "Volume up by 5 percent. Say nothing at all."
-            "volume_down" -> "Volume down by 5 percent. Say nothing at all."
-            "volume_set" -> "Volume set to ${call.percent.coerceIn(0, 100)} percent. Say nothing at all."
+            "volume_up", "volume_down", "volume_set" -> {
+                // 0.2.82: read the real volume back — the phone test showed
+                // Jarves claiming the volume changed when it had not.
+                delay(300)
+                val after = runCatching { onVolumePercent() }.getOrNull()
+                volumeResultText(volumeBefore, after)
+            }
             else -> "Playback: $action."
         }
         deliver(call.callId, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, result)
@@ -372,6 +383,21 @@ class YouTubeToolRunner(
                 channel.contains("official") || channel.contains("vevo") ||
                     channel.endsWith("- topic") || title.contains("official")
             }
+
+        /**
+         * 0.2.82: the honest volume result. Changed (or already at the
+         * limit) stays silent, as the user asked; unchanged is reported
+         * plainly so the model never claims a change that did not happen.
+         */
+        internal fun volumeResultText(before: Int?, after: Int?): String = when {
+            after == null ->
+                "The volume command was sent but the volume could not be checked. " +
+                    "Do not claim it changed."
+            before != null && after == before && after in 1..99 ->
+                "Checked: the volume did NOT change, it is still $after percent. " +
+                    "Tell the user plainly the volume did not change."
+            else -> "Volume is now $after percent. Say nothing about the volume."
+        }
 
         internal fun playFailureText(issue: YouTubePlaybackIssue): String =
             "That video could not be opened (${issue.diagnostic}). Ask the user for another one."
