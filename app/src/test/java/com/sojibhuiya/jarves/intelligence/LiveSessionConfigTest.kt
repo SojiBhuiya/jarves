@@ -388,7 +388,12 @@ class LiveSessionConfigTest {
         // 0.2.81: raised to 6,600 — human-prosody rules (0.2.79) plus the
         // Bengali music/volume command mapping (0.2.80/0.2.81) pushed the
         // instruction past 6,000 and the length test failed the build.
-        assertTrue("instruction length ${text.length}", text.length < 6_600)
+        // 0.2.83: raised to 6,800 — the volume-silence rules (0.2.82/0.2.83:
+        // silent only about volume, only while a song plays, percent
+        // confirmed otherwise) pushed the instruction to ~6,623 and the
+        // length test failed both workflows. The guard still catches
+        // accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 6_800)
     }
 
     @Test
