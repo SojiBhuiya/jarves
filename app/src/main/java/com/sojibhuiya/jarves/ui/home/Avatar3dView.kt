@@ -99,7 +99,13 @@ class Avatar3dController {
         val view = webView ?: return
         val safe = level.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
         view.post {
-            view.evaluateJavascript("window.__jarvesSetTalkLevel($safe)", null)
+            // 0.2.78: guard the call — talk-level updates can arrive before the
+            // page script has defined the function, and the resulting
+            // TypeError was reported as a fatal avatar failure (phone
+            // screenshot 2026-12-13) even though the avatar was drawing.
+            view.evaluateJavascript(
+                "window.__jarvesSetTalkLevel && window.__jarvesSetTalkLevel($safe)", null
+            )
         }
     }
 
@@ -108,7 +114,9 @@ class Avatar3dController {
         if (!isAvatarGesture(name)) return
         val view = webView ?: return
         view.post {
-            view.evaluateJavascript("window.__jarvesGesture('$name')", null)
+            view.evaluateJavascript(
+                "window.__jarvesGesture && window.__jarvesGesture('$name')", null
+            )
         }
     }
 }
@@ -291,7 +299,16 @@ fun Avatar3dView(
                 webChromeClient = object : WebChromeClient() {
                     override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                         if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                            reportErrorOnce("Avatar error: ${message.message()}")
+                            val text = message.message()
+                            // 0.2.78: a not-yet-defined bridge function is a
+                            // startup race, not a dead avatar — never fail
+                            // the avatar for it (the calls are guarded now;
+                            // this is the second line of defence).
+                            val bridgeRace = text.contains("__jarves") &&
+                                text.contains("is not a function")
+                            if (!bridgeRace) {
+                                reportErrorOnce("Avatar error: $text")
+                            }
                         }
                         return true
                     }
