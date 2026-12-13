@@ -39,10 +39,15 @@ class YouTubeToolRunnerTest {
     private var linksJson: String? = null
     // 0.2.39: the playback state the page reads back after pause/resume.
     private var playbackStateJson: String? = null
+    private var volumePercent: Int? = 50
+    private var musicPlaying: Boolean? = false
 
     private fun runner(
         key: String? = "test-key",
-        client: YouTubeSearchClient? = null
+        client: YouTubeSearchClient? = null,
+        control: suspend (String) -> Unit = { action -> controlled.add(action) },
+        volume: suspend () -> Int? = { volumePercent },
+        music: suspend () -> Boolean? = { musicPlaying }
     ): YouTubeToolRunner {
         val searchClient = client ?: YouTubeSearchClient(
             baseUrl = server.url("/").toString().dropLast(1)
@@ -54,12 +59,14 @@ class YouTubeToolRunnerTest {
                 results.add(Triple(callId, functionName, result))
             },
             onBrowserPlay = { video -> browserPlayed.add(video) },
-            onControl = { action -> controlled.add(action) },
+            onControl = control,
             onBrowseOpen = { url -> browsed.add(url) },
             onBrowseScroll = { direction -> scrolled.add(direction) },
             onBrowseClick = { index -> clicked.add(index) },
             onListLinks = { linksJson },
             onPlaybackState = { playbackStateJson },
+            onVolumePercent = volume,
+            onMusicPlaying = music,
             onSearchResults = { videos -> searched.add(videos) },
             onPlayFailure = { cause -> failedPlays.add(cause) }
         ).also { runner = it }
@@ -92,6 +99,8 @@ class YouTubeToolRunnerTest {
         server = MockWebServer()
         server.start()
         playbackStateJson = null
+        volumePercent = 50
+        musicPlaying = false
     }
 
     @After
@@ -178,6 +187,67 @@ class YouTubeToolRunnerTest {
         assertEquals("close", controlled.poll(5, TimeUnit.SECONDS))
         val (_, _, closeOk) = awaitResult()
         assertTrue(closeOk.contains("Playback: close."))
+    }
+
+    @Test
+    fun volumeGetReturnsTheCurrentPhoneMediaPercentWithoutChangingIt() {
+        val r = runner(volume = { 82 })
+        r.handleControl(YouTubeControlCall("v1", "volume_get"))
+        val (_, name, result) = awaitResult()
+        assertEquals(LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, name)
+        assertTrue(result.contains("82 percent"))
+        assertNull(controlled.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun volumeChangeWaitsForThePhoneOperationBeforeReadingBack() {
+        var actualPercent = 40
+        val r = runner(
+            control = { action ->
+                controlled.add(action)
+                kotlinx.coroutines.delay(60)
+                actualPercent = 47
+            },
+            volume = { actualPercent },
+            music = { false }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        assertEquals("volume_up", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("47 percent"))
+        assertTrue(result.contains("Tell the user"))
+    }
+
+    @Test
+    fun volumeCommandDoesNotSpeakAboutVolumeWhileAnyPhoneMusicIsPlaying() {
+        var actualPercent = 55
+        val r = runner(
+            control = { action ->
+                controlled.add(action)
+                actualPercent = 60
+            },
+            volume = { actualPercent },
+            music = { true }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        assertEquals("volume_up", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("Do not say anything about the volume"))
+        assertTrue(!result.contains("Tell the user"))
+    }
+
+    @Test
+    fun volumeSetRejectsMissingPercentAndForwardsValidPercent() {
+        val r = runner()
+        r.handleControl(YouTubeControlCall("v1", "volume_set"))
+        val (_, _, missing) = awaitResult()
+        assertTrue(missing.contains("No valid volume percent"))
+        assertNull(controlled.poll(200, TimeUnit.MILLISECONDS))
+
+        r.handleControl(YouTubeControlCall("v2", "volume_set", 70))
+        assertEquals("volume_set:70", controlled.poll(5, TimeUnit.SECONDS))
+        val (_, _, valid) = awaitResult()
+        assertTrue(valid.contains("50 percent"))
     }
 
     @Test

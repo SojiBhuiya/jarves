@@ -930,11 +930,9 @@ private fun AgiApp() {
                     }
                 },
                 onYouTubeControl = { action ->
-                    scope.launch {
-                        // 0.2.36: the controls drive the browser (JavaScript in
-                        // the page) — there is no own player any more.
-                        // 0.2.39: minimize/maximize drive the same small-window
-                        // state the manual resize button does.
+                    // The runner awaits this callback. Do not launch a detached
+                    // coroutine: its volume read-back must happen after this finishes.
+                    withContext(Dispatchers.Main.immediate) {
                         when (action) {
                             "pause" -> youTubeBrowserController.pause()
                             "resume" -> youTubeBrowserController.resume()
@@ -942,24 +940,18 @@ private fun AgiApp() {
                             "unmute" -> youTubeBrowserController.setMuted(false)
                             "minimize" -> setBrowserSmall(true)
                             "maximize" -> setBrowserSmall(false)
-                            // 0.2.79: close also closes the version card —
-                            // before, the card stayed while Jarves claimed
-                            // it had closed it.
                             "stop", "close" -> {
                                 versionChoices = null
                                 closeYouTubePlayer()
                             }
                             "close_card" -> versionChoices = null
-                            // 0.2.79: voice volume — 5 percent steps, or a
-                            // direct percent ("volume_set:<percent>").
                             "volume_up" -> adjustMusicVolumePercent(context, +5)
                             "volume_down" -> adjustMusicVolumePercent(context, -5)
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                             else -> if (action.startsWith("volume_set:")) {
-                                action.removePrefix("volume_set:").toIntOrNull()?.let { percent ->
-                                    setMusicVolumePercent(context, percent)
-                                }
+                                val percent = action.removePrefix("volume_set:").toIntOrNull()
+                                if (percent != null) setMusicVolumePercent(context, percent)
                             }
                         }
                     }
@@ -1001,6 +993,9 @@ private fun AgiApp() {
                 // after a pause/resume, so the tool result reports what
                 // actually happened.
                 onYouTubeVolumePercent = { musicVolumePercent(context) },
+                onYouTubeMusicPlaying = {
+                    (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMusicActive
+                },
                 onYouTubePlaybackState = {
                     suspendCancellableCoroutine { continuation ->
                         youTubeBrowserController.playbackState { raw ->
@@ -2244,31 +2239,27 @@ internal fun projectIdOfOpenChat(
  * 0.2.79: voice volume control — the music stream volume as a percent.
  * "Volume up/down" moves 5 percent; "70 percent" sets it directly.
  */
-internal fun musicVolumePercent(context: Context): Int {
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return 0
+internal fun musicVolumePercent(context: Context): Int? {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    return (now * 100 / max).coerceIn(0, 100)
+    return ((now * 100 + max / 2) / max).coerceIn(0, 100)
 }
 
 internal fun setMusicVolumePercent(context: Context, percent: Int) {
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     val index = (percent.coerceIn(0, 100) * max + 50) / 100
-    runCatching {
-        audio.setStreamVolume(AudioManager.STREAM_MUSIC, index.coerceIn(0, max), 0)
-    }
+    // Let failures reach the runner; it reads the actual level back before reporting.
+    audio.setStreamVolume(AudioManager.STREAM_MUSIC, index.coerceIn(0, max), 0)
 }
 
 internal fun adjustMusicVolumePercent(context: Context, deltaPercent: Int) {
-    // 0.2.82: move at least one real volume step — 5 percent of a coarse
-    // volume scale can round back to the same step and change nothing.
+    // Always move at least one actual STREAM_MUSIC step on coarse device scales.
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
     val steps = maxOf(1, (max * kotlin.math.abs(deltaPercent) + 50) / 100)
     val target = if (deltaPercent >= 0) now + steps else now - steps
-    runCatching {
-        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target.coerceIn(0, max), 0)
-    }
+    audio.setStreamVolume(AudioManager.STREAM_MUSIC, target.coerceIn(0, max), 0)
 }

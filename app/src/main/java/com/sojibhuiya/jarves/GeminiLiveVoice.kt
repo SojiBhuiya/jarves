@@ -131,7 +131,7 @@ internal class GeminiLiveVoice(
     private val youtubeKeyProvider: (suspend () -> String?)? = null,
     private val onYouTubeBrowserPlay: (suspend (YouTubeVideo) -> Unit)? = null,
     private val onYouTubePlayFailure: (suspend (YouTubePlaybackIssue) -> Unit)? = null,
-    private val onYouTubeControl: ((String) -> Unit)? = null,
+    private val onYouTubeControl: (suspend (String) -> Unit)? = null,
     private val onYouTubeSearchResults: ((List<YouTubeVideo>) -> Unit)? = null,
     /**
      * 0.2.38: the browser tools — scroll, open a page, search in the browser,
@@ -147,8 +147,10 @@ internal class GeminiLiveVoice(
      * instead of letting the model claim a pause that did not happen.
      */
     private val onYouTubePlaybackState: (suspend () -> String?)? = null,
-    /** 0.2.82: real phone music volume percent for volume read-back. */
+    /** Real phone media-volume percent for volume read-back. */
     private val onYouTubeVolumePercent: (suspend () -> Int?)? = null,
+    /** Whether Android currently reports active phone music playback. */
+    private val onYouTubeMusicPlaying: (suspend () -> Boolean?)? = null,
     /**
      * 0.2.40: plugin tools for this session. MainActivity passes ONLY tools
      * from PluginRegistry.enabledTools (enabled AND connected plugins), so a
@@ -1531,6 +1533,7 @@ internal class GeminiLiveVoice(
             onListLinks = { onYouTubeListLinks?.invoke() },
             onPlaybackState = { onYouTubePlaybackState?.invoke() },
             onVolumePercent = { onYouTubeVolumePercent?.invoke() },
+            onMusicPlaying = { onYouTubeMusicPlaying?.invoke() },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic

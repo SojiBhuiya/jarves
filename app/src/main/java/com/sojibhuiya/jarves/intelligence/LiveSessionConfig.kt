@@ -266,25 +266,18 @@ object LiveSessionConfig {
                     "versions, ask which one; when they pick one, call " +
                     "`$FUNCTION_PLAY_VIDEO` AT ONCE with its videoId — never ask 'is this " +
                     "the one?' again. " +
-                    // 0.2.80: phone test — "গানটি বন্ধ করো" was misheard and volume
-                    // commands never reached the tool. Bengali command mapping,
-                    // spelled out, and never claim done without the tool call.
-                    "Music and volume commands, in Bengali or English, always call " +
-                    "`$FUNCTION_CONTROL_PLAYBACK` AT ONCE: গান বন্ধ করো / stop the song = stop, " +
-                    "গান থামাও / pause = pause, আবার চালাও = resume, কার্ড বন্ধ করো = close_card, " +
-                    "volume বাড়াও / volume up = volume_up, volume কমাও / volume down = volume_down, " +
-                    "and a percent like পঞ্চান্ন করো or 70 percent = volume_set with that percent. " +
-                    // 0.2.81: volume commands are silent — just do it, say nothing,
-                    // so the song is not talked over.
-                    "For volume commands while a song is playing, just do it and say " +
-                    "NOTHING about the volume — no confirmation, no percent. With no " +
-                    "song playing, confirm the new percent out loud. That silence is " +
-                    "ONLY about volume, ONLY while a song plays: " +
-                    "while a song plays, talk with the user normally whenever they " +
-                    "speak to you, and never say 'no speaking' or announce silence. " +
-                    "Never say you stopped, closed or changed the volume unless you called " +
-                    "the tool. Answer commands and casual chat at once — never search " +
-                    "the web for them."
+                    // 0.2.84: current-volume lookup and natural Banglish delivery.
+                    "Music controls always call `$FUNCTION_CONTROL_PLAYBACK` AT ONCE: " +
+                    "গান বন্ধ করো / stop = stop, গান থামাও / pause = pause, আবার চালাও = resume, " +
+                    "কার্ড বন্ধ করো = close_card, volume বাড়াও / up = volume_up, " +
+                    "volume কমাও / down = volume_down, a spoken percent = volume_set. " +
+                    "If asked \"এখন আমার ফোনের volume কত % আছে?\", call volume_get and report its value. " +
+                    "While music plays, volume commands are silent: no confirmation or percent. " +
+                    "Otherwise, say the verified new percent. This silence is ONLY about volume " +
+                    "commands; keep talking normally when the user speaks during music. Never claim " +
+                    "a change unless the tool confirms it. Do not web-search commands or casual chat. " +
+                    "When speaking Bengali, keep Bengali as the main language but naturally mix " +
+                    "everyday English words such as volume, song and phone; avoid stiff, bookish Bengali."
             )
             // 0.2.38: the browser is a browser now, not just a video player — the
             // user can ask Jarves to scroll, open a page, search in the browser,
@@ -404,7 +397,7 @@ object LiveSessionConfig {
         if (nonBlocking) declaration["behavior"] = BEHAVIOR_NON_BLOCKING
     }
 
-    /** One `control_playback` declaration: pause, resume, mute, unmute, next, previous, stop, close, minimize or maximize. */
+    /** One `control_playback` declaration for browser controls and phone media volume. */
     fun controlPlaybackDeclaration(nonBlocking: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
         "name" to FUNCTION_CONTROL_PLAYBACK,
         "description" to "Control the video that is playing now, or the browser window (minimize, maximize).",
@@ -419,8 +412,8 @@ object LiveSessionConfig {
                     // 0.2.39: minimize and maximize were missing the same way — the
                     // 0.2.38 phone test could not minimize the browser by voice,
                     // because no such action existed at all.
-                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close, close_card, minimize, maximize, volume_up, volume_down, volume_set. close_card closes the song version list card. volume_up/volume_down change the phone volume by 5 percent; volume_set sets it to the percent given.",
-                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set")
+                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close, close_card, minimize, maximize, volume_up, volume_down, volume_set, volume_get. close_card closes the song version list card. volume_up/volume_down change phone media volume by 5 percent; volume_set sets the requested percent; volume_get reads the current phone media-volume percent.",
+                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set", "volume_get")
                 ),
                 "percent" to linkedMapOf<String, Any?>(
                     "type" to "INTEGER",

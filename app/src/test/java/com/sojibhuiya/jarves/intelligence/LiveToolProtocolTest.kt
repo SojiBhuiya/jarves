@@ -11,6 +11,18 @@ import org.junit.Test
 class LiveToolProtocolTest {
 
     @Test
+    fun parseYouTubeControlCallsReadsVolumeQueryAndSetPercent() {
+        val message = """{"toolCall":{"functionCalls":[
+            {"id":"v1","name":"control_playback","args":{"action":"volume_get"}},
+            {"id":"v2","name":"control_playback","args":{"action":"volume_set","percent":70}}
+        ]}}"""
+        val calls = LiveToolProtocol.parseYouTubeControlCalls(message)
+        assertEquals(2, calls.size)
+        assertEquals(YouTubeControlCall("v1", "volume_get"), calls[0])
+        assertEquals(YouTubeControlCall("v2", "volume_set", 70), calls[1])
+    }
+
+    @Test
     fun parseBrowseCallsReadsActionAndArgs() {
         val message = """{"toolCall":{"functionCalls":[
             {"id":"b1","name":"browse","args":{"action":"scroll_down"}},

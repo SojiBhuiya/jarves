@@ -92,7 +92,7 @@ class LiveSessionConfigTest {
         // 0.2.39: minimize and maximize were missing the same way — the
         // 0.2.38 phone test could not minimize the browser by voice.
         assertEquals(
-            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set"),
+            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set", "volume_get"),
             (((control["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
         )
         // 0.2.38: the browser function — the model only calls actions the
@@ -449,7 +449,9 @@ class LiveSessionConfigTest {
         // 0.2.80: Bengali music/volume command mapping.
         assertTrue(text.contains("volume_up"))
         assertTrue(text.contains("volume_set"))
+        assertTrue(text.contains("volume_get"))
         assertTrue(text.contains("ONLY about volume"))
+        assertTrue(text.contains("naturally mix"))
         assertTrue(text.contains("end your reply with a soft little laugh"))
         assertTrue(text.contains("ask the user a question back"))
         // 0.2.77: laugh sized to the moment, judged by Jarves itself.

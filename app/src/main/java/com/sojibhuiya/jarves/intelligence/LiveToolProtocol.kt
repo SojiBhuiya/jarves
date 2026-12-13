@@ -30,7 +30,7 @@ data class YouTubePlayCall(
 /** One `control_playback` call requested by the model. */
 data class YouTubeControlCall(
     val callId: String,
-    /** pause, resume, next, previous, stop, close_card, volume_up, volume_down or volume_set. */
+    /** pause/resume, browser controls, volume_up/down/set, or volume_get. */
     val action: String,
     /** 0.2.79: for volume_set, the requested volume percent; -1 when not given. */
     val percent: Int = -1
