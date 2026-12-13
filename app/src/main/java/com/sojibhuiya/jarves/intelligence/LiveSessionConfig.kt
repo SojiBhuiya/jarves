@@ -261,11 +261,22 @@ object LiveSessionConfig {
             appendLine(
                 MARK_VIDEO_RULE + " when the user asks to play or hear a song, drama, movie or " +
                     "story, call `$FUNCTION_SEARCH_VIDEOS` AT ONCE — never ask which one first, " +
-                    "never chat about it first. Only AFTER the results, ask which version — " +
-                    "never play the first result by itself. When they pick one, call " +
+                    "never chat about it first. If the result says the official version is " +
+                    "playing, it already is — just say so. Only when the result lists " +
+                    "versions, ask which one; when they pick one, call " +
                     "`$FUNCTION_PLAY_VIDEO` AT ONCE with its videoId — never ask 'is this " +
-                    "the one?' again. For pause, resume, mute, unmute, next, previous, stop, close, " +
-                    "minimize or maximize, call `$FUNCTION_CONTROL_PLAYBACK`."
+                    "the one?' again. " +
+                    // 0.2.80: phone test — "গানটি বন্ধ করো" was misheard and volume
+                    // commands never reached the tool. Bengali command mapping,
+                    // spelled out, and never claim done without the tool call.
+                    "Music and volume commands, in Bengali or English, always call " +
+                    "`$FUNCTION_CONTROL_PLAYBACK` AT ONCE: গান বন্ধ করো / stop the song = stop, " +
+                    "গান থামাও / pause = pause, আবার চালাও = resume, কার্ড বন্ধ করো = close_card, " +
+                    "volume বাড়াও / volume up = volume_up, volume কমাও / volume down = volume_down, " +
+                    "and a percent like পঞ্চান্ন করো or 70 percent = volume_set with that percent. " +
+                    "Never say you stopped, closed or changed the volume unless you called " +
+                    "the tool. Answer commands and casual chat at once — never search " +
+                    "the web for them."
             )
             // 0.2.38: the browser is a browser now, not just a video player — the
             // user can ask Jarves to scroll, open a page, search in the browser,

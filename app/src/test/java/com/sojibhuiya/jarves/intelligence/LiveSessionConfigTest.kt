@@ -438,6 +438,9 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("pitch rise and fall"))
         assertTrue(text.contains("laugh while talking"))
         assertTrue(text.contains("thinking sound"))
+        // 0.2.80: Bengali music/volume command mapping.
+        assertTrue(text.contains("volume_up"))
+        assertTrue(text.contains("volume_set"))
         assertTrue(text.contains("end your reply with a soft little laugh"))
         assertTrue(text.contains("ask the user a question back"))
         // 0.2.77: laugh sized to the moment, judged by Jarves itself.
