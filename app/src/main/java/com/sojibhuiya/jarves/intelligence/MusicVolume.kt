@@ -86,6 +86,46 @@ object MusicVolumeReport {
         if (songPlaying) parts += "song playing"
         return parts.joinToString(" · ")
     }
+
+    /**
+     * 0.2.87: the second line — the phone state that decides whether Android
+     * will accept a volume write at all.
+     *
+     * AudioService (Android 14) silently RETURNS from setStreamVolume /
+     * adjustStreamVolume when the device is fixed-volume, when the app-op
+     * `android:audio_media_volume` is not allowed, or when DND's policy mutes
+     * media (`volumeAdjustmentAllowedByDnd`). None of those throw, and the
+     * read-back keeps reporting the old index — exactly the 0.2.86 phone test.
+     * These four facts tell us which one it is on the next run, and the
+     * mechanism name on the first line proves whether it was even reached.
+     */
+    fun formatEnvironment(
+        fixedVolume: Boolean?,
+        interruptionFilter: Int,
+        activePlayers: Int?,
+        mediaPlayerActive: Boolean?,
+        audioMode: Int?,
+        appOpMode: String? = null
+    ): String {
+        val parts = mutableListOf<String>()
+        parts += "fixed:" + when (fixedVolume) {
+            true -> "YES"
+            false -> "no"
+            null -> "?"
+        }
+        parts += "zen:" + when (interruptionFilter) {
+            1 -> "all"
+            2 -> "priority"
+            3 -> "none"
+            4 -> "alarms"
+            else -> "?"
+        }
+        if (activePlayers != null) parts += "players:$activePlayers"
+        if (mediaPlayerActive != null) parts += "media:" + if (mediaPlayerActive) "yes" else "no"
+        if (audioMode != null) parts += "mode:$audioMode"
+        if (!appOpMode.isNullOrBlank()) parts += "op:$appOpMode"
+        return "env " + parts.joinToString(" ")
+    }
 }
 
 /**

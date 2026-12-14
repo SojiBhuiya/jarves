@@ -403,7 +403,7 @@ fun JarvesHomeScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
-                maxLines = 3,
+                maxLines = 4,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 14.dp, end = 14.dp, top = 8.dp)
