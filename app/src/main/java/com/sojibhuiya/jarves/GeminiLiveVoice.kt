@@ -2262,8 +2262,17 @@ internal class GeminiLiveVoice(
                                 OUTPUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
                             )
                             track = AudioTrack.Builder()
+                                // 0.2.92: USAGE_MEDIA, not USAGE_ASSISTANT.
+                                // The 0.2.91 phone test: the media volume was
+                                // at 100% and Jarves' replies were still faint.
+                                // USAGE_ASSISTANT lets a ROM route this app's
+                                // voice to its own volume group, attenuation or
+                                // per-app table that neither the volume keys nor
+                                // Jarves' own volume commands touch. USAGE_MEDIA
+                                // is the stream the user controls — media at
+                                // 100% then means Jarves at 100%.
                                 .setAudioAttributes(AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
                                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                                 .setAudioFormat(AudioFormat.Builder()
                                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -2276,6 +2285,10 @@ internal class GeminiLiveVoice(
                                 // only smooths the gaps between bursts.
                                 .setBufferSizeInBytes(maxOf(minBuffer * 2, OUTPUT_RATE * 2))
                                 .setTransferMode(AudioTrack.MODE_STREAM).build()
+                            // 0.2.92: full gain on the track as well — the
+                            // phone's media volume is the only volume that
+                            // should attenuate Jarves' voice.
+                            runCatching { track.setVolume(1f) }
                             player = track
                             track.play()
                         }

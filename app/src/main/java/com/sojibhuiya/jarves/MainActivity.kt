@@ -996,12 +996,30 @@ private fun AgiApp() {
                             // fall back to the platform step if the ROM ignored
                             // us, and show the real before → after trail on
                             // Home so the phone test is decisive either way.
-                            "volume_up" -> showVolumeAttempt(applyMusicVolume(context, "volume_up"))
-                            "volume_down" -> showVolumeAttempt(applyMusicVolume(context, "volume_down"))
+                            "volume_up" -> showVolumeAttempt(
+                                applyMusicVolume(
+                                    context,
+                                    "volume_up",
+                                    wakeListening = wakeState == WakeWordState.LISTENING
+                                )
+                            )
+                            "volume_down" -> showVolumeAttempt(
+                                applyMusicVolume(
+                                    context,
+                                    "volume_down",
+                                    wakeListening = wakeState == WakeWordState.LISTENING
+                                )
+                            )
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                             else -> if (action.startsWith("volume_set:")) {
-                                showVolumeAttempt(applyMusicVolume(context, action))
+                                showVolumeAttempt(
+                                    applyMusicVolume(
+                                        context,
+                                        action,
+                                        wakeListening = wakeState == WakeWordState.LISTENING
+                                    )
+                                )
                             }
                         }
                     }
@@ -1548,7 +1566,13 @@ private fun AgiApp() {
                             // can only differ in conditions, never in code —
                             // and both trails carry the same diagnostics.
                             onVolumeTest = {
-                                showVolumeAttempt(applyMusicVolume(context, "volume_up"))
+                                showVolumeAttempt(
+                                    applyMusicVolume(
+                                        context,
+                                        "volume_up",
+                                        wakeListening = wakeState == WakeWordState.LISTENING
+                                    )
+                                )
                             },
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
@@ -2425,7 +2449,8 @@ internal data class VolumeAttempt(
 @Suppress("DEPRECATION") // adjustStreamVolume()/noteOpNoThrow(): still the app API.
 internal fun applyMusicVolume(
     context: Context,
-    action: String
+    action: String,
+    wakeListening: Boolean? = null
 ): VolumeAttempt {
     val permitted = hasVolumePermission(context)
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -2466,6 +2491,11 @@ internal fun applyMusicVolume(
     val mediaAtWrite = runCatching { audio.isMusicActive }.getOrNull()
     val importance = myProcessImportance()
     val noteVerdict = appOpNoteVerdict(context, "android:audio_media_volume")
+    // 0.2.92: the mute state at write time. Jarves' own beep mute used to mute
+    // STREAM_MUSIC (removed in 0.2.92), and a ROM that implements mute as
+    // "remember the index, set it aside, restore it later" is a second writer
+    // of the very stream this command changes.
+    val mutedAtWrite = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrNull()
 
     val trace = mutableListOf<Int>()
     if (target == beforeIndex) {
@@ -2516,6 +2546,20 @@ internal fun applyMusicVolume(
             }
         )
         append(" imp:").append(importance ?: "?")
+        append(" mute:").append(
+            when (mutedAtWrite) {
+                true -> "YES"
+                false -> "no"
+                null -> "?"
+            }
+        )
+        append(" wake:").append(
+            when (wakeListening) {
+                true -> "on"
+                false -> "off"
+                null -> "?"
+            }
+        )
         append(" note:").append(noteVerdict ?: "?")
         append(" trace:").append(trace.joinToString(","))
     }
@@ -2676,7 +2720,7 @@ private fun outputDeviceKind(audio: AudioManager?): String? = runCatching {
  * is undone by another writer, looks different from a refused one only if the
  * index is watched afterwards.
  */
-private val VOLUME_TRACE_STEPS_MILLIS = longArrayOf(60L, 160L, 320L)
+private val VOLUME_TRACE_STEPS_MILLIS = longArrayOf(60L, 160L, 320L, 800L)
 
 /** 0.2.91: pause before the one identical repeat of the same write. */
 private const val VOLUME_REPEAT_DELAY_MILLIS = 40L
