@@ -117,6 +117,14 @@ class YouTubeBrowserController {
      * polls; it runs for the life of the page (the WebView is destroyed when
      * the browser closes), so mid-video ads are handled too.
      */
+    /**
+     * 0.2.79: audio ducking — while Jarves or the user is talking, the
+     * music drops to a low volume so nobody has to shout over it; when the
+     * talk ends, the previous volume comes back.
+     */
+    fun setDucked(ducked: Boolean) =
+        runScript(if (ducked) BROWSER_DUCK_SCRIPT else BROWSER_UNDUCK_SCRIPT)
+
     internal fun startAdHandling() = runScript(BROWSER_AD_LOOP_SCRIPT)
 
     private fun runScript(script: String) {
@@ -172,14 +180,23 @@ internal const val BROWSER_RESTORE_QUALITY_SCRIPT =
     "var p=document.getElementById('movie_player');if(p&&p.setPlaybackQuality){p.setPlaybackQuality('default');}"
 internal const val BROWSER_LIST_LINKS_SCRIPT =
     "var els=[];var all=document.querySelectorAll('a,button');for(var i=0;i<all.length&&els.length<30;i++){var e=all[i];var t=(e.innerText||'').trim();if(!t)continue;var r=e.getBoundingClientRect();if(r.width<2||r.height<2)continue;els.push(e);}window.__jarvesLinks=els;JSON.stringify(els.map(function(e,i){return {i:i,t:(e.innerText||'').trim().slice(0,60),tag:e.tagName.toLowerCase()};}))"
+// 0.2.79: ducking scripts — remember the volume, drop to 15, restore.
+internal const val BROWSER_DUCK_SCRIPT =
+    "var p=document.getElementById('movie_player');if(p&&p.getVolume&&p.setVolume&&window.__jarvesPrevVol===undefined){window.__jarvesPrevVol=p.getVolume();p.setVolume(15);}"
+internal const val BROWSER_UNDUCK_SCRIPT =
+    "var p=document.getElementById('movie_player');if(p&&p.setVolume&&window.__jarvesPrevVol!==undefined){p.setVolume(window.__jarvesPrevVol);window.__jarvesPrevVol=undefined;}"
 internal const val BROWSER_AD_LOOP_SCRIPT =
     "setInterval(function(){var v=document.querySelector('video');if(v){" +
+        // 0.2.79: never loop the same song.
+        "v.loop=false;" +
         "var p=document.getElementById('movie_player');" +
         "var s=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');" +
         "if(s){s.click();}" +
         "var ad=p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting'));" +
+        // 0.2.79: an unskippable ad is seeked to its end at once.
+        "if(ad&&isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.2){try{v.currentTime=v.duration-0.1;}catch(e){}}" +
         // 0.2.39: mute and unmute through the player API, so the player's
         // mute icon stays in sync; the raw element is only the fallback.
         "if(ad){if(p&&p.isMuted&&p.mute){if(!p.isMuted()){p.mute();}}else if(!v.muted){v.muted=true;}}" +
-        "else if(!window.__jarvesMuted){if(p&&p.isMuted&&p.unMute){if(p.isMuted()){var u=document.querySelector('.ytp-unmute');if(u){u.click();}else{p.unMute();}}}else if(v.muted){v.muted=false;}if(!window.__jarvesPaused){if(p&&p.playVideo){var st=-1;try{st=p.getPlayerState();}catch(e){}if(st!==1&&st!==3){p.playVideo();}}else{var r=v.play();if(r&&r.catch){r.catch(function(){});}}}}" +
+        "else if(!window.__jarvesMuted){if(p&&p.isMuted&&p.unMute){if(p.isMuted()){var u=document.querySelector('.ytp-unmute');if(u){u.click();}else{p.unMute();}}}else if(v.muted){v.muted=false;}if(!window.__jarvesPaused){if(p&&p.playVideo){var st=-1;try{st=p.getPlayerState();}catch(e){}if(st!==1&&st!==3&&st!==0){p.playVideo();}}else{var r=v.play();if(r&&r.catch){r.catch(function(){});}}}}" +
         "}},1000);"

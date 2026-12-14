@@ -12,6 +12,8 @@ import org.junit.Test
  * Sulafat) can be picked, persist, and reach both Live sessions.
  * 0.2.59: the default is now Sulafat — the first soft voice he tries (he picked
  * Sulafat first); Aoede stays pickable in Settings.
+ * 0.2.69: the default is now Leda — youthful and bright, like the Maya voice
+ * Sojeeb heard and liked; Zephyr and Laomedeia join as bright alternatives.
  */
 class LiveVoiceTest {
 
@@ -27,31 +29,31 @@ class LiveVoiceTest {
     }
 
     @Test
-    fun `default voice is Sulafat everywhere`() {
-        assertEquals(LiveVoice.SULAFAT, LiveVoice.DEFAULT)
-        assertEquals("Sulafat", LiveVoice.DEFAULT.voiceName)
+    fun `default voice is Leda everywhere`() {
+        assertEquals(LiveVoice.LEDA, LiveVoice.DEFAULT)
+        assertEquals("Leda", LiveVoice.DEFAULT.voiceName)
         // The old single-source constants must not drift from the default.
-        assertEquals("Sulafat", LiveModels.VOICE_NAME)
-        assertEquals("Sulafat", GeminiLiveVoice.VOICE_NAME)
+        assertEquals("Leda", LiveModels.VOICE_NAME)
+        assertEquals("Leda", GeminiLiveVoice.VOICE_NAME)
         assertEquals(LiveModels.VOICE_NAME, LiveVoice.DEFAULT.voiceName)
     }
 
     @Test
-    fun `four voices offered and each has its own name`() {
-        assertEquals(4, LiveVoice.entries.size)
+    fun `seven voices offered and each has its own name`() {
+        assertEquals(7, LiveVoice.entries.size)
         assertEquals(
-            listOf("Aoede", "Achernar", "Vindemiatrix", "Sulafat"),
+            listOf("Aoede", "Achernar", "Vindemiatrix", "Sulafat", "Leda", "Zephyr", "Laomedeia"),
             LiveVoice.entries.map { it.voiceName }
         )
     }
 
     @Test
-    fun `unknown or blank stored voice falls back to Sulafat`() {
-        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored(null))
-        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored(""))
-        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored("   "))
-        assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored("NotARealVoice"))
-        assertEquals(LiveVoice.SULAFAT, LiveVoiceSettings().current())
+    fun `unknown or blank stored voice falls back to Leda`() {
+        assertEquals(LiveVoice.LEDA, LiveVoice.fromStored(null))
+        assertEquals(LiveVoice.LEDA, LiveVoice.fromStored(""))
+        assertEquals(LiveVoice.LEDA, LiveVoice.fromStored("   "))
+        assertEquals(LiveVoice.LEDA, LiveVoice.fromStored("NotARealVoice"))
+        assertEquals(LiveVoice.LEDA, LiveVoiceSettings().current())
     }
 
     @Test
@@ -60,13 +62,16 @@ class LiveVoiceTest {
         assertEquals(LiveVoice.VINDEMIATRIX, LiveVoice.fromStored("Vindemiatrix"))
         assertEquals(LiveVoice.SULAFAT, LiveVoice.fromStored("sulafat"))
         assertEquals(LiveVoice.AOEDE, LiveVoice.fromStored("aoede"))
+        assertEquals(LiveVoice.LEDA, LiveVoice.fromStored("Leda"))
+        assertEquals(LiveVoice.ZEPHYR, LiveVoice.fromStored("zephyr"))
+        assertEquals(LiveVoice.LAOMEDEIA, LiveVoice.fromStored("Laomedeia"))
     }
 
     @Test
     fun `choice persists and survives a new settings instance`() {
         val store = InMemoryLiveVoiceStore()
         val settings = LiveVoiceSettings(store)
-        assertEquals(LiveVoice.SULAFAT, settings.current())
+        assertEquals(LiveVoice.LEDA, settings.current())
         settings.save(LiveVoice.AOEDE)
         assertEquals(LiveVoice.AOEDE, settings.current())
         assertEquals(LiveVoice.AOEDE, LiveVoiceSettings(store).current())
@@ -103,5 +108,6 @@ class LiveVoiceTest {
         assertTrue(LiveVoice.ACHERNAR.detail.contains("নরম"))
         assertTrue(LiveVoice.VINDEMIATRIX.detail.contains("কোমল"))
         assertTrue(LiveVoice.SULAFAT.detail.contains("মিষ্টি"))
+        assertTrue(LiveVoice.LEDA.detail.contains("তরুণ"))
     }
 }

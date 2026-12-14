@@ -381,12 +381,12 @@ class UpdateLogicTest {
         }
         assertTrue(
             UpdateUiState.UpToDate(AppVersion("0.2.7", 9), "0.2.7")
-                .statusText("0.2.7").contains("নতুন ভার্সন নেই")
+                .statusText("0.2.7").contains("you're up to date")
         )
         assertTrue(UpdateUiState.Downloading(release(), 0.42f).statusText("0.2.6").contains("42%"))
         assertTrue(
             UpdateUiState.Available(AppVersion("0.2.6", 8), release())
-                .statusText("0.2.6").contains("0.2.6 → নতুন ভার্সন: 0.2.7")
+                .statusText("0.2.6").contains("new version: 0.2.7")
         )
     }
 

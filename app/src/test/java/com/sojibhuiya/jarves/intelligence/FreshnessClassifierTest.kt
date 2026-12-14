@@ -90,6 +90,20 @@ class FreshnessClassifierTest {
     }
 
     @Test
+    fun casualChatIsNotCurrentInfo() {
+        // 0.2.73: phone screenshot 2026-12-13 — casual chat drew a false
+        // "could not verify against live sources" apology.
+        assertEquals(Kind.STABLE, FreshnessClassifier.classify("কি বিষয়ে আড্ডা দিতে চাও?").kind)
+        assertEquals(Kind.STABLE, FreshnessClassifier.classify("আজ আড্ডা দিবো").kind)
+        assertEquals(Kind.STABLE, FreshnessClassifier.classify("এখন গল্প বলো").kind)
+        assertEquals(Kind.STABLE, FreshnessClassifier.classify("I know this song").kind)
+        assertEquals(Kind.STABLE, FreshnessClassifier.classify("Tell me a separate story").kind)
+        // Topic words still trigger even with the weak words gone.
+        assertEquals(Kind.CURRENT_INFO, FreshnessClassifier.classify("আজ আবহাওয়া কেমন?").kind)
+        assertEquals(Kind.CURRENT_INFO, FreshnessClassifier.classify("ডলারের দাম কত?").kind)
+    }
+
+    @Test
     fun scenario6_ajkeKiBarIsATimeQuestion() {
         assertEquals(Kind.TIME, FreshnessClassifier.classify("বলতো আজকে কি বার?").kind)
         assertEquals(Kind.TIME, FreshnessClassifier.classify("আজকে কী বার?").kind)

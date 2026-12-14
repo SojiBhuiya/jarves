@@ -97,4 +97,5 @@ internal interface LiveMicrophone {
     fun start()
     fun read(buffer: ByteArray): Int
     fun stopAndRelease()
+
 }

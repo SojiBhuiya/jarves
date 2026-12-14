@@ -231,6 +231,23 @@ class HomeStateTest {
         )
     }
 
+    // ---- 0.2.66: explicit Live connection indicator -----------------------
+    @Test
+    fun `live indicator says LIVE only after connection is ready`() {
+        assertEquals(LiveIndicatorState.LIVE, liveIndicatorState(connected = true, connecting = false))
+        assertEquals(LiveIndicatorState.LIVE, liveIndicatorState(connected = true, connecting = true))
+    }
+
+    @Test
+    fun `live indicator says CONNECTING while setup is in progress`() {
+        assertEquals(LiveIndicatorState.CONNECTING, liveIndicatorState(connected = false, connecting = true))
+    }
+
+    @Test
+    fun `live indicator says OFFLINE when no live session exists`() {
+        assertEquals(LiveIndicatorState.OFFLINE, liveIndicatorState(connected = false, connecting = false))
+    }
+
     // ---- 0.2.49: the 3D avatar voice state ---------------------------------
 
     @Test
@@ -676,10 +693,12 @@ class HomeStateTest {
     }
 
     @Test
-    fun `face nod gesture dips the face down`() {
+    fun `face nod gesture keeps the portrait locked and only boosts hair flow`() {
         val idle = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = null, gestureProgress = 0f)
         val nod = faceImageFrame(tSec = 0f, talkLevel = 0f, gesture = "nod", gestureProgress = 0.5f)
-        assertTrue(nod.driftY > idle.driftY)
+        assertEquals(idle.driftY, nod.driftY, 0.0001f)
+        assertEquals(0f, nod.driftY, 0.0001f)
+        assertTrue(nod.hairBoost > idle.hairBoost)
     }
 
     @Test
@@ -710,9 +729,8 @@ class HomeStateTest {
 
     @Test
     fun `face scarf sways gently and the hair moves more than the scarf`() {
-        // 0.2.56: the chest scarf (v 0.55–0.92) sways like cloth in a light
-        // breeze — a slow sideways drift, never more than 0.004 of the
-        // width, and no vertical ripple at all. The hair moves further.
+        // 0.2.61: the chest scarf (v 0.55–0.92) sways gently in both axes,
+        // like cloth in a light breeze. Hair movement remains more pronounced.
         val dw = 740f
         val dh = 705f
         val size = (FaceFigure.HAIR_MESH_W + 1) * (FaceFigure.HAIR_MESH_H + 1) * 2
@@ -730,12 +748,13 @@ class HomeStateTest {
             val hairShift = kotlin.math.abs(verts[hairIdx] - 2f / 16f * dw)
             scarfMaxShift = maxOf(scarfMaxShift, scarfShift)
             hairMaxShift = maxOf(hairMaxShift, hairShift)
-            // No vertical ripple on the scarf: its y never moves.
-            assertEquals(18f / 24f * dh, verts[scarfIdx + 1], 0.001f)
+            // The scarf has a very small, separate vertical breeze motion.
+            val scarfVerticalShift = kotlin.math.abs(verts[scarfIdx + 1] - 18f / 24f * dh)
+            assertTrue(scarfVerticalShift <= 0.003f * dh)
             if (step == 0) scarfFirstX = verts[scarfIdx]
             if (step == 8) scarfLaterX = verts[scarfIdx]
         }
-        assertTrue(scarfMaxShift <= 0.0045f * dw)
+        assertTrue(scarfMaxShift <= 0.009f * dw)
         assertTrue(scarfFirstX != scarfLaterX) // it does sway
         assertTrue(hairMaxShift > scarfMaxShift)
     }

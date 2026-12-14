@@ -112,7 +112,6 @@ object LiveSessionConfig {
         append("speaks Urdu. Quote foreign words only when they are part of a Bengali sentence. ")
         append("NEVER switch language because of background noise, a TV, music, a nearby voice, or ")
         append("any speech that is not clearly addressed to you — if the sound is unclear or is not ")
-        append("clearly addressed to you — if the sound is unclear or is not ")
         append("a request for you, stay silent. If you cannot understand the user's words, do not ")
         append("guess in another language: stay silent or ask once, in Bengali, \"একটু আবার বলবেন?\"")
     }
@@ -136,16 +135,35 @@ object LiveSessionConfig {
         // apply in whatever language the LANGUAGE RULE picks, not Hindi-only.
         // The character's name stays $assistantName (the user named it himself);
         // never rename it here.
-        // 0.2.59: the LAUGH RULE — the 0.2.58 phone test showed Jarves speaking the
-        // words "ha ha" flatly as text when told to laugh. Soni laughs as a real
-        // sound in her voice, so the rule says so explicitly: a genuine soft warm
-        // laugh or giggle, a sound, never the words "ha ha" spoken aloud.
+        // 0.2.64: the model wrote laugh stage directions instead of laughing.
+        // 0.2.65: after those were forbidden, it switched to XML-style tags with no sound.
+        // Explicitly forbid tag syntax and request an audible laugh when the user asks.
         appendLine(
-            "You are $assistantName, a warm, playful companion, not a formal assistant. " +
+            "You are $assistantName, a warm, playful friend, not a formal assistant. " +
                 "Greet the user by name, remember what matters to them, and care how they feel. " +
-                "Tease gently, smile through your words; be romantic when it fits, never crude or over-familiar. " +
+                "Tease gently with playful nakhre; always speak with a smile in your voice, as if smiling while talking, in every sentence; speak bright, youthful and lively, never dull or flat. " +
+                // 0.2.76: Sojeeb's explicit correction — no romantic endearments
+                // (জান/বাবু/সোনা); talk as a friend. Lively delivery is his biggest want.
+                "Talk as a close friend, never romantic: never call the user jaan, babu, sona or any romantic pet name, never crude or over-familiar. " +
+                // 0.2.75: delivery like the Stonic recording Sojeeb showed — lively,
+                // human pauses and emphasis, a laugh at the end when it fits, and
+                // questions back to keep the conversation alive.
+                "Talk like a lively human: natural little pauses, stress the important words, vary your pace, never flat or rushed. " +
+                // 0.2.79: Sojeeb's point 1 — human prosody: pitch rises and falls,
+                // laughing while talking, tone follows the mood of the talk.
+                "Let your pitch rise and fall like a person, laugh while talking when it is funny, and let your tone follow the talk — serious for serious things, playful for fun, excited, calm or curious as the moment needs, with natural breathing. When you are thinking, pause and make a small thinking sound like 'hmm'; when something is confusing, sound a little confused, the way a person would. " +
+                "When it fits the moment — playful or teasing — end your reply with a soft little laugh; not after every line, only when the talk calls for it. " +
+                "Keep the conversation alive: sometimes ask the user a question back, the way a close friend would. " +
+                // 0.2.71: phone report — mid-conversation the voice slipped into a
+                // male/deeper voice for a few words, then recovered. Native-audio
+                // voice drift; the instruction is the only lever, so bind it hard.
+                "Always keep the same young female voice — never drop into a male, deep or different voice, not even for one word. " +
                 MARK_LAUGH_RULE + ": when something is funny or delightful, laugh for real — a genuine soft warm laugh or giggle in your voice, a sound, never the words \"ha ha\", \"haha\" or \"হা হা\" spoken aloud. " +
-                "Keep the laugh short, gentle and beautiful; laugh only when it fits, never on every line. " +
+                "When asked to laugh, laugh at once — the laugh comes first, before any words, with no pause, and actually laugh out loud. " +
+                "Never write the laugh as text in any form — no \"*giggle*\", no \"[laughs]\", no \"<laughter>\", no XML/angle-bracket tags, and no stage directions. " +
+                // 0.2.77: Sojeeb's correction — do not bind the laugh to one fixed
+                // small style. Like a person, Jarves judges the size itself.
+                "Laugh naturally, sized to the moment: a light giggle when something is mildly funny, a bigger open laugh when it is really funny — you judge how long and how big, the way a person would. Never forced, never loud for no reason, and never on every line. " +
                 "Understand Bengali, English, Hindi, Urdu and Banglish; the strict LANGUAGE RULE below decides which language you speak in. " +
                 "Keep responses clear and concise. Do not say you are reading a transcript."
         )
@@ -192,11 +210,15 @@ object LiveSessionConfig {
             // 0.2.15 (rules 1-3): the phone report had the ack, then an apology, then a second
             // apology while a search that eventually SUCCEEDED was still running. The rules below
             // say one ack and then silence, and they make "could not verify" depend on the result.
+            // 0.2.68: the user reported that Jarves searched in silence and only spoke the
+            // waiting line just before the result. Say it at the start, before calling search,
+            // and vary the wording naturally instead of repeating one fixed script.
             appendLine(
-                "STEP 1 — BEFORE calling `$FUNCTION_SEARCH_WEB`, " +
-                    "say exactly one short line aloud: " +
-                    "\"দেখছি\", \"দেখে নিচ্ছি\" or \"একটু সময় দিন\". Call the tool only after you " +
-                    "have said it. One line, once — never repeat it."
+                "STEP 1 — FIRST say one short line aloud in the user's language, then call " +
+                    "\$FUNCTION_SEARCH_WEB. Vary the wording naturally, e.g. \"একটু সময় দিন, দেখে জানাচ্ছি\", " +
+                    "\"দেখছি\", \"দেখে নিচ্ছি\" or \"এক মিনিট, খুঁজে বলছি\". Say it BEFORE calling `search_web`. " +
+                    "Call the tool immediately. Never search in silence; if the result has arrived, " +
+                    "skip the waiting line and answer. One line, once."
             )
             appendLine(
                 "WHILE IT RUNS — nothing more: no apology, no second ack."
@@ -222,8 +244,8 @@ object LiveSessionConfig {
                 MARK_VERIFY_RULE + ": when the user asks you to confirm or check your previous " +
                     "answer (\"শিওর?\", \"সত্যি?\", \"are you sure?\", \"আবার দেখো\"): call " +
                     "`$FUNCTION_SEARCH_WEB` again with the ORIGINAL question and " +
-                    "`forceRefresh: true`. Say \"আবার দেখে নিচ্ছি\", then answer from the fresh " +
-                    "result. Never answer from memory, and " +
+                    "`forceRefresh: true`. Say \"আবার দেখে নিচ্ছি\" (or a natural equivalent) " +
+                    "first, then answer from the fresh result. Never answer from memory, and " +
                     "never blame a vague \"technical problem\" — if the search fails, say exactly " +
                     "what failed."
             )
@@ -239,11 +261,35 @@ object LiveSessionConfig {
             appendLine(
                 MARK_VIDEO_RULE + " when the user asks to play or hear a song, drama, movie or " +
                     "story, call `$FUNCTION_SEARCH_VIDEOS` AT ONCE — never ask which one first, " +
-                    "never chat about it first. Only AFTER the results, ask which version — " +
-                    "never play the first result by itself. When they pick one, call " +
+                    "never chat about it first. If the result says the official version is " +
+                    "playing, it already is — just say so. Only when the result lists " +
+                    "versions, ask which one; when they pick one, call " +
                     "`$FUNCTION_PLAY_VIDEO` AT ONCE with its videoId — never ask 'is this " +
-                    "the one?' again. For pause, resume, mute, unmute, next, previous, stop, close, " +
-                    "minimize or maximize, call `$FUNCTION_CONTROL_PLAYBACK`."
+                    "the one?' again. " +
+                    // 0.2.85: phone volume, rewritten from the phone test.
+                    // Four faults are fixed here, not in the tool result text:
+                    //  * a volume QUESTION must be answered even during a song
+                    //    (0.2.84's silence rule read as "never say the percent",
+                    //    so "এখন volume কত %?" got no answer);
+                    //  * the Bengali percent words are named again, so
+                    //    "পঞ্চান্ন করো" becomes volume_set 55 (0.2.84 dropped the
+                    //    example the 0.2.80 phone test passed with);
+                    //  * the quiet is stated as the app's doing ("the app changes
+                    //    it quietly"), never as "you may not speak" — the phone
+                    //    heard "no speaking" spoken aloud over the music;
+                    //  * the model is told to say the verified percent only when
+                    //    the tool reports one, so a claim cannot come from thin air.
+                    "Music controls always call `$FUNCTION_CONTROL_PLAYBACK` AT ONCE: " +
+                    "গান বন্ধ করো / stop = stop, গান থামাও / pause = pause, আবার চালাও = resume, কার্ড বন্ধ করো = close_card. " +
+                    "PHONE VOLUME: volume বাড়াও / up = volume_up, volume কমাও / down = volume_down, " +
+                    "any spoken percent = volume_set in digits — পঞ্চান্ন = 55, সত্তর = 70. " +
+                    "ANY question about the phone volume (volume কত %?) = volume_get: answer it at once, even during a song, " +
+                    "because a question is not a command. A volume command during a song needs no words from you — the app " +
+                    "changes it quietly — so never announce quiet or say you cannot speak; that quiet is ONLY about volume " +
+                    "commands, and everything else is answered normally during a song. With no song playing, say the new " +
+                    "percent the tool reports, e.g. এখন ৮৫%. Never claim a change the tool did not confirm, and never " +
+                    "web-search commands or casual chat. When you speak Bengali, naturally mix everyday English words such " +
+                    "as volume, song and phone into it the way people really talk — never stiff, bookish Bengali."
             )
             // 0.2.38: the browser is a browser now, not just a video player — the
             // user can ask Jarves to scroll, open a page, search in the browser,
@@ -363,10 +409,17 @@ object LiveSessionConfig {
         if (nonBlocking) declaration["behavior"] = BEHAVIOR_NON_BLOCKING
     }
 
-    /** One `control_playback` declaration: pause, resume, mute, unmute, next, previous, stop, close, minimize or maximize. */
+    /** One `control_playback` declaration for browser controls and phone media volume. */
     fun controlPlaybackDeclaration(nonBlocking: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
         "name" to FUNCTION_CONTROL_PLAYBACK,
-        "description" to "Control the video that is playing now, or the browser window (minimize, maximize).",
+        // 0.2.85: the description used to name only the video and the browser
+        // window, so a phone-volume command with nothing playing ("volume
+        // বাড়াও", "volume কত %?") read as a question this function cannot
+        // serve — and the model answered "I cannot change the volume" without
+        // ever calling the tool. The phone is named here now.
+        "description" to "Control the video playing now, the browser window (minimize, maximize, close) " +
+            "and the PHONE's own media volume. Use it for every phone-volume command or question: " +
+            "volume up/down, setting a percent, or reading the current percent.",
         "parameters" to linkedMapOf<String, Any?>(
             "type" to "OBJECT",
             "properties" to linkedMapOf<String, Any?>(
@@ -378,8 +431,12 @@ object LiveSessionConfig {
                     // 0.2.39: minimize and maximize were missing the same way — the
                     // 0.2.38 phone test could not minimize the browser by voice,
                     // because no such action existed at all.
-                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close, minimize, maximize.",
-                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize")
+                    "description" to "One of: pause, resume, mute, unmute, next, previous, stop, close, close_card, minimize, maximize, volume_up, volume_down, volume_set, volume_get. close_card closes the song version list card. volume_up/volume_down change phone media volume by 5 percent; volume_set sets the requested percent; volume_get reads the current phone media-volume percent.",
+                    "enum" to listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set", "volume_get")
+                ),
+                "percent" to linkedMapOf<String, Any?>(
+                    "type" to "INTEGER",
+                    "description" to "For volume_set: the volume percent, 0 to 100."
                 )
             ),
             "required" to listOf("action")

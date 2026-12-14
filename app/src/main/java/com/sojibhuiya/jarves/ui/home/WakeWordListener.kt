@@ -244,7 +244,14 @@ class WakeWordListener(
      */
     private fun muteBeepStreams() {
         if (!beepMute.mute()) return
-        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        // 0.2.92: STREAM_MUSIC is deliberately NOT muted any more.
+        // Jarves speaks on the music stream (USAGE_MEDIA since 0.2.92), so
+        // muting it silenced Jarves himself — the 0.2.91 phone test heard
+        // "phone volume 100% but Jarves is very quiet" — and on a ROM that
+        // implements mute by remembering and restoring an index, this pair is
+        // a second writer of the very stream the volume command tries to
+        // change. The recogniser's beep plays on the system/notification
+        // stream, which is what is muted here.
         audioManager?.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
         audioManager?.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
         // 0.2.55: record whether each mute actually took effect — the
@@ -252,7 +259,7 @@ class WakeWordListener(
         // nothing logged it, so the failure was invisible. Shown in
         // Diagnostics (Settings → Advanced) via beepMuteStatus().
         lastMuteCheck = audioManager?.let { am ->
-            "MUSIC=${am.isStreamMute(AudioManager.STREAM_MUSIC)} " +
+            "MUSIC(dial only)=${am.isStreamMute(AudioManager.STREAM_MUSIC)} " +
                 "SYSTEM=${am.isStreamMute(AudioManager.STREAM_SYSTEM)} " +
                 "NOTIF=${am.isStreamMute(AudioManager.STREAM_NOTIFICATION)}"
         } ?: "(no AudioManager)"
@@ -270,7 +277,7 @@ class WakeWordListener(
 
     private fun restoreBeepStreams() {
         if (!beepMute.unmute()) return
-        audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        // 0.2.92: nothing to restore on STREAM_MUSIC — it is never muted here.
         audioManager?.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
         audioManager?.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
     }
