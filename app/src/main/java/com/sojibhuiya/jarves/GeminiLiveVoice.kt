@@ -15,6 +15,7 @@ import com.sojibhuiya.jarves.intelligence.LiveScheduler
 import com.sojibhuiya.jarves.intelligence.LiveSocketFlight
 import com.sojibhuiya.jarves.intelligence.LiveTask
 import com.sojibhuiya.jarves.intelligence.MicCallbackGaps
+import com.sojibhuiya.jarves.intelligence.MusicVolumeState
 import com.sojibhuiya.jarves.intelligence.NetworkDown
 import com.sojibhuiya.jarves.system.AndroidLiveScheduler
 import com.sojibhuiya.jarves.system.LiveMicrophone
@@ -149,8 +150,16 @@ internal class GeminiLiveVoice(
     private val onYouTubePlaybackState: (suspend () -> String?)? = null,
     /** Real phone media-volume percent for volume read-back. */
     private val onYouTubeVolumePercent: (suspend () -> Int?)? = null,
+    /**
+     * 0.2.85: the phone's full media-volume state (index, stream max, muted) —
+     * what the tool result reports, so a change that did not happen can never
+     * be claimed, and a muted stream is visible instead of silent.
+     */
+    private val onYouTubeVolumeState: (suspend () -> MusicVolumeState?)? = null,
     /** Whether Android currently reports active phone music playback. */
     private val onYouTubeMusicPlaying: (suspend () -> Boolean?)? = null,
+    /** True while Jarves' own voice is audible, so it is never mistaken for a song. */
+    private val onYouTubeAssistantSpeaking: (suspend () -> Boolean)? = null,
     /**
      * 0.2.40: plugin tools for this session. MainActivity passes ONLY tools
      * from PluginRegistry.enabledTools (enabled AND connected plugins), so a
@@ -1533,7 +1542,9 @@ internal class GeminiLiveVoice(
             onListLinks = { onYouTubeListLinks?.invoke() },
             onPlaybackState = { onYouTubePlaybackState?.invoke() },
             onVolumePercent = { onYouTubeVolumePercent?.invoke() },
+            onVolumeState = { onYouTubeVolumeState?.invoke() },
             onMusicPlaying = { onYouTubeMusicPlaying?.invoke() },
+            onAssistantSpeaking = { onYouTubeAssistantSpeaking?.invoke() ?: false },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic

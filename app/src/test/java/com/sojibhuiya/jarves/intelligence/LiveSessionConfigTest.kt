@@ -393,7 +393,13 @@ class LiveSessionConfigTest {
         // confirmed otherwise) pushed the instruction to ~6,623 and the
         // length test failed both workflows. The guard still catches
         // accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 6_800)
+        // 0.2.85: raised to 7,000 — the volume block was rewritten (+~200)
+        // to say that a volume QUESTION is answered even during a song, to
+        // name the Bengali percent words again (পঞ্চান্ন = 55, সত্তর = 70),
+        // and to stop phrasing the quiet as an order the model might read
+        // aloud ("no speaking" was spoken over the music in the 0.2.84
+        // phone test). The guard still catches accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 7_000)
     }
 
     @Test
@@ -452,6 +458,19 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("volume_get"))
         assertTrue(text.contains("ONLY about volume"))
         assertTrue(text.contains("naturally mix"))
+        // 0.2.85: a volume QUESTION is answered even during a song (the 0.2.84
+        // phone test asked "এখন volume কত %?" over music and got nothing), and
+        // the Bengali percent words are named so "পঞ্চান্ন করো" is 55.
+        assertTrue(text.contains("a question is not a command"))
+        assertTrue(text.contains("পঞ্চান্ন = 55"))
+        assertTrue(text.contains("সত্তর = 70"))
+        // The quiet must never be phrased as a ban on speaking: the phone
+        // heard "no speaking" spoken aloud over the music.
+        assertTrue(text.contains("never announce quiet or say you cannot speak"))
+        // The tool's own description must name the phone volume, or a volume
+        // command with nothing playing reads as a function it cannot serve.
+        val controls = LiveSessionConfig.controlPlaybackDeclaration(nonBlocking = true)
+        assertTrue((controls["description"] as String).contains("PHONE"))
         assertTrue(text.contains("end your reply with a soft little laugh"))
         assertTrue(text.contains("ask the user a question back"))
         // 0.2.77: laugh sized to the moment, judged by Jarves itself.

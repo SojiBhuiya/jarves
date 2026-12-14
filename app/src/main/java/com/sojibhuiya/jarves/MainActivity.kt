@@ -78,6 +78,8 @@ import com.sojibhuiya.jarves.apiproviders.MigrationResult
 import com.sojibhuiya.jarves.chat.ChatSource
 import com.sojibhuiya.jarves.intelligence.CachedSearchBackend
 import com.sojibhuiya.jarves.intelligence.LiveSearchSession
+import com.sojibhuiya.jarves.intelligence.MusicVolumeMath
+import com.sojibhuiya.jarves.intelligence.MusicVolumeState
 import com.sojibhuiya.jarves.intelligence.OkHttpLiveSearchTransport
 import com.sojibhuiya.jarves.update.AndroidInstalledAppReader
 import com.sojibhuiya.jarves.update.InstallOutcome
@@ -945,13 +947,16 @@ private fun AgiApp() {
                                 closeYouTubePlayer()
                             }
                             "close_card" -> versionChoices = null
-                            "volume_up" -> adjustMusicVolumePercent(context, +5)
-                            "volume_down" -> adjustMusicVolumePercent(context, -5)
+                            // 0.2.85: one verified path for every phone-volume
+                            // command — unmute, move at least one real step,
+                            // fall back to the platform step if the ROM ignored
+                            // us, and let the runner read the real state back.
+                            "volume_up" -> { applyMusicVolume(context, "volume_up") }
+                            "volume_down" -> { applyMusicVolume(context, "volume_down") }
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                             else -> if (action.startsWith("volume_set:")) {
-                                val percent = action.removePrefix("volume_set:").toIntOrNull()
-                                if (percent != null) setMusicVolumePercent(context, percent)
+                                applyMusicVolume(context, action)
                             }
                         }
                     }
@@ -993,13 +998,51 @@ private fun AgiApp() {
                 // after a pause/resume, so the tool result reports what
                 // actually happened.
                 onYouTubeVolumePercent = { musicVolumePercent(context) },
+                // 0.2.85: the full read-back (index, max, muted) so the tool
+                // result can report what the phone really did, not a guess.
+                onYouTubeVolumeState = {
+                    withContext(Dispatchers.Main.immediate) { musicVolumeState(context) }
+                },
+                // 0.2.85: isMusicActive() is true for ANY playback on the music
+                // stream — including Jarves' own voice, which Android plays as
+                // USAGE_ASSISTANT on that stream. Without this guard Jarves
+                // counted its own speech as "a song is playing" and went silent
+                // exactly when it should have said the new percent.
                 onYouTubeMusicPlaying = {
-                    (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMusicActive
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    val musicOnTheStream = audio?.isMusicActive == true
+                    if (!musicOnTheStream) {
+                        false
+                    } else {
+                        val voice = engine
+                        val jarvesIsTalking = voice != null && (
+                            voice.playbackLevel() > 0.01f ||
+                                System.currentTimeMillis() - voice.lastResponseAudioMillis() <
+                                ASSISTANT_SPEECH_WINDOW_MILLIS
+                            )
+                        !jarvesIsTalking
+                    }
+                },
+                onYouTubeAssistantSpeaking = {
+                    val voice = engine
+                    voice != null && (
+                        voice.playbackLevel() > 0.01f ||
+                            System.currentTimeMillis() - voice.lastResponseAudioMillis() <
+                            ASSISTANT_SPEECH_WINDOW_MILLIS
+                        )
                 },
                 onYouTubePlaybackState = {
-                    suspendCancellableCoroutine { continuation ->
-                        youTubeBrowserController.playbackState { raw ->
-                            if (continuation.isActive) continuation.resumeWith(Result.success(raw))
+                    // 0.2.85: answer at once when no page is open — before this
+                    // the runner waited up to 1.5 s for a page that did not
+                    // exist before deciding whether a song was playing.
+                    val pageOpen = browserVideoId != null || browserPageUrl != null
+                    if (!pageOpen) {
+                        null
+                    } else {
+                        suspendCancellableCoroutine<String?> { continuation ->
+                            youTubeBrowserController.playbackState { raw ->
+                                if (continuation.isActive) continuation.resumeWith(Result.success(raw))
+                            }
                         }
                     }
                 },
@@ -2236,30 +2279,80 @@ internal fun projectIdOfOpenChat(
 
 
 /**
- * 0.2.79: voice volume control — the music stream volume as a percent.
- * "Volume up/down" moves 5 percent; "70 percent" sets it directly.
+ * 0.2.85: the phone's real media-stream volume, read from AudioManager.
+ *
+ * 0.2.79–0.2.84 passed a percent around and could not tell a real change from
+ * a rounding artifact, nor a muted stream from a quiet one. [MusicVolumeState]
+ * carries the raw index, the stream max and the mute flag, so the tool result
+ * reports what this phone actually did.
  */
-internal fun musicVolumePercent(context: Context): Int? {
+internal fun musicVolumeState(context: Context): MusicVolumeState? {
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    return ((now * 100 + max / 2) / max).coerceIn(0, 100)
+    val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    return MusicVolumeState(
+        percent = MusicVolumeMath.percentForIndex(index, max),
+        index = index,
+        max = max,
+        muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+    )
 }
 
-internal fun setMusicVolumePercent(context: Context, percent: Int) {
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+/** The media volume percent, for callers that only need the number. */
+internal fun musicVolumePercent(context: Context): Int? = musicVolumeState(context)?.percent
+
+/**
+ * 0.2.85: applies one volume command ("volume_up", "volume_down",
+ * "volume_set:<percent>") and returns the state the phone really ended on.
+ *
+ * Three fixes over 0.2.84, each one a way the old code could change nothing
+ * while reporting success:
+ *  * a MUTED media stream is unmuted first — a muted stream still moves its
+ *    index, so before this the phone "changed" the volume and stayed silent;
+ *  * the step is at least one real STREAM_MUSIC step (see [MusicVolumeMath]);
+ *  * if the index did not move, the platform's own step
+ *    (ADJUST_RAISE/ADJUST_LOWER) is tried before giving up, because some ROMs
+ *    ignore setStreamVolume() from an app that is not the one playing.
+ *
+ * Failures are not swallowed: the caller reads the returned state back and the
+ * tool result reports the real percent.
+ */
+internal fun applyMusicVolume(context: Context, action: String): MusicVolumeState? {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val index = (percent.coerceIn(0, 100) * max + 50) / 100
-    // Let failures reach the runner; it reads the actual level back before reporting.
-    audio.setStreamVolume(AudioManager.STREAM_MUSIC, index.coerceIn(0, max), 0)
+    val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    if (runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)) {
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
+    }
+    val target: Int = when {
+        action == "volume_up" -> MusicVolumeMath.steppedIndex(before, max, +5)
+        action == "volume_down" -> MusicVolumeMath.steppedIndex(before, max, -5)
+        action.startsWith("volume_set:") -> {
+            val percent = action.removePrefix("volume_set:").trim().toIntOrNull()
+            if (percent == null) return musicVolumeState(context)
+            MusicVolumeMath.indexForPercent(percent, max)
+        }
+        else -> return musicVolumeState(context)
+    }
+    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
+    var after = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    if (after == before && target != before) {
+        // The ROM ignored setStreamVolume: fall back to the platform's own step.
+        val direction = if (target > before) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0) }
+        after = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    }
+    return musicVolumeState(context)
 }
 
-internal fun adjustMusicVolumePercent(context: Context, deltaPercent: Int) {
-    // Always move at least one actual STREAM_MUSIC step on coarse device scales.
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    val steps = maxOf(1, (max * kotlin.math.abs(deltaPercent) + 50) / 100)
-    val target = if (deltaPercent >= 0) now + steps else now - steps
-    audio.setStreamVolume(AudioManager.STREAM_MUSIC, target.coerceIn(0, max), 0)
-}
+/**
+ * 0.2.85: how recently Jarves' own voice counted as "still talking".
+ *
+ * The music-stream activity flag (`AudioManager.isMusicActive()`, which is
+ * `isStreamActive(STREAM_MUSIC)` — any track on the stream) is true while
+ * Jarves itself is speaking, because the voice output is played as
+ * USAGE_ASSISTANT on that stream. A volume command answered while Jarves was
+ * still finishing a sentence was therefore treated as "a song is playing" and
+ * stayed silent. Anything within this window belongs to Jarves, not to a song.
+ */
+private const val ASSISTANT_SPEECH_WINDOW_MILLIS = 700L
