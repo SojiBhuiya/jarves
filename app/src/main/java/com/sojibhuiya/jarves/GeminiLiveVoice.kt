@@ -261,8 +261,6 @@ internal class GeminiLiveVoice(
         const val INPUT_RATE = 16000
         const val OUTPUT_RATE = 24000
         const val CHUNK_BYTES = 640
-        /** 0.2.89: how long the capture loop sleeps while the mic is held closed. */
-        const val MIC_HOLD_POLL_MILLIS = 15
         // 0.2.69: Leda — must stay equal to LiveVoice.DEFAULT.voiceName (see LiveVoiceTest).
         const val VOICE_NAME = "Leda"
 
@@ -569,11 +567,6 @@ internal class GeminiLiveVoice(
     private val socket: WebSocket? get() = flight.socket
     @Volatile private var recorder: LiveMicrophone? = null
 
-    /**
-     * 0.2.89: true while the microphone is deliberately closed for a media
-     * volume write, so the capture loop neither reads nor reports a dead mic.
-     */
-    private val captureHeld = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var player: AudioTrack? = null
     private val playbackQueue = LinkedBlockingQueue<ByteArray>()
     private val playbackActive = AtomicBoolean(false)
@@ -2125,19 +2118,9 @@ internal class GeminiLiveVoice(
         val audioBuffer = ArrayDeque<ByteArray>()
         var bufferSocket: WebSocket? = null
         while (running.get() && recorder === mic) {
-            // 0.2.89: the volume ladder closes the microphone for ~150 ms, so
-            // the phone stops treating this app as "capturing" while it writes
-            // the media volume. Reading a deliberately stopped recorder would
-            // look like a dead session, so nothing is read while it is held.
-            if (captureHeld.get()) {
-                Thread.sleep(MIC_HOLD_POLL_MILLIS.toLong())
-                continue
-            }
             val count = try { mic.read(buffer) } catch (_: Exception) { AudioRecord.ERROR }
             if (!running.get() || recorder !== mic) return
             if (count < 0) {
-                // A failed read while the microphone is held is expected.
-                if (captureHeld.get()) continue
                 synchronized(sessionLock) {
                     if (!running.get() || recorder !== mic) return
                     val reason = "AudioRecord.read error $count"
@@ -2209,34 +2192,6 @@ internal class GeminiLiveVoice(
                 }
             }
         }
-    }
-
-    /**
-     * 0.2.89: close the microphone for a media volume write and report whether
-     * it really closed.
-     *
-     * The 0.2.88 phone test dropped every write (set, set+dnd, step, key flag,
-     * our own playback) with every Android gate clear — while the comparison
-     * app on the same phone changes the same stream with the same call and no
-     * live session. The remaining difference is Jarves' continuous
-     * VOICE_COMMUNICATION capture, so the ladder tries the write with that
-     * capture closed.
-     */
-    fun pauseMicrophoneForVolume(): Boolean {
-        val mic = synchronized(sessionLock) { recorder } ?: return false
-        captureHeld.set(true)
-        val closed = runCatching { mic.pause(); true }.getOrDefault(false)
-        if (!closed) captureHeld.set(false)
-        return closed
-    }
-
-    /** 0.2.89: resume the capture closed by [pauseMicrophoneForVolume]. */
-    fun resumeMicrophoneAfterVolume() {
-        val mic = synchronized(sessionLock) { recorder }
-        if (mic != null && !mic.recording) {
-            runCatching { mic.start() }
-        }
-        captureHeld.set(false)
     }
 
     private fun releaseMicrophone(detail: String) {
@@ -2409,10 +2364,6 @@ private fun androidMicrophone(): LiveMicrophone {
         override fun stopAndRelease() {
             runCatching { audio.stop() }
             audio.release()
-        }
-        // 0.2.89: stop() keeps the AudioRecord usable; start() resumes it.
-        override fun pause() {
-            runCatching { audio.stop() }
         }
     }
 }

@@ -639,7 +639,10 @@ class YouTubeToolRunner(
                     "The phone media volume is already $now percent. Tell the user that."
                 !moved ->
                     "The phone media volume did not move; it is still $now percent. Tell the user honestly " +
-                        "that the phone did not change it." +
+                        "that the phone did not change it. This app used exactly the plain write that moved " +
+                        "the volume on this phone before, so if the level is already high the phone is " +
+                        "probably holding its own safe-volume limit; the only way past that limit is the " +
+                        "phone's own volume-up key and the warning it shows." +
                         (if (environment.isNullOrBlank()) "" else
                             " The phone state during the attempt was: $environment — if zen is not " +
                                 "\"all\" or a player took the media stream, say that Do Not Disturb " +

@@ -98,13 +98,4 @@ internal interface LiveMicrophone {
     fun read(buffer: ByteArray): Int
     fun stopAndRelease()
 
-    /**
-     * 0.2.89: stop capturing but keep the recorder alive, so [start] can
-     * resume it. Jarves closes the microphone for ~150 ms around a media
-     * volume write, because the 0.2.88 phone test proved the write is dropped
-     * while a VOICE_COMMUNICATION capture is open (the comparison app on the
-     * same phone, with no capture, changes the same stream with the same
-     * call). Default no-op so test fakes stay simple.
-     */
-    fun pause() {}
 }

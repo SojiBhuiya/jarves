@@ -6,11 +6,8 @@ import android.content.Context
 import android.app.NotificationManager
 import android.content.Intent
 import android.app.AppOpsManager
-import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.UserManager
@@ -398,18 +395,6 @@ private fun AgiApp() {
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf<GeminiLiveVoice?>(null) }
-    // 0.2.89: every volume command goes through one place, so the live
-    // microphone can be closed around the write (the 0.2.88 phone test proved
-    // the write is dropped while the VOICE_COMMUNICATION capture is open, and
-    // the comparison app on the same phone has no capture and works).
-    val runVolumeAttempt: (String) -> VolumeAttempt = { action ->
-        applyMusicVolume(
-            context = context,
-            action = action,
-            pauseMic = { engine?.pauseMicrophoneForVolume() ?: false },
-            resumeMic = { engine?.resumeMicrophoneAfterVolume() }
-        )
-    }
 
     // 0.2.49: the avatar's voice — about 7 times a second, read the real
     // audio level and the speech timestamps from the engine, derive the
@@ -1004,12 +989,12 @@ private fun AgiApp() {
                             // fall back to the platform step if the ROM ignored
                             // us, and show the real before → after trail on
                             // Home so the phone test is decisive either way.
-                            "volume_up" -> showVolumeAttempt(runVolumeAttempt("volume_up"))
-                            "volume_down" -> showVolumeAttempt(runVolumeAttempt("volume_down"))
+                            "volume_up" -> showVolumeAttempt(applyMusicVolume(context, "volume_up"))
+                            "volume_down" -> showVolumeAttempt(applyMusicVolume(context, "volume_down"))
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                             else -> if (action.startsWith("volume_set:")) {
-                                showVolumeAttempt(runVolumeAttempt(action))
+                                showVolumeAttempt(applyMusicVolume(context, action))
                             }
                         }
                     }
@@ -1069,12 +1054,7 @@ private fun AgiApp() {
                 onYouTubeMusicPlaying = {
                     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                     val musicOnTheStream = audio?.isMusicActive == true
-                    // 0.2.88: Jarves' own silent volume probe is on the media
-                    // stream too — it is not a song, so it must not silence the
-                    // answer to the volume command that started it.
-                    val ownProbe = System.currentTimeMillis() - lastSilenceProbeMillis <
-                        SILENCE_PROBE_WINDOW_MILLIS
-                    if (!musicOnTheStream || ownProbe) {
+                    if (!musicOnTheStream) {
                         false
                     } else {
                         val voice = engine
@@ -2405,33 +2385,30 @@ internal data class VolumeAttempt(
 )
 
 /**
- * 0.2.87: applies one volume command ("volume_up", "volume_down",
- * "volume_set:<percent>") and reports what the phone really ended on.
+ * 0.2.90: applies one volume command ("volume_up", "volume_down",
+ * "volume_set:<percent>") with the one call this phone has proved it accepts.
  *
- * The 0.2.86 phone test proved the permission is granted and that BOTH
- * setStreamVolume(FLAG_SHOW_UI) and adjustStreamVolume(ADJUST_RAISE) return
- * normally while the index stays at 5/15. In Android 14's AudioService a write
- * is dropped *silently* (no exception, no change) at three points:
- *  * `mUseFixedVolume` (the device fixes the volume),
- *  * `checkNoteAppOp(STREAM_VOLUME_OPS[STREAM_MUSIC])` — the app-op
- *    `android:audio_media_volume` is not allowed for us,
- *  * `volumeAdjustmentAllowedByDnd()` — Do Not Disturb's policy mutes the media
- *    stream, so media volume changes are refused (`FLAG_ALLOW_RINGER_MODES`
- *    is the documented escape),
- * and `getStreamVolume()` needs none of them, which is why the read-back stays
- * honest.
+ * 0.2.89 on the phone settled the mystery with the VOLUME TEST button: the
+ * plain comparison-app call — unmute if needed, then
+ * `setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI)` — moves the media
+ * index inside Jarves itself, with Live off (5 → 6) AND with Live on and the
+ * VOICE_COMMUNICATION capture open (6 → 7). So the app is not blocked, the
+ * capture is not the gate, and the background thread is not the gate either
+ * (the control callback already runs on the main thread, like the button).
  *
- * So this version tries each documented path in turn, verifying the real index
- * after every single call, and records which mechanism (if any) reached the
- * stream. The environment line [volumeEnvironment] names the state for the next
- * phone test, so a refusal is never a mystery again.
+ * What was left was the ladder itself: seven rungs, none of which was ever
+ * proved to work, wrapping the one call that is. This version makes the voice
+ * command do exactly what the button does — one plain write — and nothing
+ * else, so the trail is unambiguous:
+ *  * index moves → the command worked, and the percent can be announced;
+ *  * index stays → the phone refused this exact call at this level, and no
+ *    other mechanism is pretending to be a fix.
+ * The read-back is always the phone's own index, never the request.
  */
-@Suppress("DEPRECATION") // adjustVolume(): the "suggested stream" path apps still use.
+@Suppress("DEPRECATION") // adjustStreamVolume(): still the app API for mute.
 internal fun applyMusicVolume(
     context: Context,
-    action: String,
-    pauseMic: (() -> Boolean)? = null,
-    resumeMic: (() -> Unit)? = null
+    action: String
 ): VolumeAttempt {
     val permitted = hasVolumePermission(context)
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -2464,170 +2441,19 @@ internal fun applyMusicVolume(
     }
     val mechanisms = mutableListOf<String>()
     var error: String? = null
-    fun music(): Int = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    /** The command is proved done as soon as the real index differs. */
-    fun done(): Boolean = music() != beforeIndex
 
-    if (target == beforeIndex) mechanisms += "already at target"
-    if (before.muted) {
-        // 0.2.85: a muted stream moves its index while staying silent.
+    if (target == beforeIndex) {
+        mechanisms += "already at target $beforeIndex/$max"
+    } else {
+        // The proven call. Same stream, same flags, same thread as the tap.
+        mechanisms += "plain $beforeIndex→$target"
         try {
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
-            mechanisms += "unmute"
+            if (before.muted) {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            }
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
         } catch (exception: Exception) {
             error = describeVolumeError(exception)
-        }
-    }
-
-    // 1. The plain write, with the system volume panel shown as proof.
-    if (!done() && target != beforeIndex) {
-        mechanisms += "set"
-        try {
-            audio.setStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                target,
-                AudioManager.FLAG_SHOW_UI
-            )
-        } catch (exception: Exception) {
-            error = describeVolumeError(exception)
-        }
-    }
-    // 2. The same write, but allowed even when DND would mute media — the
-    //    documented escape from volumeAdjustmentAllowedByDnd().
-    if (!done() && target != beforeIndex) {
-        mechanisms += "set+dnd"
-        try {
-            audio.setStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                target,
-                AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_ALLOW_RINGER_MODES
-            )
-        } catch (exception: Exception) {
-            error = describeVolumeError(exception)
-        }
-    }
-    // 3. 0.2.89: the same write with Jarves' live microphone CLOSED for a
-    //    moment. The 0.2.88 phone test dropped every other mechanism while the
-    //    comparison app on this same phone changed the same stream with the
-    //    same call — and that app holds no capture. So the open
-    //    VOICE_COMMUNICATION capture is the one difference left to test.
-    if (!done() && target != beforeIndex && pauseMic != null) {
-        val held = runCatching { pauseMic() }.getOrDefault(false)
-        if (held) {
-            mechanisms += "mic-off"
-            try {
-                // Give the ROM a moment to drop the capture state before the
-                // write, then keep the mic closed until it is answered.
-                Thread.sleep(MIC_CLOSED_MILLIS)
-                try {
-                    audio.setStreamVolume(
-                        AudioManager.STREAM_MUSIC,
-                        target,
-                        AudioManager.FLAG_SHOW_UI
-                    )
-                } catch (exception: Exception) {
-                    error = describeVolumeError(exception)
-                }
-                Thread.sleep(MIC_CLOSED_SETTLE_MILLIS)
-            } finally {
-                runCatching { resumeMic?.invoke() }
-            }
-        }
-    }
-    // 4. The platform's own step (what a hardware volume key asks for).
-    if (!done() && target != beforeIndex) {
-        val direction =
-            if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-        var steps = 0
-        while (steps < 3 && music() != target && !done()) {
-            val was = music()
-            try {
-                audio.adjustStreamVolume(
-                    AudioManager.STREAM_MUSIC,
-                    direction,
-                    AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_ALLOW_RINGER_MODES
-                )
-            } catch (exception: Exception) {
-                error = describeVolumeError(exception)
-                break
-            }
-            steps++
-            if (music() == was) break
-        }
-        if (steps > 0) mechanisms += "step+dnd×$steps"
-    }
-    // 5. 0.2.88: the same step, flagged as if it came from a hardware volume
-    //    key (AudioManager.FLAG_FROM_KEY = 1 << 12, @hide — inlined because the
-    //    constant is not app API). A ROM that treats key presses as the only
-    //    legitimate volume source looks for exactly this flag.
-    if (!done() && target != beforeIndex) {
-        val direction =
-            if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-        var steps = 0
-        while (steps < 3 && !done()) {
-            val was = music()
-            try {
-                audio.adjustStreamVolume(
-                    AudioManager.STREAM_MUSIC,
-                    direction,
-                    AudioManager.FLAG_ALLOW_RINGER_MODES or FLAG_FROM_KEY_HIDDEN
-                )
-            } catch (exception: Exception) {
-                error = describeVolumeError(exception)
-                break
-            }
-            steps++
-            if (music() == was) break
-        }
-        if (steps > 0) mechanisms += "keyflag×$steps"
-    }
-    // 6. 0.2.88: the write sent while THIS app is playing on the media stream —
-    //    150 ms of silence, volume 0, nothing audible. Android 15+ hardening
-    //    (HardeningEnforcer, app-ops android:control_audio /
-    //    android:control_audio_partial) and vivo's own gate both refuse public
-    //    volume calls from apps that do not own the media output; this is the
-    //    one app-side way to satisfy "be the app that is playing right now".
-    //    It only runs when nothing else is playing, so it can never talk over
-    //    a song of the user's.
-    if (!done() && target != beforeIndex) {
-        val nothingPlaying = runCatching { !audio.isMusicActive }.getOrDefault(false)
-        if (nothingPlaying && playSilenceWhileWriting(audio, target)) {
-            mechanisms += "track"
-        }
-    }
-    // 7. The "suggested stream" path — the one the phone's own volume keys use.
-    //    It targets whichever stream is active, so the ring volume is watched
-    //    and put back if this path changed the ringtone instead of media.
-    if (!done() && target != beforeIndex) {
-        val direction =
-            if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-        val ringBefore = runCatching {
-            audio.getStreamVolume(AudioManager.STREAM_RING)
-        }.getOrNull()
-        var steps = 0
-        while (steps < 3 && !done()) {
-            val was = music()
-            try {
-                audio.adjustVolume(
-                    direction,
-                    AudioManager.FLAG_SHOW_UI or AudioManager.FLAG_ALLOW_RINGER_MODES
-                )
-            } catch (exception: Exception) {
-                error = describeVolumeError(exception)
-                break
-            }
-            steps++
-            if (music() == was) break
-        }
-        val ringAfter = runCatching {
-            audio.getStreamVolume(AudioManager.STREAM_RING)
-        }.getOrNull()
-        if (!done() && ringBefore != null && ringAfter != null && ringAfter != ringBefore) {
-            // The key path moved the RING volume, not media: undo it and say so.
-            runCatching { audio.setStreamVolume(AudioManager.STREAM_RING, ringBefore, 0) }
-            mechanisms += "key→ring×$steps"
-        } else if (steps > 0) {
-            mechanisms += "key×$steps"
         }
     }
     return VolumeAttempt(
@@ -2641,21 +2467,19 @@ internal fun applyMusicVolume(
 }
 
 /**
- * 0.2.89: the control experiment — exactly what the working comparison app does
- * on this same phone, from a plain tap, with no ladder and no live session.
+ * 0.2.90: the reference call, kept as a button for one more round.
  *
- * `SojiBhuiya/Agi-personal-` (0.2.1) raises the media volume on the same vivo
- * phone with one call: unmute if needed, then
- * `setStreamVolume(STREAM_MUSIC, index+1, FLAG_SHOW_UI)` — and it holds no
- * MODIFY_AUDIO_SETTINGS and runs no capture. Jarves' identical first attempt
- * (mechanism "set" in the ladder) is dropped. Tapping this button with the Live
- * session OFF and again with it ON separates the two causes:
- *  * moves both times → the app is fine, the live session is irrelevant, and
- *    the ladder itself is at fault;
- *  * moves only with Live OFF → the live session (open capture) is the gate,
- *    which is what the ladder's "mic-off" mechanism is for;
- *  * never moves → this app really is blocked on this phone, whatever the
- *    context, and only the ROM's own controls will change the volume.
+ * 0.2.89's three phone tests answered the question this button was built for:
+ * the plain comparison-app call (unmute, then
+ * `setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI)`) moves the media index
+ * inside Jarves itself with Live off (5 → 6) *and* with Live on and the
+ * VOICE_COMMUNICATION capture open (6 → 7), while the seven-rung voice ladder
+ * still reported NO CHANGE. The voice command now makes this same call and
+ * nothing else, so this button is kept only as a like-for-like reference: tap
+ * it at the level the voice command refuses, and the two lines together say
+ * whether the phone refuses the call at that level (tap fails too) or whether
+ * the voice path still differs (tap moves). Remove it once the voice path is
+ * proven on the phone.
  */
 internal fun plainVolumeTest(context: Context): VolumeAttempt {
     val permitted = hasVolumePermission(context)
@@ -2800,62 +2624,6 @@ private fun outputDeviceKind(audio: AudioManager?): String? = runCatching {
     }
 }.getOrNull()
 
-/**
- * 0.2.88: play 150 ms of silence on the media stream and send the volume write
- * in the middle of it. Returns true when the silence really played.
- *
- * Everything about it is muted: PCM zeros, [AudioTrack.setVolume] at 0, and it
- * only runs when nothing else is playing. Its purpose is to make this app the
- * app that currently owns the media output, which is the condition Android 15+
- * volume hardening (and vivo's gate) checks before it accepts a public volume
- * call. The timestamp stops Jarves from mistaking this silence for a song.
- */
-private fun playSilenceWhileWriting(audio: AudioManager, target: Int): Boolean {
-    val minBuffer = runCatching {
-        AudioTrack.getMinBufferSize(
-            PROBE_SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-    }.getOrDefault(0).coerceAtLeast(2_048)
-    val track = runCatching {
-        AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(PROBE_SAMPLE_RATE)
-                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBuffer)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build()
-    }.getOrNull() ?: return false
-    return try {
-        track.setVolume(0f)
-        track.play()
-        val silence = ByteArray(minBuffer)
-        track.write(silence, 0, silence.size)
-        lastSilenceProbeMillis = System.currentTimeMillis()
-        Thread.sleep(PROBE_SILENCE_MILLIS)
-        runCatching {
-            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
-        }
-        lastSilenceProbeMillis = System.currentTimeMillis()
-        true
-    } catch (exception: Exception) {
-        false
-    } finally {
-        runCatching { track.stop() }
-        runCatching { track.release() }
-    }
-}
 
 /** "SecurityException: MODIFY_AUDIO_SETTINGS" — short enough for one line. */
 private fun describeVolumeError(exception: Exception): String {
@@ -2878,31 +2646,3 @@ private fun describeVolumeError(exception: Exception): String {
  * stayed silent. Anything within this window belongs to Jarves, not to a song.
  */
 private const val ASSISTANT_SPEECH_WINDOW_MILLIS = 700L
-
-/**
- * 0.2.88: the hidden-but-stable flag AudioManager passes for hardware volume
- * keys (`FLAG_FROM_KEY = 1 << 12`, `@SystemApi`, so it cannot be referenced by
- * name from app code).
- */
-private const val FLAG_FROM_KEY_HIDDEN = 1 shl 12
-
-/**
- * 0.2.89: how long the live microphone is kept closed around a media volume
- * write — long enough for the ROM to stop treating Jarves as "capturing", short
- * enough that the Live stream never notices (the capture loop just pauses).
- */
-private const val MIC_CLOSED_MILLIS = 150L
-private const val MIC_CLOSED_SETTLE_MILLIS = 60L
-
-/** 0.2.88: the silent-probe track — short, quiet, mono. */
-private const val PROBE_SAMPLE_RATE = 44_100
-private const val PROBE_SILENCE_MILLIS = 150L
-
-/**
- * 0.2.88: when Jarves last played its own 150 ms of silence for a volume
- * write. Until this window passes, `isMusicActive()` counts OUR probe, not a
- * song — otherwise Jarves would go silent about a percent it never announced.
- */
-@Volatile
-private var lastSilenceProbeMillis = 0L
-private const val SILENCE_PROBE_WINDOW_MILLIS = 2_000L
