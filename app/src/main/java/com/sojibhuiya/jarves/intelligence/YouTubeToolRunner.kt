@@ -213,11 +213,21 @@ class YouTubeToolRunner(
             "minimize" -> "Browser minimized to the small floating window."
             "maximize" -> "Browser maximized to full screen."
             "close_card" -> "The song version card is closed."
-            "volume_get" -> volumeGetResultText(volumeState())
+            "volume_get" -> {
+                val state = volumeState()
+                onEvent("volume " + describeVolume(state))
+                volumeGetResultText(state)
+            }
             "volume_up", "volume_down", "volume_set" -> {
                 val after = volumeState()
                 val songPlaying = songIsPlaying()
                 silentWhileSongPlays = songPlaying
+                // 0.2.85: a short, visible trail of what the phone really did —
+                // percent and the real index/max, plus whether a song was
+                // playing. The phone test can then show where it stopped
+                // instead of us guessing.
+                val trail = "volume " + describeVolume(volumeBefore) + " → " + describeVolume(after)
+                onEvent(if (songPlaying) trail + " · গান চলছে" else trail)
                 volumeResultText(volumeBefore, after, songPlaying, action, call.percent, controlFailed)
             }
             else -> "Playback: $action."
@@ -470,6 +480,16 @@ class YouTubeToolRunner(
                 channel.contains("official") || channel.contains("vevo") ||
                     channel.endsWith("- topic") || title.contains("official")
             }
+
+        /** 0.2.85: "80% (12/15)" — the percent plus the real scale, for the status line. */
+        internal fun describeVolume(state: MusicVolumeState?): String {
+            if (state == null) return "অজানা"
+            return if (state.index >= 0 && state.max > 0) {
+                "${state.percent}% (${state.index}/${state.max})"
+            } else {
+                "${state.percent}%"
+            }
+        }
 
         /** 0.2.85: the actions that change the phone's own media volume. */
         internal val VOLUME_COMMANDS = setOf("volume_up", "volume_down", "volume_set")
