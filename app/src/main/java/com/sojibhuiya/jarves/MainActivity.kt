@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.app.NotificationManager
 import android.content.Intent
-import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
@@ -1036,6 +1035,11 @@ private fun AgiApp() {
                 // result can report what the phone really did, not a guess.
                 onYouTubeVolumeState = {
                     withContext(Dispatchers.Main.immediate) { musicVolumeState(context) }
+                },
+                // 0.2.87: read only when a change did not move the index — the
+                // phone state that decides whether Android accepts a write.
+                onYouTubeVolumeEnvironment = {
+                    withContext(Dispatchers.Main.immediate) { volumeEnvironment(context) }
                 },
                 // 0.2.85: isMusicActive() is true for ANY playback on the music
                 // stream — including Jarves' own voice, which Android plays as
@@ -2549,21 +2553,16 @@ internal fun volumeEnvironment(context: Context): String {
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
             ?.currentInterruptionFilter
     }.getOrNull()
-    val players = runCatching { audio?.activePlaybackConfigurations }.getOrNull()
-    var activePlayers: Int? = null
-    var mediaPlayerActive: Boolean? = null
-    if (players != null) {
-        activePlayers = players.count { it.isActive }
-        mediaPlayerActive = players.any { player ->
-            player.isActive && player.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
-        }
-    }
+    // 0.2.87: isMusicActive() is public app API and needs no permission; the
+    // player list (AudioPlaybackConfiguration.isActive) is @SystemApi, so it
+    // cannot be used here — and it was the 0.2.87 compile error.
+    val musicOnTheStream = runCatching { audio?.isMusicActive }.getOrNull()
     val mode = runCatching { audio?.mode }.getOrNull()
     return MusicVolumeReport.formatEnvironment(
         fixedVolume = fixed,
         interruptionFilter = filter ?: 0,
-        activePlayers = activePlayers,
-        mediaPlayerActive = mediaPlayerActive,
+        activePlayers = null,
+        mediaPlayerActive = musicOnTheStream,
         audioMode = mode
     )
 }

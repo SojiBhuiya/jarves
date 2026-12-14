@@ -70,6 +70,13 @@ class YouTubeToolRunner(
     private val onVolumeState: (suspend () -> MusicVolumeState?)? = null,
     /** Android AudioManager music-stream activity, independent of the in-app browser. */
     private val onMusicPlaying: suspend () -> Boolean? = { null },
+    /**
+     * 0.2.87: the phone state that decides whether Android accepts a volume
+     * write (fixed volume, DND/interruption filter, active players, audio
+     * mode), read only when a change did not move the index — the 0.2.86 phone
+     * test proved a refusal can be completely silent.
+     */
+    private val onVolumeEnvironment: (suspend () -> String?)? = null,
     /** True while Jarves' own voice is audible, so it is never mistaken for a song. */
     private val onAssistantSpeaking: (suspend () -> Boolean)? = null,
     /** 0.2.38: open a web page in the in-app browser. */
@@ -219,7 +226,18 @@ class YouTubeToolRunner(
                 volumeGetResultText(state)
             }
             "volume_up", "volume_down", "volume_set" -> {
+                // 0.2.87: let AudioService settle before the read-back, so a
+                // change that is applied on the service's own handler thread
+                // is not mistaken for a refused one (and a second writer that
+                // restores the old index inside 250 ms would now be visible).
+                delay(VOLUME_SETTLE_MILLIS)
                 val after = volumeState()
+                // 0.2.87: only a refusal needs the extra explanation.
+                val environment = if (volumeDidNotMove(volumeBefore, after)) {
+                    volumeEnvironmentLine()
+                } else {
+                    null
+                }
                 val songPlaying = songIsPlaying()
                 silentWhileSongPlays = songPlaying
                 // 0.2.85: a short, visible trail of what the phone really did —
@@ -235,8 +253,12 @@ class YouTubeToolRunner(
                 if (after?.writable == false) {
                     trail += " · BLOCKED (no audio-settings permission)"
                 }
+                if (!environment.isNullOrBlank()) trail += " · " + environment
                 onEvent(if (songPlaying) trail + " · song playing" else trail)
-                volumeResultText(volumeBefore, after, songPlaying, action, call.percent, controlFailed)
+                volumeResultText(
+                    volumeBefore, after, songPlaying, action, call.percent, controlFailed,
+                    environment
+                )
             }
             else -> "Playback: $action."
         }
@@ -250,6 +272,25 @@ class YouTubeToolRunner(
                 LiveToolProtocol.SCHEDULING_WHEN_IDLE
             }
         )
+    }
+
+    /** 0.2.87: did the read-back prove that nothing moved? */
+    private fun volumeDidNotMove(
+        before: MusicVolumeState?,
+        after: MusicVolumeState?
+    ): Boolean = when {
+        before == null || after == null -> false
+        before.index >= 0 && after.index >= 0 -> before.index == after.index
+        else -> before.percent == after.percent
+    }
+
+    /** 0.2.87: the phone state line, or null when the caller did not wire it. */
+    private suspend fun volumeEnvironmentLine(): String? = try {
+        onVolumeEnvironment?.invoke()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
     }
 
     /** The phone's media volume, preferring the full state and falling back to a percent. */
@@ -505,6 +546,9 @@ class YouTubeToolRunner(
         /** 0.2.85: how long the browser page gets to answer "is the song playing?". */
         internal const val PAGE_STATE_TIMEOUT_MILLIS = 1_500L
 
+        /** 0.2.87: how long the volume read-back waits after the write. */
+        internal const val VOLUME_SETTLE_MILLIS = 250L
+
         /**
          * 0.2.85: the honest result of "what is my phone volume now?".
          *
@@ -540,7 +584,8 @@ class YouTubeToolRunner(
             songPlaying: Boolean,
             action: String,
             requestedPercent: Int,
-            controlFailed: Boolean = false
+            controlFailed: Boolean = false,
+            environment: String? = null
         ): String {
             if (after == null) {
                 return if (songPlaying) {
@@ -570,6 +615,10 @@ class YouTubeToolRunner(
                         "audio-settings permission is missing), so it is still $now percent. " +
                         "Tell the user honestly that the phone blocked the change; do not " +
                         "claim the volume changed."
+                !moved && !environment.isNullOrBlank() && environment.contains("fixed:YES") ->
+                    "The phone fixes its own volume (fixed volume is ON), so it is still " +
+                        "$now percent. Tell the user the phone locks the volume and this app " +
+                        "cannot change it; do not claim the volume changed."
                 !moved && atMaximum ->
                     "The phone media volume is already at its maximum, $now percent. Tell the user that."
                 !moved && atMinimum ->
@@ -580,7 +629,11 @@ class YouTubeToolRunner(
                     "The phone media volume is already $now percent. Tell the user that."
                 !moved ->
                     "The phone media volume did not move; it is still $now percent. Tell the user honestly " +
-                        "that the phone did not change it."
+                        "that the phone did not change it." +
+                        (if (environment.isNullOrBlank()) "" else
+                            " The phone state during the attempt was: $environment — if zen is not " +
+                                "\"all\" or a player took the media stream, say that Do Not Disturb " +
+                                "or another app is stopping the phone from changing media volume.")
                 else ->
                     "The phone media volume is now $now percent. Tell the user the new percent out loud " +
                         "in Bengali, like \"এখন $now%\"."

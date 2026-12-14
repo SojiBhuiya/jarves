@@ -58,6 +58,7 @@ class YouTubeToolRunnerTest {
         volume: suspend () -> Int? = { volumePercent },
         music: suspend () -> Boolean? = { musicPlaying },
         state: (suspend () -> MusicVolumeState?)? = null,
+        environment: (suspend () -> String?)? = null,
         speaking: suspend () -> Boolean = { assistantSpeaking }
     ): YouTubeToolRunner {
         val searchClient = client ?: YouTubeSearchClient(
@@ -80,6 +81,7 @@ class YouTubeToolRunnerTest {
             onVolumePercent = volume,
             onVolumeState = state,
             onMusicPlaying = music,
+            onVolumeEnvironment = environment,
             onAssistantSpeaking = speaking,
             onEvent = { line -> events.add(line) },
             onSearchResults = { videos -> searched.add(videos) },
@@ -405,6 +407,55 @@ class YouTubeToolRunnerTest {
         val trail = generateSequence { events.poll(200, TimeUnit.MILLISECONDS) }
             .firstOrNull { it.startsWith("volume ") }
         assertTrue(trail != null && trail.contains("BLOCKED"))
+    }
+
+    @Test
+    fun aChangeThatLandsAfterTheSettleDelayIsStillSeen() {
+        // 0.2.87: the read-back waits VOLUME_SETTLE_MILLIS, so a write applied
+        // on AudioService's own thread is not reported as "did not move".
+        var reads = 0
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            state = {
+                reads++
+                if (reads <= 1) MusicVolumeState(percent = 33, index = 5, max = 15, muted = false)
+                else MusicVolumeState(percent = 40, index = 6, max = 15, muted = false)
+            }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("40 percent"))
+        assertTrue(result.contains("out loud"))
+        assertFalse(result.contains("did not move"))
+    }
+
+    @Test
+    fun aRefusedChangeCarriesThePhoneStateForAnHonestAnswer() {
+        // 0.2.87: the 0.2.86 phone test refused the write with no exception at
+        // all, so a refusal must carry the phone state that explains it.
+        volumeStateValue = MusicVolumeState(percent = 33, index = 5, max = 15, muted = false)
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            state = { volumeStateValue },
+            environment = { "env fixed:no zen:priority players:0 media:no mode:0" }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("did not move"))
+        assertTrue(result.contains("zen:priority"))
+    }
+
+    @Test
+    fun aFixedVolumePhoneIsNamedInsteadOfBlamingTheUser() {
+        volumeStateValue = MusicVolumeState(percent = 33, index = 5, max = 15, muted = false)
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            state = { volumeStateValue },
+            environment = { "env fixed:YES zen:all players:0 media:no mode:0" }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("fixes its own volume"))
     }
 
     @Test
