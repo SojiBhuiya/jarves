@@ -63,8 +63,22 @@ class YouTubeToolRunner(
     private val onPlaybackState: suspend () -> String? = { null },
     /** The real phone media-volume percent, read back around a volume command. */
     private val onVolumePercent: suspend () -> Int? = { null },
+    /**
+     * 0.2.85: the phone's full media-volume state (index, stream max, muted),
+     * or null when the caller only wired [onVolumePercent].
+     */
+    private val onVolumeState: (suspend () -> MusicVolumeState?)? = null,
     /** Android AudioManager music-stream activity, independent of the in-app browser. */
     private val onMusicPlaying: suspend () -> Boolean? = { null },
+    /**
+     * 0.2.87: the phone state that decides whether Android accepts a volume
+     * write (fixed volume, DND/interruption filter, active players, audio
+     * mode), read only when a change did not move the index — the 0.2.86 phone
+     * test proved a refusal can be completely silent.
+     */
+    private val onVolumeEnvironment: (suspend () -> String?)? = null,
+    /** True while Jarves' own voice is audible, so it is never mistaken for a song. */
+    private val onAssistantSpeaking: (suspend () -> Boolean)? = null,
     /** 0.2.38: open a web page in the in-app browser. */
     private val onBrowseOpen: (String) -> Unit = {},
     /** 0.2.38: scroll the browser page: "up" or "down". */
@@ -170,19 +184,12 @@ class YouTubeToolRunner(
             )
             return@enqueue
         }
-        val isVolumeCommand = action in setOf("volume_up", "volume_down", "volume_set")
+        val isVolumeCommand = action in VOLUME_COMMANDS
         val controlAction = if (action == "volume_set") "volume_set:${call.percent}" else action
-        val volumeBefore = if (isVolumeCommand) {
-            try {
-                onVolumePercent()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            null
-        }
+        // 0.2.85: the real state before the change (index + stream max + muted),
+        // not just a percent — on a coarse scale a percent alone cannot tell a
+        // real step from a rounding artifact.
+        val volumeBefore = if (isVolumeCommand) volumeState() else null
         // Await the actual UI-thread operation. Previously MainActivity launched a
         // detached coroutine here, so the read-back raced the volume change.
         val controlFailed = if (action == "volume_get") {
@@ -197,6 +204,12 @@ class YouTubeToolRunner(
                 true
             }
         }
+        // 0.2.85: a volume command during a song is answered with NO speech.
+        // The response is sent with SILENT scheduling, so the model is not
+        // prompted to talk over the music at all — this replaces the 0.2.83/
+        // 0.2.84 "Do not say anything about the volume" order, which the phone
+        // test heard spoken out loud as "no speaking".
+        var silentWhileSongPlays = false
         val result = when (action) {
             "pause", "resume" -> {
                 delay(500)
@@ -208,44 +221,123 @@ class YouTubeToolRunner(
             "maximize" -> "Browser maximized to full screen."
             "close_card" -> "The song version card is closed."
             "volume_get" -> {
-                val current = try {
-                    onVolumePercent()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                if (current == null) {
-                    "The phone media volume could not be read. Tell the user you could not check it; do not guess."
-                } else {
-                    "The phone media volume is $current percent. Tell the user the current phone volume is $current percent."
-                }
+                val state = volumeState()
+                onEvent("volume " + describeVolume(state))
+                volumeGetResultText(state)
             }
             "volume_up", "volume_down", "volume_set" -> {
-                val after = try {
-                    onVolumePercent()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
+                // 0.2.87: let AudioService settle before the read-back, so a
+                // change that is applied on the service's own handler thread
+                // is not mistaken for a refused one (and a second writer that
+                // restores the old index inside 250 ms would now be visible).
+                delay(VOLUME_SETTLE_MILLIS)
+                val after = volumeState()
+                // 0.2.87: only a refusal needs the extra explanation.
+                val environment = if (volumeDidNotMove(volumeBefore, after)) {
+                    volumeEnvironmentLine()
+                } else {
                     null
                 }
-                val musicPlaying = try {
-                    onMusicPlaying()
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
+                val songPlaying = songIsPlaying()
+                silentWhileSongPlays = songPlaying
+                // 0.2.85: a short, visible trail of what the phone really did —
+                // percent and the real index/max, plus whether a song was
+                // playing. The phone test can then show where it stopped
+                // instead of us guessing.
+                // 0.2.86: say when the app is not even allowed to write the
+                // volume — that is the 0.2.85 phone-test root cause, and the
+                // trail must not look the same as a plain "did not move".
+                var trail = "volume " + describeVolume(volumeBefore) + " → " +
+                    describeVolume(after)
+                // `after` is nullable (a read-back can fail): use a safe check.
+                if (after?.writable == false) {
+                    trail += " · BLOCKED (no audio-settings permission)"
                 }
-                val songPlaying = musicPlaying ?: run {
-                    val state = withTimeoutOrNull(3_000L) { onPlaybackState() }
-                        ?.let { parsePlaybackState(it) }
-                    state?.first == false
-                }
-                volumeResultText(volumeBefore, after, songPlaying, action, call.percent, controlFailed)
+                if (!environment.isNullOrBlank()) trail += " · " + environment
+                onEvent(if (songPlaying) trail + " · song playing" else trail)
+                volumeResultText(
+                    volumeBefore, after, songPlaying, action, call.percent, controlFailed,
+                    environment
+                )
             }
             else -> "Playback: $action."
         }
-        deliver(call.callId, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK, result)
+        deliver(
+            call.callId,
+            LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK,
+            result,
+            scheduling = if (silentWhileSongPlays) {
+                LiveToolProtocol.SCHEDULING_SILENT
+            } else {
+                LiveToolProtocol.SCHEDULING_WHEN_IDLE
+            }
+        )
+    }
+
+    /** 0.2.87: did the read-back prove that nothing moved? */
+    private fun volumeDidNotMove(
+        before: MusicVolumeState?,
+        after: MusicVolumeState?
+    ): Boolean = when {
+        before == null || after == null -> false
+        before.index >= 0 && after.index >= 0 -> before.index == after.index
+        else -> before.percent == after.percent
+    }
+
+    /** 0.2.87: the phone state line, or null when the caller did not wire it. */
+    private suspend fun volumeEnvironmentLine(): String? = try {
+        onVolumeEnvironment?.invoke()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /** The phone's media volume, preferring the full state and falling back to a percent. */
+    private suspend fun volumeState(): MusicVolumeState? = try {
+        onVolumeState?.invoke() ?: onVolumePercent()?.let { percent -> MusicVolumeState.ofPercent(percent) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * 0.2.85: is a SONG playing right now?
+     *
+     * The browser page is asked first, because it is the only honest source for
+     * a song Jarves opened: `AudioManager.isMusicActive()` is true for any
+     * track on the music stream — another app's music, and Jarves' own voice
+     * too. Only when the page says nothing (no video, or no page open) does the
+     * stream flag count, and then only while Jarves itself is not talking.
+     */
+    private suspend fun songIsPlaying(): Boolean {
+        val paused = try {
+            withTimeoutOrNull(PAGE_STATE_TIMEOUT_MILLIS) { onPlaybackState() }
+                ?.let { parsePlaybackState(it) }
+                ?.first
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (paused != null) return !paused
+        val musicOnTheStream = try {
+            onMusicPlaying()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        if (musicOnTheStream != true) return false
+        val jarvesTalking = try {
+            onAssistantSpeaking?.invoke() ?: false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+        return !jarvesTalking
     }
 
     /**
@@ -380,8 +472,13 @@ class YouTubeToolRunner(
         job.start()
     }
 
-    private fun deliver(callId: String, functionName: String, result: String) {
-        runCatching { onResult(callId, functionName, result, LiveToolProtocol.SCHEDULING_WHEN_IDLE) }
+    private fun deliver(
+        callId: String,
+        functionName: String,
+        result: String,
+        scheduling: String = LiveToolProtocol.SCHEDULING_WHEN_IDLE
+    ) {
+        runCatching { onResult(callId, functionName, result, scheduling) }
     }
 
     companion object {
@@ -433,44 +530,127 @@ class YouTubeToolRunner(
                     channel.endsWith("- topic") || title.contains("official")
             }
 
+        /** 0.2.85: "80% (12/15)" — the percent plus the real scale, for the status line. */
+        internal fun describeVolume(state: MusicVolumeState?): String {
+            if (state == null) return "unknown"
+            return if (state.index >= 0 && state.max > 0) {
+                "${state.percent}% (${state.index}/${state.max})"
+            } else {
+                "${state.percent}%"
+            }
+        }
+
+        /** 0.2.85: the actions that change the phone's own media volume. */
+        internal val VOLUME_COMMANDS = setOf("volume_up", "volume_down", "volume_set")
+
+        /** 0.2.85: how long the browser page gets to answer "is the song playing?". */
+        internal const val PAGE_STATE_TIMEOUT_MILLIS = 1_500L
+
+        /** 0.2.87: how long the volume read-back waits after the write. */
+        internal const val VOLUME_SETTLE_MILLIS = 250L
+
         /**
-         * Reports the verified phone media-volume result. Music playback suppresses
-         * all volume-command speech, including failures and boundary conditions.
+         * 0.2.85: the honest result of "what is my phone volume now?".
+         *
+         * A question is not a command: this is always spoken, even while a song
+         * plays, because the user asked for the number.
+         */
+        internal fun volumeGetResultText(state: MusicVolumeState?): String {
+            if (state == null) {
+                return "The phone media volume could not be read. Tell the user you could not check it; do not guess."
+            }
+            val muted = if (state.muted) " The media stream is muted on the phone right now — tell the user that too." else ""
+            return "The phone media volume is ${state.percent} percent.$muted " +
+                "Tell the user the current phone volume is ${state.percent} percent."
+        }
+
+        /**
+         * 0.2.85: the verified phone media-volume result of a CHANGE.
+         *
+         * The words are factual on purpose. 0.2.82–0.2.84 put orders like
+         * "Do not say anything about the volume while music is playing" inside
+         * the tool result, and the phone test heard Jarves say "no speaking"
+         * over the music. Silence during a song is now the response's
+         * `scheduling` (SILENT), not a sentence the model has to obey — a fact
+         * cannot be read out as an instruction.
+         *
+         * While a song plays the result states the new percent and nothing
+         * else; with no song playing it also asks for the percent to be said
+         * aloud, because that is exactly what the user wants to hear then.
          */
         internal fun volumeResultText(
-            before: Int?,
-            after: Int?,
+            before: MusicVolumeState?,
+            after: MusicVolumeState?,
             songPlaying: Boolean,
             action: String,
             requestedPercent: Int,
-            controlFailed: Boolean
+            controlFailed: Boolean = false,
+            environment: String? = null
         ): String {
-            if (songPlaying) {
-                return if (after == null) {
-                    "The volume command could not be verified. Do not say anything about the volume while music is playing."
-                } else {
-                    "The phone volume is $after percent. Do not say anything about the volume while music is playing."
-                }
-            }
             if (after == null) {
-                return "The phone media volume could not be read back. Tell the user you could not verify the change; do not claim success."
+                return if (songPlaying) {
+                    "The phone media volume could not be read back after the change."
+                } else {
+                    "The phone media volume could not be read back, so the change is unconfirmed. " +
+                        "Tell the user honestly that you could not confirm it."
+                }
             }
-            if (before == after) {
-                if (action == "volume_up" && after >= 100) {
-                    return "The phone volume is already at maximum, 100 percent. Tell the user that."
-                }
-                if (action == "volume_down" && after <= 0) {
-                    return "The phone volume is already at minimum, 0 percent. Tell the user that."
-                }
-                if (action == "volume_set" && after == requestedPercent) {
-                    return "The phone volume is already $after percent. Tell the user that."
-                }
-                if (controlFailed) {
-                    return "The volume change failed. The phone volume remains at $after percent. Tell the user honestly."
-                }
-                return "The phone volume did not change; it remains at $after percent. Tell the user honestly."
+            val now = after.percent
+            if (songPlaying) {
+                return "The phone media volume is $now percent."
             }
-            return "The phone volume is now $after percent. Tell the user the verified new percent."
+            val moved = when {
+                before == null -> true
+                before.index >= 0 && after.index >= 0 -> before.index != after.index
+                else -> before.percent != after.percent
+            }
+            val atMaximum = action == "volume_up" &&
+                (now >= 100 || (after.max > 0 && after.index >= after.max))
+            val atMinimum = action == "volume_down" && (now <= 0 || after.index == 0)
+            return when {
+                // 0.2.86: the phone blocked the write (no MODIFY_AUDIO_SETTINGS):
+                // being honest about the cause is the whole point of this version.
+                !moved && !after.writable ->
+                    "This app is not allowed to change the phone media volume (the Android " +
+                        "audio-settings permission is missing), so it is still $now percent. " +
+                        "Tell the user honestly that the phone blocked the change; do not " +
+                        "claim the volume changed."
+                !moved && MusicVolumeReport.blockReason(environment) != null ->
+                    "The phone kept the media volume at $now percent because " +
+                        MusicVolumeReport.blockReason(environment) +
+                        ". Tell the user honestly that the phone blocks the change and do not " +
+                        "claim the volume changed." +
+                        (if (environment.isNullOrBlank()) "" else " Phone state: $environment") +
+                        (if (environment?.contains("dev:headset") == true ||
+                            environment?.contains("dev:bt") == true
+                        ) {
+                            " A headset or speaker-level device is connected; safe-media-volume " +
+                                "also applies to those."
+                        } else {
+                            ""
+                        })
+                !moved && atMaximum ->
+                    "The phone media volume is already at its maximum, $now percent. Tell the user that."
+                !moved && atMinimum ->
+                    "The phone media volume is already at its minimum, $now percent. Tell the user that."
+                !moved && controlFailed ->
+                    "The phone refused the volume change and it is still $now percent. Tell the user honestly."
+                !moved && action == "volume_set" && now == requestedPercent ->
+                    "The phone media volume is already $now percent. Tell the user that."
+                !moved ->
+                    "The phone media volume did not move; it is still $now percent. Tell the user honestly " +
+                        "that the phone did not change it. This app used exactly the plain write that moved " +
+                        "the volume on this phone before, so if the level is already high the phone is " +
+                        "probably holding its own safe-volume limit; the only way past that limit is the " +
+                        "phone's own volume-up key and the warning it shows." +
+                        (if (environment.isNullOrBlank()) "" else
+                            " The phone state during the attempt was: $environment — if zen is not " +
+                                "\"all\" or a player took the media stream, say that Do Not Disturb " +
+                                "or another app is stopping the phone from changing media volume.")
+                else ->
+                    "The phone media volume is now $now percent. Tell the user the new percent out loud " +
+                        "in Bengali, like \"এখন $now%\"."
+            }
         }
 
         internal fun playFailureText(issue: YouTubePlaybackIssue): String =

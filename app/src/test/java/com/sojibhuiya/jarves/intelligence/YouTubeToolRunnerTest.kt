@@ -7,6 +7,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -28,8 +29,13 @@ class YouTubeToolRunnerTest {
     private var runner: YouTubeToolRunner? = null
 
     private val results = LinkedBlockingQueue<Triple<String, String, String>>()
+    // 0.2.85: the scheduling each tool response was sent with — SILENT while a
+    // song plays is the whole "stay quiet" mechanism now, so it is asserted.
+    private val scheduling = LinkedBlockingQueue<String>()
     private val browserPlayed = LinkedBlockingQueue<YouTubeVideo>()
     private val controlled = LinkedBlockingQueue<String>()
+    // 0.2.86: the status trail the runner emits for a volume command.
+    private val events = LinkedBlockingQueue<String>()
     private val searched = LinkedBlockingQueue<List<YouTubeVideo>>()
     private val failedPlays = LinkedBlockingQueue<YouTubePlaybackIssue>()
     // 0.2.38: the browser tools.
@@ -41,13 +47,19 @@ class YouTubeToolRunnerTest {
     private var playbackStateJson: String? = null
     private var volumePercent: Int? = 50
     private var musicPlaying: Boolean? = false
+    // 0.2.85: the phone's full volume state and whether Jarves itself is talking.
+    private var volumeStateValue: MusicVolumeState? = null
+    private var assistantSpeaking = false
 
     private fun runner(
         key: String? = "test-key",
         client: YouTubeSearchClient? = null,
         control: suspend (String) -> Unit = { action -> controlled.add(action) },
         volume: suspend () -> Int? = { volumePercent },
-        music: suspend () -> Boolean? = { musicPlaying }
+        music: suspend () -> Boolean? = { musicPlaying },
+        state: (suspend () -> MusicVolumeState?)? = null,
+        environment: (suspend () -> String?)? = null,
+        speaking: suspend () -> Boolean = { assistantSpeaking }
     ): YouTubeToolRunner {
         val searchClient = client ?: YouTubeSearchClient(
             baseUrl = server.url("/").toString().dropLast(1)
@@ -55,7 +67,8 @@ class YouTubeToolRunnerTest {
         return YouTubeToolRunner(
             searchClient = searchClient,
             keyProvider = { key },
-            onResult = { callId, functionName, result, _ ->
+            onResult = { callId, functionName, result, scheduled ->
+                scheduling.add(scheduled)
                 results.add(Triple(callId, functionName, result))
             },
             onBrowserPlay = { video -> browserPlayed.add(video) },
@@ -66,7 +79,11 @@ class YouTubeToolRunnerTest {
             onListLinks = { linksJson },
             onPlaybackState = { playbackStateJson },
             onVolumePercent = volume,
+            onVolumeState = state,
             onMusicPlaying = music,
+            onVolumeEnvironment = environment,
+            onAssistantSpeaking = speaking,
+            onEvent = { line -> events.add(line) },
             onSearchResults = { videos -> searched.add(videos) },
             onPlayFailure = { cause -> failedPlays.add(cause) }
         ).also { runner = it }
@@ -101,6 +118,8 @@ class YouTubeToolRunnerTest {
         playbackStateJson = null
         volumePercent = 50
         musicPlaying = false
+        volumeStateValue = null
+        assistantSpeaking = false
     }
 
     @After
@@ -219,7 +238,11 @@ class YouTubeToolRunnerTest {
     }
 
     @Test
-    fun volumeCommandDoesNotSpeakAboutVolumeWhileAnyPhoneMusicIsPlaying() {
+    fun volumeCommandWhileASongPlaysReportsTheFactAndIsSentSilent() {
+        // 0.2.85: silence during a song is the RESPONSE's scheduling, not an
+        // order written into the result text. 0.2.82–0.2.84 wrote "Do not say
+        // anything about the volume" into the result and the phone test heard
+        // Jarves say "no speaking" over the music.
         var actualPercent = 55
         val r = runner(
             control = { action ->
@@ -232,8 +255,219 @@ class YouTubeToolRunnerTest {
         r.handleControl(YouTubeControlCall("v1", "volume_up"))
         assertEquals("volume_up", controlled.poll(5, TimeUnit.SECONDS))
         val (_, _, result) = awaitResult()
-        assertTrue(result.contains("Do not say anything about the volume"))
-        assertTrue(!result.contains("Tell the user"))
+        assertEquals(LiveToolProtocol.SCHEDULING_SILENT, scheduling.poll(5, TimeUnit.SECONDS))
+        // The fact is still there for the conversation context…
+        assertTrue(result.contains("60 percent"))
+        // …but there is no sentence the model could read out as an instruction.
+        assertFalse(result.contains("Do not say anything"))
+        assertFalse(result.lowercase().contains("no speaking"))
+        assertFalse(result.contains("Tell the user"))
+    }
+
+    @Test
+    fun volumeCommandWithNoSongSpeaksTheVerifiedPercent() {
+        var actualPercent = 55
+        val r = runner(
+            control = { action ->
+                controlled.add(action)
+                actualPercent = 60
+            },
+            volume = { actualPercent },
+            music = { false }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertEquals(LiveToolProtocol.SCHEDULING_WHEN_IDLE, scheduling.poll(5, TimeUnit.SECONDS))
+        assertTrue(result.contains("60 percent"))
+        assertTrue(result.contains("out loud"))
+    }
+
+    @Test
+    fun theBrowserPageDecidesWhetherASongIsPlayingBeforeTheStreamFlag() {
+        // 0.2.85: the page says the song is PAUSED, so the percent is spoken
+        // even though the music stream is still marked active (Jarves' own
+        // voice, or a lingering track, would keep that flag true).
+        var actualPercent = 70
+        playbackStateJson = "{\"paused\":true,\"muted\":false}"
+        val r = runner(
+            control = { action ->
+                controlled.add(action)
+                actualPercent = 75
+            },
+            volume = { actualPercent },
+            music = { true }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertEquals(LiveToolProtocol.SCHEDULING_WHEN_IDLE, scheduling.poll(5, TimeUnit.SECONDS))
+        assertTrue(result.contains("75 percent"))
+
+        // The page says the song is PLAYING: silent, even with no stream flag.
+        playbackStateJson = "{\"paused\":false,\"muted\":false}"
+        val playing = runner(
+            control = { action -> controlled.add(action) },
+            volume = { 80 },
+            music = { false }
+        )
+        playing.handleControl(YouTubeControlCall("v2", "volume_up"))
+        awaitResult()
+        assertEquals(LiveToolProtocol.SCHEDULING_SILENT, scheduling.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun jarvesOwnVoiceIsNotASongSoThePercentIsStillSpoken() {
+        // 0.2.85: isMusicActive() is true while Jarves itself speaks, because
+        // the voice is played as USAGE_ASSISTANT on the music stream. Counting
+        // that as "a song is playing" made Jarves silent exactly when it had to
+        // announce the new percent.
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            volume = { 65 },
+            music = { true },
+            speaking = { true }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertEquals(LiveToolProtocol.SCHEDULING_WHEN_IDLE, scheduling.poll(5, TimeUnit.SECONDS))
+        assertTrue(result.contains("65 percent"))
+
+        // The same command with Jarves silent is a song playing → silent.
+        val quiet = runner(
+            control = { action -> controlled.add(action) },
+            volume = { 65 },
+            music = { true },
+            speaking = { false }
+        )
+        quiet.handleControl(YouTubeControlCall("v2", "volume_up"))
+        awaitResult()
+        assertEquals(LiveToolProtocol.SCHEDULING_SILENT, scheduling.poll(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun volumeQuestionIsAnsweredEvenWhileASongPlays() {
+        // A question is not a command: "এখন volume কত %?" must be spoken even
+        // over music, which is the 0.2.84 phone-test failure.
+        playbackStateJson = "{\"paused\":false,\"muted\":false}"
+        val r = runner(volume = { 80 }, music = { true })
+        r.handleControl(YouTubeControlCall("v1", "volume_get"))
+        val (_, _, result) = awaitResult()
+        assertEquals(LiveToolProtocol.SCHEDULING_WHEN_IDLE, scheduling.poll(5, TimeUnit.SECONDS))
+        assertTrue(result.contains("80 percent"))
+        assertNull(controlled.poll(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun volumeStateReportsTheRealIndexSoAChangeIsProven() {
+        // The phone is on a 15-step scale: the percent alone cannot prove a
+        // step. Index 12 → 13 is a real change (80% → 87%).
+        volumeStateValue = MusicVolumeState(percent = 80, index = 12, max = 15, muted = false)
+        val r = runner(
+            control = { action ->
+                controlled.add(action)
+                volumeStateValue = MusicVolumeState(percent = 87, index = 13, max = 15, muted = false)
+            },
+            state = { volumeStateValue }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("87 percent"))
+        assertTrue(result.contains("out loud"))
+    }
+
+    @Test
+    fun aVolumeCommandThatMovesNothingIsReportedHonestly() {
+        // Same index before and after: the model must not claim a change.
+        volumeStateValue = MusicVolumeState(percent = 53, index = 8, max = 15, muted = false)
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            state = { volumeStateValue }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_set", 55))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("did not move"))
+        assertTrue(result.contains("53 percent"))
+    }
+
+    @Test
+    fun aBlockedVolumeWriteNamesTheMissingPermission() {
+        // 0.2.86: the 0.2.85 phone test — the index never moved and nothing
+        // said why. Without MODIFY_AUDIO_SETTINGS AudioService drops the write
+        // silently, so the result must name the block instead of only saying
+        // "did not move".
+        volumeStateValue = MusicVolumeState(
+            percent = 53, index = 8, max = 15, muted = false, writable = false
+        )
+        val r = runner(control = { action -> controlled.add(action) }, state = { volumeStateValue })
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("not allowed"))
+        assertTrue(result.contains("audio-settings permission"))
+        assertTrue(result.contains("53 percent"))
+        assertFalse(result.contains("out loud"))
+        val trail = generateSequence { events.poll(200, TimeUnit.MILLISECONDS) }
+            .firstOrNull { it.startsWith("volume ") }
+        assertTrue(trail != null && trail.contains("BLOCKED"))
+    }
+
+    @Test
+    fun aChangeThatLandsAfterTheSettleDelayIsStillSeen() {
+        // 0.2.87: the read-back waits VOLUME_SETTLE_MILLIS, so a write applied
+        // on AudioService's own thread is not reported as "did not move".
+        var reads = 0
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            state = {
+                reads++
+                if (reads <= 1) MusicVolumeState(percent = 33, index = 5, max = 15, muted = false)
+                else MusicVolumeState(percent = 40, index = 6, max = 15, muted = false)
+            }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("40 percent"))
+        assertTrue(result.contains("out loud"))
+        assertFalse(result.contains("did not move"))
+    }
+
+    @Test
+    fun aRefusedChangeCarriesThePhoneStateForAnHonestAnswer() {
+        // 0.2.87: the 0.2.86 phone test refused the write with no exception at
+        // all, so a refusal must carry the phone state that explains it.
+        volumeStateValue = MusicVolumeState(percent = 33, index = 5, max = 15, muted = false)
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            state = { volumeStateValue },
+            environment = { "env fixed:no zen:priority players:0 media:no mode:0" }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("did not move"))
+        assertTrue(result.contains("zen:priority"))
+    }
+
+    @Test
+    fun aFixedVolumePhoneIsNamedInsteadOfBlamingTheUser() {
+        volumeStateValue = MusicVolumeState(percent = 33, index = 5, max = 15, muted = false)
+        val r = runner(
+            control = { action -> controlled.add(action) },
+            state = { volumeStateValue },
+            environment = { "env fixed:YES zen:all players:0 media:no mode:0" }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("fixes its own volume"))
+    }
+
+    @Test
+    fun aMutedStreamIsVisibleToTheModel() {
+        val r = runner(
+            volume = { 40 },
+            state = { MusicVolumeState(percent = 40, index = 6, max = 15, muted = true) }
+        )
+        r.handleControl(YouTubeControlCall("v1", "volume_get"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("40 percent"))
+        assertTrue(result.contains("muted"))
     }
 
     @Test

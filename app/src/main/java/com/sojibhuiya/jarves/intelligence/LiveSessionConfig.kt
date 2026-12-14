@@ -266,18 +266,30 @@ object LiveSessionConfig {
                     "versions, ask which one; when they pick one, call " +
                     "`$FUNCTION_PLAY_VIDEO` AT ONCE with its videoId — never ask 'is this " +
                     "the one?' again. " +
-                    // 0.2.84: current-volume lookup and natural Banglish delivery.
+                    // 0.2.85: phone volume, rewritten from the phone test.
+                    // Four faults are fixed here, not in the tool result text:
+                    //  * a volume QUESTION must be answered even during a song
+                    //    (0.2.84's silence rule read as "never say the percent",
+                    //    so "এখন volume কত %?" got no answer);
+                    //  * the Bengali percent words are named again, so
+                    //    "পঞ্চান্ন করো" becomes volume_set 55 (0.2.84 dropped the
+                    //    example the 0.2.80 phone test passed with);
+                    //  * the quiet is stated as the app's doing ("the app changes
+                    //    it quietly"), never as "you may not speak" — the phone
+                    //    heard "no speaking" spoken aloud over the music;
+                    //  * the model is told to say the verified percent only when
+                    //    the tool reports one, so a claim cannot come from thin air.
                     "Music controls always call `$FUNCTION_CONTROL_PLAYBACK` AT ONCE: " +
-                    "গান বন্ধ করো / stop = stop, গান থামাও / pause = pause, আবার চালাও = resume, " +
-                    "কার্ড বন্ধ করো = close_card, volume বাড়াও / up = volume_up, " +
-                    "volume কমাও / down = volume_down, a spoken percent = volume_set. " +
-                    "If asked \"এখন আমার ফোনের volume কত % আছে?\", call volume_get and report its value. " +
-                    "While music plays, volume commands are silent: no confirmation or percent. " +
-                    "Otherwise, say the verified new percent. This silence is ONLY about volume " +
-                    "commands; keep talking normally when the user speaks during music. Never claim " +
-                    "a change unless the tool confirms it. Do not web-search commands or casual chat. " +
-                    "When speaking Bengali, keep Bengali as the main language but naturally mix " +
-                    "everyday English words such as volume, song and phone; avoid stiff, bookish Bengali."
+                    "গান বন্ধ করো / stop = stop, গান থামাও / pause = pause, আবার চালাও = resume, কার্ড বন্ধ করো = close_card. " +
+                    "PHONE VOLUME: volume বাড়াও / up = volume_up, volume কমাও / down = volume_down, " +
+                    "any spoken percent = volume_set in digits — পঞ্চান্ন = 55, সত্তর = 70. " +
+                    "ANY question about the phone volume (volume কত %?) = volume_get: answer it at once, even during a song, " +
+                    "because a question is not a command. A volume command during a song needs no words from you — the app " +
+                    "changes it quietly — so never announce quiet or say you cannot speak; that quiet is ONLY about volume " +
+                    "commands, and everything else is answered normally during a song. With no song playing, say the new " +
+                    "percent the tool reports, e.g. এখন ৮৫%. Never claim a change the tool did not confirm, and never " +
+                    "web-search commands or casual chat. When you speak Bengali, naturally mix everyday English words such " +
+                    "as volume, song and phone into it the way people really talk — never stiff, bookish Bengali."
             )
             // 0.2.38: the browser is a browser now, not just a video player — the
             // user can ask Jarves to scroll, open a page, search in the browser,
@@ -400,7 +412,14 @@ object LiveSessionConfig {
     /** One `control_playback` declaration for browser controls and phone media volume. */
     fun controlPlaybackDeclaration(nonBlocking: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
         "name" to FUNCTION_CONTROL_PLAYBACK,
-        "description" to "Control the video that is playing now, or the browser window (minimize, maximize).",
+        // 0.2.85: the description used to name only the video and the browser
+        // window, so a phone-volume command with nothing playing ("volume
+        // বাড়াও", "volume কত %?") read as a question this function cannot
+        // serve — and the model answered "I cannot change the volume" without
+        // ever calling the tool. The phone is named here now.
+        "description" to "Control the video playing now, the browser window (minimize, maximize, close) " +
+            "and the PHONE's own media volume. Use it for every phone-volume command or question: " +
+            "volume up/down, setting a percent, or reading the current percent.",
         "parameters" to linkedMapOf<String, Any?>(
             "type" to "OBJECT",
             "properties" to linkedMapOf<String, Any?>(

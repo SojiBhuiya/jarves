@@ -64,6 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -116,6 +117,16 @@ fun JarvesHomeScreen(
     connected: Boolean,
     connecting: Boolean,
     status: String,
+    // 0.2.86: the phone's real volume trail ("53% (8/15) → 60% (9/15) ·
+    // setStreamVolume+UI · permission granted"), shown above the avatar status
+    // for every volume command and blank otherwise. Home used to ignore the
+    // `status` argument, so this text was invisible in 0.2.85.
+    volumeReport: String = "",
+    // 0.2.89: the control experiment — one tap runs the working comparison
+    // app's exact volume call (unmute + setStreamVolume(STREAM_MUSIC, +1,
+    // FLAG_SHOW_UI)) with no ladder and no live-session hook, so the same phone
+    // can answer "is this app blocked, or is this session blocked?".
+    onVolumeTest: () -> Unit = {},
     wakeState: WakeWordState,
     wakeListenerAvailable: Boolean,
     // 0.2.49: the 3D avatar — its load state, the WebView controller, the
@@ -388,6 +399,38 @@ fun JarvesHomeScreen(
             // Sci-fi corner brackets, like Stonic's panel frame.
             PanelCornerBrackets(Modifier.fillMaxSize())
         }
+        // 0.2.86: the volume trail. Bright, full width, impossible to miss —
+        // the 0.2.85 status string never reached the screen at all.
+        if (volumeReport.isNotBlank()) {
+            Text(
+                text = volumeReport,
+                color = Color(0xFFFFC56B),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                // 0.2.91: three lines now (result, write-time conditions, env),
+                // so the trail needs room to wrap instead of clipping the
+                // newest facts.
+                maxLines = 10,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp)
+            )
+        }
+        // 0.2.89: the plain volume test — always tappable, so it can be tried
+        // with the Live session OFF and again with it ON.
+        Text(
+            text = "VOLUME TEST +1",
+            color = Color(0xFFFFC56B),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, Color(0xFFFFC56B).copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .clickable { onVolumeTest() }
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        )
         // 0.2.66: make the Live connection state unmistakable at a glance.
         LiveConnectionIndicator(
             connected = connected,

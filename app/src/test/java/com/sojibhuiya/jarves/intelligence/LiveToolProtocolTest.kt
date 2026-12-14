@@ -23,6 +23,46 @@ class LiveToolProtocolTest {
     }
 
     @Test
+    fun parseYouTubeControlCallsSurvivesTheWaysAModelSendsAPercent() {
+        // 0.2.85: the percent can arrive as a number, as a string with a
+        // percent sign, as Bengali numerals, or glued onto the action. Every
+        // one of them must become a usable volume_set.
+        val message = """
+            {"toolCall":{"functionCalls":[
+              {"id":"p1","name":"control_playback","args":{"action":"volume_set","percent":"70%"}},
+              {"id":"p2","name":"control_playback","args":{"action":"volume_set","percent":"৭০"}},
+              {"id":"p3","name":"control_playback","args":{"action":"volume_set:55"}},
+              {"id":"p4","name":"control_playback","args":{"action":"volume_set"}},
+              {"id":"p5","name":"control_playback","args":{"action":"Volume Up"}},
+              {"id":"p6","name":"control_playback","args":{"action":"volume_set","percent":140}}
+            ]}}
+        """.trimIndent()
+        val calls = LiveToolProtocol.parseYouTubeControlCalls(message)
+        assertEquals(6, calls.size)
+        assertEquals(YouTubeControlCall("p1", "volume_set", 70), calls[0])
+        assertEquals(YouTubeControlCall("p2", "volume_set", 70), calls[1])
+        assertEquals(YouTubeControlCall("p3", "volume_set", 55), calls[2])
+        // No percent anywhere: -1, so the runner asks instead of guessing.
+        assertEquals(YouTubeControlCall("p4", "volume_set", -1), calls[3])
+        // A space instead of an underscore still reaches the right action.
+        assertEquals(YouTubeControlCall("p5", "volume_up", -1), calls[4])
+        // Out of range is not a percent.
+        assertEquals(YouTubeControlCall("p6", "volume_set", -1), calls[5])
+    }
+
+    @Test
+    fun percentOfReadsNumbersAndBengaliDigits() {
+        assertEquals(55, LiveToolProtocol.percentOf(55))
+        assertEquals(55, LiveToolProtocol.percentOf("55"))
+        assertEquals(55, LiveToolProtocol.percentOf(" 55 % "))
+        assertEquals(55, LiveToolProtocol.percentOf("৫৫"))
+        assertEquals(100, LiveToolProtocol.percentOf("একশো 100%"))
+        assertEquals(-1, LiveToolProtocol.percentOf("জোরে"))
+        assertEquals(-1, LiveToolProtocol.percentOf(null))
+        assertEquals(-1, LiveToolProtocol.percentOf(101))
+    }
+
+    @Test
     fun parseBrowseCallsReadsActionAndArgs() {
         val message = """{"toolCall":{"functionCalls":[
             {"id":"b1","name":"browse","args":{"action":"scroll_down"}},

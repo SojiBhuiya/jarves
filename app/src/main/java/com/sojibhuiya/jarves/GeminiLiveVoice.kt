@@ -15,6 +15,7 @@ import com.sojibhuiya.jarves.intelligence.LiveScheduler
 import com.sojibhuiya.jarves.intelligence.LiveSocketFlight
 import com.sojibhuiya.jarves.intelligence.LiveTask
 import com.sojibhuiya.jarves.intelligence.MicCallbackGaps
+import com.sojibhuiya.jarves.intelligence.MusicVolumeState
 import com.sojibhuiya.jarves.intelligence.NetworkDown
 import com.sojibhuiya.jarves.system.AndroidLiveScheduler
 import com.sojibhuiya.jarves.system.LiveMicrophone
@@ -149,8 +150,22 @@ internal class GeminiLiveVoice(
     private val onYouTubePlaybackState: (suspend () -> String?)? = null,
     /** Real phone media-volume percent for volume read-back. */
     private val onYouTubeVolumePercent: (suspend () -> Int?)? = null,
+    /**
+     * 0.2.85: the phone's full media-volume state (index, stream max, muted) —
+     * what the tool result reports, so a change that did not happen can never
+     * be claimed, and a muted stream is visible instead of silent.
+     */
+    private val onYouTubeVolumeState: (suspend () -> MusicVolumeState?)? = null,
     /** Whether Android currently reports active phone music playback. */
     private val onYouTubeMusicPlaying: (suspend () -> Boolean?)? = null,
+    /**
+     * 0.2.87: the phone state that decides whether Android accepts a volume
+     * write (fixed volume, DND filter, active players, audio mode) — read only
+     * when a change did not move the index, so the refusal can be explained.
+     */
+    private val onYouTubeVolumeEnvironment: (suspend () -> String?)? = null,
+    /** True while Jarves' own voice is audible, so it is never mistaken for a song. */
+    private val onYouTubeAssistantSpeaking: (suspend () -> Boolean)? = null,
     /**
      * 0.2.40: plugin tools for this session. MainActivity passes ONLY tools
      * from PluginRegistry.enabledTools (enabled AND connected plugins), so a
@@ -551,6 +566,7 @@ internal class GeminiLiveVoice(
 
     private val socket: WebSocket? get() = flight.socket
     @Volatile private var recorder: LiveMicrophone? = null
+
     @Volatile private var player: AudioTrack? = null
     private val playbackQueue = LinkedBlockingQueue<ByteArray>()
     private val playbackActive = AtomicBoolean(false)
@@ -1533,7 +1549,10 @@ internal class GeminiLiveVoice(
             onListLinks = { onYouTubeListLinks?.invoke() },
             onPlaybackState = { onYouTubePlaybackState?.invoke() },
             onVolumePercent = { onYouTubeVolumePercent?.invoke() },
+            onVolumeState = { onYouTubeVolumeState?.invoke() },
             onMusicPlaying = { onYouTubeMusicPlaying?.invoke() },
+            onVolumeEnvironment = { onYouTubeVolumeEnvironment?.invoke() },
+            onAssistantSpeaking = { onYouTubeAssistantSpeaking?.invoke() ?: false },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic
@@ -2243,8 +2262,17 @@ internal class GeminiLiveVoice(
                                 OUTPUT_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
                             )
                             track = AudioTrack.Builder()
+                                // 0.2.92: USAGE_MEDIA, not USAGE_ASSISTANT.
+                                // The 0.2.91 phone test: the media volume was
+                                // at 100% and Jarves' replies were still faint.
+                                // USAGE_ASSISTANT lets a ROM route this app's
+                                // voice to its own volume group, attenuation or
+                                // per-app table that neither the volume keys nor
+                                // Jarves' own volume commands touch. USAGE_MEDIA
+                                // is the stream the user controls — media at
+                                // 100% then means Jarves at 100%.
                                 .setAudioAttributes(AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                    .setUsage(AudioAttributes.USAGE_MEDIA)
                                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                                 .setAudioFormat(AudioFormat.Builder()
                                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -2257,6 +2285,10 @@ internal class GeminiLiveVoice(
                                 // only smooths the gaps between bursts.
                                 .setBufferSizeInBytes(maxOf(minBuffer * 2, OUTPUT_RATE * 2))
                                 .setTransferMode(AudioTrack.MODE_STREAM).build()
+                            // 0.2.92: full gain on the track as well — the
+                            // phone's media volume is the only volume that
+                            // should attenuate Jarves' voice.
+                            runCatching { track.setVolume(1f) }
                             player = track
                             track.play()
                         }

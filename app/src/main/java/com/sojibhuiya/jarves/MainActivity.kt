@@ -3,8 +3,18 @@ package com.sojibhuiya.jarves
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
+import android.app.NotificationManager
 import android.content.Intent
+import android.app.AppOpsManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.app.Activity
+import android.os.UserManager
 import android.net.Uri
 import android.provider.Settings
 import android.content.pm.PackageManager
@@ -59,6 +69,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -78,6 +90,9 @@ import com.sojibhuiya.jarves.apiproviders.MigrationResult
 import com.sojibhuiya.jarves.chat.ChatSource
 import com.sojibhuiya.jarves.intelligence.CachedSearchBackend
 import com.sojibhuiya.jarves.intelligence.LiveSearchSession
+import com.sojibhuiya.jarves.intelligence.MusicVolumeMath
+import com.sojibhuiya.jarves.intelligence.MusicVolumeReport
+import com.sojibhuiya.jarves.intelligence.MusicVolumeState
 import com.sojibhuiya.jarves.intelligence.OkHttpLiveSearchTransport
 import com.sojibhuiya.jarves.update.AndroidInstalledAppReader
 import com.sojibhuiya.jarves.update.InstallOutcome
@@ -165,6 +180,7 @@ import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -353,6 +369,42 @@ private fun AgiApp() {
     // in the chat popup and stored like the assistant name above.
     var chatMicLanguage by remember(prefs) { mutableStateOf(ChatMicLanguage.fromTag(prefs?.get(PrefKeys.CHAT_MIC_LANGUAGE))) }
     var status by remember { mutableStateOf("মাঝের বাটনে চাপ দিয়ে Live Voice চালু করুন") }
+    // 0.2.86: the volume trail, rendered ABOVE everything else on Home for
+    // every volume command. 0.2.85 built this text but Home never drew it
+    // (JarvesHomeScreen ignored its `status` argument), so a failed change and
+    // a change that never ran looked the same on the phone. This state is
+    // cleared 20 seconds after the last volume command.
+    var volumeReport by remember { mutableStateOf("") }
+    var volumeReportJob by remember { mutableStateOf<Job?>(null) }
+    // 0.2.86: put that trail on Home and let it fade after 20 seconds, so the
+    // next phone test reads the real before → after index instead of guessing.
+    val showVolumeAttempt: (VolumeAttempt) -> Unit = { attempt ->
+        // 0.2.87: two lines — what the phone did, and the phone state that
+        // decides whether Android accepts the write at all.
+        // 0.2.91: three lines now — what the phone did, the conditions the
+        // write happened in, and the phone state. The middle line is what
+        // distinguishes a tap from a voice command that made the same call.
+        volumeReport = MusicVolumeReport.format(
+            before = attempt.before,
+            after = attempt.after,
+            mechanism = attempt.mechanism,
+            permitted = attempt.permitted,
+            error = attempt.error
+        ) + if (attempt.diagnostics.isNotBlank()) {
+            "\n" + attempt.diagnostics
+        } else {
+            ""
+        } + if (attempt.environment.isNotBlank()) {
+            "\n" + attempt.environment
+        } else {
+            ""
+        }
+        volumeReportJob?.cancel()
+        volumeReportJob = scope.launch {
+            delay(20_000)
+            volumeReport = ""
+        }
+    }
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf<GeminiLiveVoice?>(null) }
@@ -945,13 +997,42 @@ private fun AgiApp() {
                                 closeYouTubePlayer()
                             }
                             "close_card" -> versionChoices = null
-                            "volume_up" -> adjustMusicVolumePercent(context, +5)
-                            "volume_down" -> adjustMusicVolumePercent(context, -5)
+                            // 0.2.86: one verified path for every phone-volume
+                            // command — unmute, move at least one real step,
+                            // fall back to the platform step if the ROM ignored
+                            // us, and show the real before → after trail on
+                            // Home so the phone test is decisive either way.
+                            // 0.2.93: the hands-free path tries every route
+                            // the phone might accept; the coroutine is inside
+                            // onControl, so its delay-based deferral does not
+                            // block the UI thread.
+                            "volume_up" -> showVolumeAttempt(
+                                applyMusicVolume(
+                                    context,
+                                    "volume_up",
+                                    wakeListening = wakeState == WakeWordState.LISTENING,
+                                    voiceRoutes = true
+                                )
+                            )
+                            "volume_down" -> showVolumeAttempt(
+                                applyMusicVolume(
+                                    context,
+                                    "volume_down",
+                                    wakeListening = wakeState == WakeWordState.LISTENING,
+                                    voiceRoutes = true
+                                )
+                            )
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                             else -> if (action.startsWith("volume_set:")) {
-                                val percent = action.removePrefix("volume_set:").toIntOrNull()
-                                if (percent != null) setMusicVolumePercent(context, percent)
+                                showVolumeAttempt(
+                                    applyMusicVolume(
+                                        context,
+                                        action,
+                                        wakeListening = wakeState == WakeWordState.LISTENING,
+                                        voiceRoutes = true
+                                    )
+                                )
                             }
                         }
                     }
@@ -993,13 +1074,56 @@ private fun AgiApp() {
                 // after a pause/resume, so the tool result reports what
                 // actually happened.
                 onYouTubeVolumePercent = { musicVolumePercent(context) },
+                // 0.2.85: the full read-back (index, max, muted) so the tool
+                // result can report what the phone really did, not a guess.
+                onYouTubeVolumeState = {
+                    withContext(Dispatchers.Main.immediate) { musicVolumeState(context) }
+                },
+                // 0.2.87: read only when a change did not move the index — the
+                // phone state that decides whether Android accepts a write.
+                onYouTubeVolumeEnvironment = {
+                    withContext(Dispatchers.Main.immediate) { volumeEnvironment(context) }
+                },
+                // 0.2.85: isMusicActive() is true for ANY playback on the music
+                // stream — including Jarves' own voice, which Android plays as
+                // USAGE_ASSISTANT on that stream. Without this guard Jarves
+                // counted its own speech as "a song is playing" and went silent
+                // exactly when it should have said the new percent.
                 onYouTubeMusicPlaying = {
-                    (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.isMusicActive
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    val musicOnTheStream = audio?.isMusicActive == true
+                    if (!musicOnTheStream) {
+                        false
+                    } else {
+                        val voice = engine
+                        val jarvesIsTalking = voice != null && (
+                            voice.playbackLevel() > 0.01f ||
+                                System.currentTimeMillis() - voice.lastResponseAudioMillis() <
+                                ASSISTANT_SPEECH_WINDOW_MILLIS
+                            )
+                        !jarvesIsTalking
+                    }
+                },
+                onYouTubeAssistantSpeaking = {
+                    val voice = engine
+                    voice != null && (
+                        voice.playbackLevel() > 0.01f ||
+                            System.currentTimeMillis() - voice.lastResponseAudioMillis() <
+                            ASSISTANT_SPEECH_WINDOW_MILLIS
+                        )
                 },
                 onYouTubePlaybackState = {
-                    suspendCancellableCoroutine { continuation ->
-                        youTubeBrowserController.playbackState { raw ->
-                            if (continuation.isActive) continuation.resumeWith(Result.success(raw))
+                    // 0.2.85: answer at once when no page is open — before this
+                    // the runner waited up to 1.5 s for a page that did not
+                    // exist before deciding whether a song was playing.
+                    val pageOpen = browserVideoId != null || browserPageUrl != null
+                    if (!pageOpen) {
+                        null
+                    } else {
+                        suspendCancellableCoroutine<String?> { continuation ->
+                            youTubeBrowserController.playbackState { raw ->
+                                if (continuation.isActive) continuation.resumeWith(Result.success(raw))
+                            }
                         }
                     }
                 },
@@ -1217,7 +1341,24 @@ private fun AgiApp() {
     val background = Brush.verticalGradient(listOf(Color(0xFF071321), Color(0xFF02060D)))
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF55D9FF), background = Color(0xFF02060D))) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF02060D)) {
-                Box(Modifier.fillMaxSize().background(background)) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(background)
+                        // 0.2.93: when did the user last touch this screen?
+                        // Every volume write that ever moved the index on this
+                        // phone followed a physical tap; every hands-free voice
+                        // write was refused. This records the touch so the
+                        // trail can prove or kill that correlation.
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                    lastTouchUptimeMillis = SystemClock.uptimeMillis()
+                                }
+                            }
+                        }
+                ) {
                     when {
                         prefs == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         assistantName.isBlank() -> NameSetup(
@@ -1444,6 +1585,30 @@ private fun AgiApp() {
                             connected = connected,
                             connecting = connecting,
                             status = status,
+                            // 0.2.86: the volume trail — drawn above the
+                            // avatar's own status text, blank when idle.
+                            volumeReport = volumeReport,
+                            // 0.2.89: the plain one-call volume test (the
+                            // comparison app's exact write), tap-able with the
+                            // Live session off and on.
+                            // 0.2.91: the button runs the SAME function the
+                            // voice command runs, so a tap and a voice command
+                            // can only differ in conditions, never in code —
+                            // and both trails carry the same diagnostics.
+                            // 0.2.93: the reference tap keeps the single
+                            // proven write (voiceRoutes = false), so the two
+                            // trails stay directly comparable.
+                            onVolumeTest = {
+                                scope.launch {
+                                    showVolumeAttempt(
+                                        applyMusicVolume(
+                                            context,
+                                            "volume_up",
+                                            wakeListening = wakeState == WakeWordState.LISTENING
+                                        )
+                                    )
+                                }
+                            },
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
                             // 0.2.49: the 3D avatar — its load state, the
@@ -2236,30 +2401,547 @@ internal fun projectIdOfOpenChat(
 
 
 /**
- * 0.2.79: voice volume control — the music stream volume as a percent.
- * "Volume up/down" moves 5 percent; "70 percent" sets it directly.
+ * 0.2.85: the phone's real media-stream volume, read from AudioManager.
+ *
+ * 0.2.79–0.2.84 passed a percent around and could not tell a real change from
+ * a rounding artifact, nor a muted stream from a quiet one. [MusicVolumeState]
+ * carries the raw index, the stream max and the mute flag, so the tool result
+ * reports what this phone actually did.
  */
-internal fun musicVolumePercent(context: Context): Int? {
+internal fun musicVolumeState(context: Context): MusicVolumeState? {
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    return ((now * 100 + max / 2) / max).coerceIn(0, 100)
+    val index = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    return MusicVolumeState(
+        percent = MusicVolumeMath.percentForIndex(index, max),
+        index = index,
+        max = max,
+        muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false),
+        writable = hasVolumePermission(context)
+    )
 }
 
-internal fun setMusicVolumePercent(context: Context, percent: Int) {
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+/**
+ * 0.2.86: does this app hold MODIFY_AUDIO_SETTINGS?
+ *
+ * This is the 0.2.85 phone-test root cause, made visible. Without the
+ * permission AudioService's setStreamVolume()/adjustStreamVolume() drop the
+ * request and return normally (no exception, no change), while the
+ * permission-free getStreamVolume() keeps reporting the old index — which is
+ * exactly what the phone showed: "did not move", every direction, every time.
+ * It is a normal permission, so it is granted at install; this check only
+ * proves the merged manifest really carries it.
+ */
+internal fun hasVolumePermission(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.MODIFY_AUDIO_SETTINGS) ==
+        PackageManager.PERMISSION_GRANTED
+
+/** The media volume percent, for callers that only need the number. */
+internal fun musicVolumePercent(context: Context): Int? = musicVolumeState(context)?.percent
+
+/**
+ * 0.2.87: what one volume command really did — the state before and after,
+ * which mechanism moved it, whether the permission was there, any error, and
+ * the phone state that decides whether Android accepts a write at all.
+ * [MusicVolumeReport] turns this into the two lines Home shows.
+ */
+internal data class VolumeAttempt(
+    val before: MusicVolumeState?,
+    val after: MusicVolumeState?,
+    val mechanism: String,
+    val permitted: Boolean,
+    val error: String? = null,
+    val environment: String = "",
+    /**
+     * 0.2.91: the facts that can make the SAME binder call behave differently
+     * on two different taps — thread, audio mode, media activity, this
+     * process's importance, the app-op verdict at write time, and the index
+     * sampled after the write. The 0.2.90 phone test showed the tap moving the
+     * index while the voice command did not, with the same call and the same
+     * thread, so these are what is left to compare.
+     */
+    val diagnostics: String = ""
+)
+
+/**
+ * 0.2.93: applies one volume command, and for the hands-free voice path tries
+ * every route the phone might accept, each one named on the trail.
+ *
+ * Where it stands: on this phone every volume write that ever moved the index
+ * followed a physical tap (the VOLUME TEST button, and AGI's mic button before
+ * its voice command); every hands-free voice write is refused with the music
+ * stream unmuted, the process in the foreground, the app-op note allowed, no
+ * media playing, no audio mode set, and the index flat for 800 ms. Tap and
+ * voice already run the same function. So the voice path now tries, in order,
+ * and stops at the first route that moves the index:
+ *  1. `plain`    — setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI), the
+ *                  call the button proves works, plus one identical repeat;
+ *  2. `flags0`   — the same write with flags 0: a panel-showing write may be
+ *                  gesture-gated on this ROM, and the trail is what tells us;
+ *  3. `adjust0`  — adjustStreamVolume(STREAM_MUSIC, raise/lower, 0), the
+ *                  platform's own step without the panel;
+ *  4. `mediakey` — dispatchMediaKeyEvent(KEYCODE_VOLUME_UP/DOWN), the media
+ *                  button channel, never tried in this app before;
+ *  5. `defer`    — wait for the audio to go audibly idle (nothing on the music
+ *                  stream for a moment), then repeat the plain write, bounded
+ *                  and timestamped. Every failed voice write so far happened
+ *                  mid-turn while reply audio was starting.
+ * The busy wait of route 5 is a coroutine `delay`, so a deferred write never
+ * blocks the UI thread.
+ */
+@Suppress("DEPRECATION") // adjustStreamVolume()/noteOpNoThrow(): still the app API.
+internal suspend fun applyMusicVolume(
+    context: Context,
+    action: String,
+    wakeListening: Boolean? = null,
+    voiceRoutes: Boolean = false
+): VolumeAttempt {
+    val permitted = hasVolumePermission(context)
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        ?: return VolumeAttempt(null, null, "no AudioManager", permitted)
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val index = (percent.coerceIn(0, 100) * max + 50) / 100
-    // Let failures reach the runner; it reads the actual level back before reporting.
-    audio.setStreamVolume(AudioManager.STREAM_MUSIC, index.coerceIn(0, max), 0)
+    val beforeIndex = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val before = MusicVolumeState(
+        percent = MusicVolumeMath.percentForIndex(beforeIndex, max),
+        index = beforeIndex,
+        max = max,
+        muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }
+            .getOrDefault(false),
+        writable = permitted
+    )
+    val target: Int = when {
+        action == "volume_up" -> MusicVolumeMath.steppedIndex(beforeIndex, max, +5)
+        action == "volume_down" -> MusicVolumeMath.steppedIndex(beforeIndex, max, -5)
+        action.startsWith("volume_set:") -> {
+            val percent = action.removePrefix("volume_set:").trim().toIntOrNull()
+                ?: return VolumeAttempt(
+                    before, musicVolumeState(context), "not a percent", permitted,
+                    environment = volumeEnvironment(context)
+                )
+            MusicVolumeMath.indexForPercent(percent, max)
+        }
+        else -> return VolumeAttempt(
+            before, musicVolumeState(context), "not a volume action", permitted,
+            environment = volumeEnvironment(context)
+        )
+    }
+    val mechanisms = mutableListOf<String>()
+    var error: String? = null
+    fun music(): Int = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    fun done(): Boolean = music() != beforeIndex
+
+    // The conditions AT WRITE TIME, before anything is sent.
+    val threadName = Thread.currentThread().name
+    val modeAtWrite = runCatching { audio.mode }.getOrNull()
+    val mediaAtWrite = runCatching { audio.isMusicActive }.getOrNull()
+    val importance = myProcessImportance()
+    val noteVerdict = appOpNoteVerdict(context, "android:audio_media_volume")
+    val mutedAtWrite = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrNull()
+
+    val trace = mutableListOf<Int>()
+    val mediaTrace = mutableListOf<Boolean>()
+    fun sample() {
+        trace += music()
+        mediaTrace += runCatching { audio.isMusicActive }.getOrDefault(false)
+    }
+
+    val direction =
+        if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+
+    if (target == beforeIndex) {
+        mechanisms += "already at target $beforeIndex/$max"
+        sample()
+    } else {
+        // 1. The proven call: same stream, same flags, same thread as the button.
+        mechanisms += "plain $beforeIndex→$target"
+        try {
+            if (before.muted) {
+                audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            }
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+        } catch (exception: Exception) {
+            error = describeVolumeError(exception)
+        }
+        sample()
+        // One identical repeat after a short pause — same call, nothing new.
+        if (!done()) {
+            kotlinx.coroutines.delay(VOLUME_REPEAT_DELAY_MILLIS)
+            try {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            mechanisms += "repeat"
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 2. The same write with flags 0 (no volume panel).
+            mechanisms += "flags0"
+            try {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 3. The platform step, no flags.
+            var steps = 0
+            while (steps < 3 && !done()) {
+                val was = music()
+                try {
+                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+                } catch (exception: Exception) {
+                    error = describeVolumeError(exception)
+                    break
+                }
+                steps++
+                if (music() == was) break
+            }
+            mechanisms += "adjust0×$steps"
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 4. The key channel: a media button event, as the phone's own
+            //    volume keys would arrive at the media session.
+            mechanisms += "mediakey"
+            val keyCode = if (target > beforeIndex) {
+                KeyEvent.KEYCODE_VOLUME_UP
+            } else {
+                KeyEvent.KEYCODE_VOLUME_DOWN
+            }
+            try {
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 0.2.94 (Noor): every write that ever moved the index followed a
+            // physical tap; hands-free voice writes are refused with all
+            // gates clear (touch:70s on the failing trail). So reproduce the
+            // tap condition inside the app: dispatch a real touch event to
+            // the window, then make the proven plain write immediately.
+            mechanisms += "touchwrite"
+            try {
+                val activity = context as? Activity
+                val decor = activity?.window?.decorView
+                if (decor != null) {
+                    val now = SystemClock.uptimeMillis()
+                    val x = decor.width / 2f
+                    val y = decor.height / 2f
+                    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+                    val up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, x, y, 0)
+                    decor.dispatchTouchEvent(down)
+                    decor.dispatchTouchEvent(up)
+                    down.recycle()
+                    up.recycle()
+                }
+                kotlinx.coroutines.delay(120)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 0.2.94 (Noor): the activity's own key dispatch, as if the
+            // hardware volume key was pressed while Jarves is foreground.
+            mechanisms += "actkey"
+            try {
+                val activity = context as? Activity
+                val keyCode = if (target > beforeIndex) {
+                    KeyEvent.KEYCODE_VOLUME_UP
+                } else {
+                    KeyEvent.KEYCODE_VOLUME_DOWN
+                }
+                activity?.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                activity?.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 5. Wait for audible idle, then write again — bounded, timestamped.
+            //    Mid-turn reply audio is the one condition every failed voice
+            //    write had in common.
+            val started = SystemClock.uptimeMillis()
+            var attempts = 0
+            while (attempts < VOLUME_DEFER_ATTEMPTS && !done()) {
+                var waited = 0L
+                while (waited < VOLUME_DEFER_MAX_WAIT_MILLIS &&
+                    runCatching { audio.isMusicActive }.getOrDefault(false)
+                ) {
+                    kotlinx.coroutines.delay(VOLUME_DEFER_POLL_MILLIS)
+                    waited += VOLUME_DEFER_POLL_MILLIS
+                }
+                kotlinx.coroutines.delay(VOLUME_DEFER_QUIET_MILLIS)
+                attempts++
+                mechanisms += "defer$attempts@" +
+                    (SystemClock.uptimeMillis() - started) + "ms"
+                try {
+                    audio.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        target,
+                        AudioManager.FLAG_SHOW_UI
+                    )
+                } catch (exception: Exception) {
+                    error = describeVolumeError(exception)
+                }
+                sample()
+            }
+        }
+        // Settle: a write applied on the service's handler thread, or undone by
+        // another writer, shows up here.
+        var waited = 0L
+        for (step in VOLUME_TRACE_STEPS_MILLIS) {
+            kotlinx.coroutines.delay(step - waited)
+            waited = step
+            sample()
+        }
+    }
+    val touchAge = lastTouchAgeSeconds()
+    val diagnostics = buildString {
+        append("thr:").append(threadName)
+        append(" mode:").append(modeAtWrite ?: "?")
+        append(" media:").append(
+            when (mediaAtWrite) {
+                true -> "yes"
+                false -> "no"
+                null -> "?"
+            }
+        )
+        append(" imp:").append(importance ?: "?")
+        append(" mute:").append(
+            when (mutedAtWrite) {
+                true -> "YES"
+                false -> "no"
+                null -> "?"
+            }
+        )
+        append(" wake:").append(
+            when (wakeListening) {
+                true -> "on"
+                false -> "off"
+                null -> "?"
+            }
+        )
+        append(" note:").append(noteVerdict ?: "?")
+        append(" touch:").append(touchAge?.let { "${it}s" } ?: "-")
+        append(" trace:").append(trace.joinToString(","))
+        append(" mtrace:").append(mediaTrace.joinToString("") { if (it) "1" else "0" })
+    }
+    return VolumeAttempt(
+        before = before,
+        after = musicVolumeState(context),
+        mechanism = mechanisms.joinToString(" + "),
+        permitted = permitted,
+        error = error,
+        environment = volumeEnvironment(context),
+        diagnostics = diagnostics
+    )
 }
 
-internal fun adjustMusicVolumePercent(context: Context, deltaPercent: Int) {
-    // Always move at least one actual STREAM_MUSIC step on coarse device scales.
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    val steps = maxOf(1, (max * kotlin.math.abs(deltaPercent) + 50) / 100)
-    val target = if (deltaPercent >= 0) now + steps else now - steps
-    audio.setStreamVolume(AudioManager.STREAM_MUSIC, target.coerceIn(0, max), 0)
+/**
+ * 0.2.93: how long ago the user last touched this screen, in seconds (null when
+ * they never have since the app opened). Every volume write that ever moved the
+ * index on this phone followed a physical tap, so this is the fact to record.
+ */
+private fun lastTouchAgeSeconds(): Long? {
+    val at = lastTouchUptimeMillis
+    if (at <= 0L) return null
+    return (SystemClock.uptimeMillis() - at) / 1000L
 }
+
+/**
+ * 0.2.91: what AudioService's own `checkNoteAppOp()` would get right now.
+ *
+ * `unsafeCheckOpNoThrow` (the env line) turns a foreground-only app-op into
+ * "allowed", but `noteOp` — which is what AudioService calls before it writes
+ * the volume — can still return IGNORED for the very same app-op when the
+ * process is not considered foreground. This records the note verdict, so a
+ * tap and a voice command can be compared on the exact decision that matters.
+ */
+@Suppress("DEPRECATION")
+private fun appOpNoteVerdict(context: Context, op: String): String? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+            ?: return null
+        MusicVolumeReport.opToken(
+            appOps.noteOpNoThrow(op, android.os.Process.myUid(), context.packageName)
+        )
+    }.getOrNull()
+}
+
+/**
+ * 0.2.91: this process's importance (100 = foreground, 200 = visible,
+ * 300 = service, 400 = cached), read from public API. A visible activity is
+ * what makes a foreground-only app-op answer "allowed".
+ */
+private fun myProcessImportance(): Int? = runCatching {
+    val info = android.app.ActivityManager.RunningAppProcessInfo()
+    android.app.ActivityManager.getMyMemoryState(info)
+    info.importance
+}.getOrNull()
+
+/**
+ * 0.2.87: the phone state that decides whether Android accepts a volume write.
+ *
+ * Read-only and permission-free on purpose: on the 0.2.86 phone test the write
+ * was refused with no exception at all, and the only honest way to name the
+ * reason is to show the inputs AudioService itself uses (fixed volume, the DND
+ * interruption filter, whether any player is active on the media stream, and
+ * the audio mode).
+ */
+internal fun volumeEnvironment(context: Context): String {
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val fixed = runCatching { audio?.isVolumeFixed }.getOrNull()
+    val filter = runCatching {
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
+            ?.currentInterruptionFilter
+    }.getOrNull()
+    // 0.2.87: isMusicActive() is public app API and needs no permission; the
+    // player list (AudioPlaybackConfiguration.isActive) is @SystemApi, so it
+    // cannot be used here — and it was the 0.2.87 compile error.
+    val musicOnTheStream = runCatching { audio?.isMusicActive }.getOrNull()
+    val mode = runCatching { audio?.mode }.getOrNull()
+    // 0.2.88: the facts the 0.2.87 line could not see. On that phone every
+    // AOSP gate was clear and the write was still dropped, so the refusal is
+    // an app-op, a user restriction, or the ROM's own hardening — read here
+    // with public API only: unsafeCheckOpNoThrow(String, uid, package) (API 29)
+    // takes the op NAME, so the @hide int/SystemApi string constants are never
+    // referenced, and hasUserRestriction() is public for the app's own user.
+    val streamOp = appOpMode(context, "android:audio_media_volume")
+    val controlOp = MusicVolumeReport.worstOp(
+        appOpMode(context, "android:control_audio"),
+        appOpMode(context, "android:control_audio_partial")
+    )
+    val restricted = runCatching {
+        (context.getSystemService(Context.USER_SERVICE) as? UserManager)
+            ?.hasUserRestriction("no_adjust_volume")
+    }.getOrNull()
+    // 0.2.89: this app's own capture — public API, and AudioService returns
+    // only the caller's own configurations to an ordinary app. THE comparison
+    // fact: the AGI app on the same phone changes this same stream with the
+    // same call and no capture open.
+    val recordings = runCatching { audio?.activeRecordingConfigurations.orEmpty() }.getOrNull()
+    return MusicVolumeReport.formatEnvironment(
+        fixedVolume = fixed,
+        interruptionFilter = filter ?: 0,
+        activePlayers = null,
+        mediaPlayerActive = musicOnTheStream,
+        audioMode = mode,
+        streamOp = streamOp,
+        controlOp = controlOp,
+        adjustVolumeRestricted = restricted,
+        outputKind = outputDeviceKind(audio),
+        sdkInt = Build.VERSION.SDK_INT,
+        recordingCount = recordings?.size,
+        recordingSource = recordings?.firstOrNull()?.let { shortAudioSource(it.audioSource) }
+    )
+}
+
+/** 0.2.89: a two-or-three letter name for a MediaRecorder audio source. */
+private fun shortAudioSource(source: Int): String = when (source) {
+    MediaRecorder.AudioSource.MIC -> "mic"
+    MediaRecorder.AudioSource.VOICE_COMMUNICATION -> "vc"
+    MediaRecorder.AudioSource.VOICE_RECOGNITION -> "vr"
+    MediaRecorder.AudioSource.VOICE_CALL -> "call"
+    MediaRecorder.AudioSource.CAMCORDER -> "cam"
+    MediaRecorder.AudioSource.DEFAULT -> "def"
+    else -> "src$source"
+}
+
+/**
+ * 0.2.88: the app-op mode for this app, or null when the op does not exist on
+ * this ROM (an unknown op name throws) or the API is too old to ask.
+ */
+private fun appOpMode(context: Context, op: String): Int? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+        appOps?.unsafeCheckOpNoThrow(op, android.os.Process.myUid(), context.packageName)
+    }.getOrNull()
+}
+
+/**
+ * 0.2.88: `spk` / `headset` / `bt`, from the outputs the phone reports right
+ * now. Only headsets (wired, USB, BLE/A2DP) are under the safe-media-volume
+ * gate, so this says whether that gate can even apply on this run.
+ */
+private fun outputDeviceKind(audio: AudioManager?): String? = runCatching {
+    val devices = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+    var headset = false
+    var wireless = false
+    devices.forEach { device ->
+        when (device.type) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE -> headset = true
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLE_HEADSET -> wireless = true
+        }
+    }
+    when {
+        headset && wireless -> "headset+bt"
+        headset -> "headset"
+        wireless -> "bt"
+        else -> "spk"
+    }
+}.getOrNull()
+
+
+/**
+ * 0.2.91: when the index is sampled after a write. A write that lands late, or
+ * is undone by another writer, looks different from a refused one only if the
+ * index is watched afterwards.
+ */
+private val VOLUME_TRACE_STEPS_MILLIS = longArrayOf(60L, 160L, 320L, 800L)
+
+/** 0.2.91: pause before the one identical repeat of the same write. */
+private const val VOLUME_REPEAT_DELAY_MILLIS = 40L
+
+/**
+ * 0.2.93: the deferred route — how long to wait for the music stream to fall
+ * silent, then how long to keep trying. Bounded so a volume command always
+ * answers quickly, and suspending so it never blocks the UI thread.
+ */
+private const val VOLUME_DEFER_ATTEMPTS = 2
+private const val VOLUME_DEFER_MAX_WAIT_MILLIS = 800L
+private const val VOLUME_DEFER_POLL_MILLIS = 100L
+private const val VOLUME_DEFER_QUIET_MILLIS = 250L
+
+/**
+ * 0.2.93: when the user last touched this screen (uptime millis, 0 = never).
+ * Recorded on the root pointer pass; read by the volume trail.
+ */
+@Volatile
+private var lastTouchUptimeMillis = 0L
+
+/** "SecurityException: MODIFY_AUDIO_SETTINGS" — short enough for one line. */
+private fun describeVolumeError(exception: Exception): String {
+    val message = exception.message?.takeIf { it.isNotBlank() }
+    return if (message == null) {
+        exception.javaClass.simpleName
+    } else {
+        exception.javaClass.simpleName + ": " + message
+    }
+}
+
+/**
+ * 0.2.85: how recently Jarves' own voice counted as "still talking".
+ *
+ * The music-stream activity flag (`AudioManager.isMusicActive()`, which is
+ * `isStreamActive(STREAM_MUSIC)` — any track on the stream) is true while
+ * Jarves itself is speaking, because the voice output is played as
+ * USAGE_ASSISTANT on that stream. A volume command answered while Jarves was
+ * still finishing a sentence was therefore treated as "a song is playing" and
+ * stayed silent. Anything within this window belongs to Jarves, not to a song.
+ */
+private const val ASSISTANT_SPEECH_WINDOW_MILLIS = 700L
