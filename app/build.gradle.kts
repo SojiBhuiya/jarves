@@ -147,3 +147,36 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 }
 
 
+
+// ---- 0.2.87: make a failing build say WHY, where it can be read.
+// The release workflow's log is not reachable from the build sandbox, so a
+// compile error or a failed assertion used to be an opaque "exit code 1".
+// These two hooks re-print the reason as a GitHub `::error::` workflow command,
+// which GitHub turns into a check-run annotation next to the failed step.
+gradle.taskGraph.afterTask {
+    val taskFailure = state.failure
+    if (taskFailure != null) {
+        val reason = (taskFailure.message ?: taskFailure.toString())
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .take(25)
+            .joinToString(" || ")
+        println("::error::JARVES_TASK_FAILED ${path}: ${reason.take(1900)}")
+    }
+}
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    afterTest(
+        KotlinClosure2<org.gradle.api.tasks.testing.TestDescriptor,
+            org.gradle.api.tasks.testing.TestResult, Unit> { descriptor, result ->
+            val failure = result.exception
+            if (failure != null) {
+                val reason = (failure.message ?: failure.toString()).replace("\n", " ")
+                println(
+                    "::error::JARVES_TEST_FAILED ${descriptor.className}.${descriptor.name}: " +
+                        reason.take(900)
+                )
+            }
+        }
+    )
+}
