@@ -231,7 +231,10 @@ class YouTubeToolRunner(
                 // trail must not look the same as a plain "did not move".
                 var trail = "volume " + describeVolume(volumeBefore) + " → " +
                     describeVolume(after)
-                if (!after.writable) trail += " · BLOCKED (no audio-settings permission)"
+                // `after` is nullable (a read-back can fail): use a safe check.
+                if (after?.writable == false) {
+                    trail += " · BLOCKED (no audio-settings permission)"
+                }
                 onEvent(if (songPlaying) trail + " · song playing" else trail)
                 volumeResultText(volumeBefore, after, songPlaying, action, call.percent, controlFailed)
             }
