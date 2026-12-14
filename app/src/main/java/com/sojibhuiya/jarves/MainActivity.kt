@@ -10,6 +10,8 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.os.UserManager
 import android.net.Uri
 import android.provider.Settings
@@ -65,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -996,18 +1000,24 @@ private fun AgiApp() {
                             // fall back to the platform step if the ROM ignored
                             // us, and show the real before → after trail on
                             // Home so the phone test is decisive either way.
+                            // 0.2.93: the hands-free path tries every route
+                            // the phone might accept; the coroutine is inside
+                            // onControl, so its delay-based deferral does not
+                            // block the UI thread.
                             "volume_up" -> showVolumeAttempt(
                                 applyMusicVolume(
                                     context,
                                     "volume_up",
-                                    wakeListening = wakeState == WakeWordState.LISTENING
+                                    wakeListening = wakeState == WakeWordState.LISTENING,
+                                    voiceRoutes = true
                                 )
                             )
                             "volume_down" -> showVolumeAttempt(
                                 applyMusicVolume(
                                     context,
                                     "volume_down",
-                                    wakeListening = wakeState == WakeWordState.LISTENING
+                                    wakeListening = wakeState == WakeWordState.LISTENING,
+                                    voiceRoutes = true
                                 )
                             )
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
@@ -1017,7 +1027,8 @@ private fun AgiApp() {
                                     applyMusicVolume(
                                         context,
                                         action,
-                                        wakeListening = wakeState == WakeWordState.LISTENING
+                                        wakeListening = wakeState == WakeWordState.LISTENING,
+                                        voiceRoutes = true
                                     )
                                 )
                             }
@@ -1328,7 +1339,24 @@ private fun AgiApp() {
     val background = Brush.verticalGradient(listOf(Color(0xFF071321), Color(0xFF02060D)))
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF55D9FF), background = Color(0xFF02060D))) {
         Surface(Modifier.fillMaxSize(), color = Color(0xFF02060D)) {
-                Box(Modifier.fillMaxSize().background(background)) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(background)
+                        // 0.2.93: when did the user last touch this screen?
+                        // Every volume write that ever moved the index on this
+                        // phone followed a physical tap; every hands-free voice
+                        // write was refused. This records the touch so the
+                        // trail can prove or kill that correlation.
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                    lastTouchUptimeMillis = SystemClock.uptimeMillis()
+                                }
+                            }
+                        }
+                ) {
                     when {
                         prefs == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                         assistantName.isBlank() -> NameSetup(
@@ -1565,14 +1593,19 @@ private fun AgiApp() {
                             // voice command runs, so a tap and a voice command
                             // can only differ in conditions, never in code —
                             // and both trails carry the same diagnostics.
+                            // 0.2.93: the reference tap keeps the single
+                            // proven write (voiceRoutes = false), so the two
+                            // trails stay directly comparable.
                             onVolumeTest = {
-                                showVolumeAttempt(
-                                    applyMusicVolume(
-                                        context,
-                                        "volume_up",
-                                        wakeListening = wakeState == WakeWordState.LISTENING
+                                scope.launch {
+                                    showVolumeAttempt(
+                                        applyMusicVolume(
+                                            context,
+                                            "volume_up",
+                                            wakeListening = wakeState == WakeWordState.LISTENING
+                                        )
                                     )
-                                )
+                                }
                             },
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
@@ -2429,28 +2462,37 @@ internal data class VolumeAttempt(
 )
 
 /**
- * 0.2.91: applies one volume command and records why the identical call can
- * behave differently in two places on this phone.
+ * 0.2.93: applies one volume command, and for the hands-free voice path tries
+ * every route the phone might accept, each one named on the trail.
  *
- * Where 0.2.90 stands: the voice command and the Home button now make the same
- * binder call — `setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI)` — on the
- * same thread, in the same process, and the 0.2.90 phone test still showed the
- * button moving the index while the voice command did not (that time a LOWER,
- * 15 → 14). Direction, level, media activity, DND, app-op mode, permission and
- * the capture are all ruled out. What can still differ between two moments in
- * the same process is: the app-op verdict AudioService itself would get
- * (`noteOp`, not `checkOp` — a foreground-only op answers differently), this
- * process's importance at that instant, the audio mode, and whether the write
- * lands late or is repeated. All four are recorded here, plus the index
- * sampled over 320 ms after the write, and one identical repeat of the same
- * call (a ROM dropping a single write during a session transition would look
- * exactly like a refusal).
+ * Where it stands: on this phone every volume write that ever moved the index
+ * followed a physical tap (the VOLUME TEST button, and AGI's mic button before
+ * its voice command); every hands-free voice write is refused with the music
+ * stream unmuted, the process in the foreground, the app-op note allowed, no
+ * media playing, no audio mode set, and the index flat for 800 ms. Tap and
+ * voice already run the same function. So the voice path now tries, in order,
+ * and stops at the first route that moves the index:
+ *  1. `plain`    — setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI), the
+ *                  call the button proves works, plus one identical repeat;
+ *  2. `flags0`   — the same write with flags 0: a panel-showing write may be
+ *                  gesture-gated on this ROM, and the trail is what tells us;
+ *  3. `adjust0`  — adjustStreamVolume(STREAM_MUSIC, raise/lower, 0), the
+ *                  platform's own step without the panel;
+ *  4. `mediakey` — dispatchMediaKeyEvent(KEYCODE_VOLUME_UP/DOWN), the media
+ *                  button channel, never tried in this app before;
+ *  5. `defer`    — wait for the audio to go audibly idle (nothing on the music
+ *                  stream for a moment), then repeat the plain write, bounded
+ *                  and timestamped. Every failed voice write so far happened
+ *                  mid-turn while reply audio was starting.
+ * The busy wait of route 5 is a coroutine `delay`, so a deferred write never
+ * blocks the UI thread.
  */
 @Suppress("DEPRECATION") // adjustStreamVolume()/noteOpNoThrow(): still the app API.
-internal fun applyMusicVolume(
+internal suspend fun applyMusicVolume(
     context: Context,
     action: String,
-    wakeListening: Boolean? = null
+    wakeListening: Boolean? = null,
+    voiceRoutes: Boolean = false
 ): VolumeAttempt {
     val permitted = hasVolumePermission(context)
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -2484,25 +2526,31 @@ internal fun applyMusicVolume(
     val mechanisms = mutableListOf<String>()
     var error: String? = null
     fun music(): Int = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    fun done(): Boolean = music() != beforeIndex
 
-    // 0.2.91: snapshot the conditions AT WRITE TIME, before anything is sent.
+    // The conditions AT WRITE TIME, before anything is sent.
     val threadName = Thread.currentThread().name
     val modeAtWrite = runCatching { audio.mode }.getOrNull()
     val mediaAtWrite = runCatching { audio.isMusicActive }.getOrNull()
     val importance = myProcessImportance()
     val noteVerdict = appOpNoteVerdict(context, "android:audio_media_volume")
-    // 0.2.92: the mute state at write time. Jarves' own beep mute used to mute
-    // STREAM_MUSIC (removed in 0.2.92), and a ROM that implements mute as
-    // "remember the index, set it aside, restore it later" is a second writer
-    // of the very stream this command changes.
     val mutedAtWrite = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrNull()
 
     val trace = mutableListOf<Int>()
+    val mediaTrace = mutableListOf<Boolean>()
+    fun sample() {
+        trace += music()
+        mediaTrace += runCatching { audio.isMusicActive }.getOrDefault(false)
+    }
+
+    val direction =
+        if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+
     if (target == beforeIndex) {
         mechanisms += "already at target $beforeIndex/$max"
-        trace += music()
+        sample()
     } else {
-        // The proven call: same stream, same flags, same thread as the button.
+        // 1. The proven call: same stream, same flags, same thread as the button.
         mechanisms += "plain $beforeIndex→$target"
         try {
             if (before.muted) {
@@ -2512,29 +2560,102 @@ internal fun applyMusicVolume(
         } catch (exception: Exception) {
             error = describeVolumeError(exception)
         }
-        trace += music()
+        sample()
         // One identical repeat after a short pause — same call, nothing new.
-        // A ROM that drops a single write during a session transition looks
-        // exactly like a refusal, and this costs 40 ms to rule out.
-        if (trace.last() == beforeIndex) {
-            Thread.sleep(VOLUME_REPEAT_DELAY_MILLIS)
+        if (!done()) {
+            kotlinx.coroutines.delay(VOLUME_REPEAT_DELAY_MILLIS)
             try {
                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
             } catch (exception: Exception) {
                 error = describeVolumeError(exception)
             }
             mechanisms += "repeat"
-            trace += music()
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 2. The same write with flags 0 (no volume panel).
+            mechanisms += "flags0"
+            try {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 3. The platform step, no flags.
+            var steps = 0
+            while (steps < 3 && !done()) {
+                val was = music()
+                try {
+                    audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0)
+                } catch (exception: Exception) {
+                    error = describeVolumeError(exception)
+                    break
+                }
+                steps++
+                if (music() == was) break
+            }
+            mechanisms += "adjust0×$steps"
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 4. The key channel: a media button event, as the phone's own
+            //    volume keys would arrive at the media session.
+            mechanisms += "mediakey"
+            val keyCode = if (target > beforeIndex) {
+                KeyEvent.KEYCODE_VOLUME_UP
+            } else {
+                KeyEvent.KEYCODE_VOLUME_DOWN
+            }
+            try {
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            sample()
+        }
+        if (voiceRoutes && !done()) {
+            // 5. Wait for audible idle, then write again — bounded, timestamped.
+            //    Mid-turn reply audio is the one condition every failed voice
+            //    write had in common.
+            val started = SystemClock.uptimeMillis()
+            var attempts = 0
+            while (attempts < VOLUME_DEFER_ATTEMPTS && !done()) {
+                var waited = 0L
+                while (waited < VOLUME_DEFER_MAX_WAIT_MILLIS &&
+                    runCatching { audio.isMusicActive }.getOrDefault(false)
+                ) {
+                    kotlinx.coroutines.delay(VOLUME_DEFER_POLL_MILLIS)
+                    waited += VOLUME_DEFER_POLL_MILLIS
+                }
+                kotlinx.coroutines.delay(VOLUME_DEFER_QUIET_MILLIS)
+                attempts++
+                mechanisms += "defer$attempts@" +
+                    (SystemClock.uptimeMillis() - started) + "ms"
+                try {
+                    audio.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        target,
+                        AudioManager.FLAG_SHOW_UI
+                    )
+                } catch (exception: Exception) {
+                    error = describeVolumeError(exception)
+                }
+                sample()
+            }
         }
         // Settle: a write applied on the service's handler thread, or undone by
         // another writer, shows up here.
         var waited = 0L
         for (step in VOLUME_TRACE_STEPS_MILLIS) {
-            Thread.sleep(step - waited)
+            kotlinx.coroutines.delay(step - waited)
             waited = step
-            trace += music()
+            sample()
         }
     }
+    val touchAge = lastTouchAgeSeconds()
     val diagnostics = buildString {
         append("thr:").append(threadName)
         append(" mode:").append(modeAtWrite ?: "?")
@@ -2561,7 +2682,9 @@ internal fun applyMusicVolume(
             }
         )
         append(" note:").append(noteVerdict ?: "?")
+        append(" touch:").append(touchAge?.let { "${it}s" } ?: "-")
         append(" trace:").append(trace.joinToString(","))
+        append(" mtrace:").append(mediaTrace.joinToString("") { if (it) "1" else "0" })
     }
     return VolumeAttempt(
         before = before,
@@ -2572,6 +2695,17 @@ internal fun applyMusicVolume(
         environment = volumeEnvironment(context),
         diagnostics = diagnostics
     )
+}
+
+/**
+ * 0.2.93: how long ago the user last touched this screen, in seconds (null when
+ * they never have since the app opened). Every volume write that ever moved the
+ * index on this phone followed a physical tap, so this is the fact to record.
+ */
+private fun lastTouchAgeSeconds(): Long? {
+    val at = lastTouchUptimeMillis
+    if (at <= 0L) return null
+    return (SystemClock.uptimeMillis() - at) / 1000L
 }
 
 /**
@@ -2724,6 +2858,23 @@ private val VOLUME_TRACE_STEPS_MILLIS = longArrayOf(60L, 160L, 320L, 800L)
 
 /** 0.2.91: pause before the one identical repeat of the same write. */
 private const val VOLUME_REPEAT_DELAY_MILLIS = 40L
+
+/**
+ * 0.2.93: the deferred route — how long to wait for the music stream to fall
+ * silent, then how long to keep trying. Bounded so a volume command always
+ * answers quickly, and suspending so it never blocks the UI thread.
+ */
+private const val VOLUME_DEFER_ATTEMPTS = 2
+private const val VOLUME_DEFER_MAX_WAIT_MILLIS = 800L
+private const val VOLUME_DEFER_POLL_MILLIS = 100L
+private const val VOLUME_DEFER_QUIET_MILLIS = 250L
+
+/**
+ * 0.2.93: when the user last touched this screen (uptime millis, 0 = never).
+ * Recorded on the root pointer pass; read by the volume trail.
+ */
+@Volatile
+private var lastTouchUptimeMillis = 0L
 
 /** "SecurityException: MODIFY_AUDIO_SETTINGS" — short enough for one line. */
 private fun describeVolumeError(exception: Exception): String {
