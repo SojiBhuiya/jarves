@@ -2,6 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 0.2.86: the root cause of the 0.2.85 phone test. AudioManager.setStreamVolume()
+         and adjustStreamVolume() are gated by the MODIFY_AUDIO_SETTINGS app-op inside
+         AudioService: AudioService.setStreamVolume() forwards
+         callingOrSelfHasAudioSettingsPermission() down to VolumeStreamState.setIndex()
+         and, when the app does not hold the permission, checkNoteAppOp() drops the request
+         and RETURNS — no change, no exception. getStreamVolume() needs no permission, so
+         the read-back honestly reported the unchanged index every time (the "volume বাড়াও
+         / কমাও" phone test). Declaring the permission is what makes the write real.
+         It is a normal (install-time) permission: no runtime prompt. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Only requested from the optional Settings button, for screen-off live voice. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

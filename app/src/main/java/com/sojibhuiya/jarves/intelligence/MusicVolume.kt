@@ -17,12 +17,74 @@ data class MusicVolumeState(
     /** STREAM_MUSIC max index on this device, or -1 when only a percent was available. */
     val max: Int,
     /** True when the media stream is muted on the phone. */
-    val muted: Boolean
+    val muted: Boolean,
+    /**
+     * 0.2.86: false when this app is NOT allowed to write the volume — i.e. it
+     * does not hold MODIFY_AUDIO_SETTINGS. Android then drops every
+     * setStreamVolume()/adjustStreamVolume() call silently, so the honest
+     * read-back below stays unchanged; the tool result can now say *why*.
+     * Defaults to true so percent-only readings do not claim a block.
+     */
+    val writable: Boolean = true
 ) {
     companion object {
         /** A percent-only reading, for callers that only know the percent. */
         fun ofPercent(percent: Int): MusicVolumeState =
             MusicVolumeState(percent.coerceIn(0, 100), -1, -1, false)
+    }
+}
+
+/**
+ * 0.2.86: the one-line volume trail shown on Home for EVERY volume command.
+ *
+ * The 0.2.85 phone test never saw the trail, so a failed change and a change
+ * that never ran looked identical. This line is deliberate about the four
+ * facts that decide the next phone test:
+ *  * the real index/max before → after ("53% (8/15) → 60% (9/15)"),
+ *  * whether the index moved at all ("NO CHANGE" when it did not),
+ *  * which mechanism ran (setStreamVolume / adjustStreamVolume / none),
+ *  * whether this app holds the audio-settings permission, plus any exception.
+ *
+ * Pure JVM (no Android types) so the exact wording is unit-tested.
+ */
+object MusicVolumeReport {
+
+    /** "53% (8/15)", or "53%" for a percent-only reading, or "unknown". */
+    fun cell(state: MusicVolumeState?): String = when {
+        state == null -> "unknown"
+        state.index >= 0 && state.max > 0 -> "${state.percent}% (${state.index}/${state.max})"
+        else -> "${state.percent}%"
+    }
+
+    /** True when the read-back proves the index (or, without an index, the percent) moved. */
+    fun moved(before: MusicVolumeState?, after: MusicVolumeState?): Boolean = when {
+        before == null || after == null -> false
+        before.index >= 0 && after.index >= 0 -> before.index != after.index
+        else -> before.percent != after.percent
+    }
+
+    /**
+     * The full English trail, e.g.
+     * `VOLUME 53% (8/15) → 60% (9/15) · setStreamVolume · permission granted`
+     * or, when the write was dropped,
+     * `VOLUME 53% (8/15) → 53% (8/15) · NO CHANGE · none · permission MISSING`.
+     */
+    fun format(
+        before: MusicVolumeState?,
+        after: MusicVolumeState?,
+        mechanism: String,
+        permitted: Boolean,
+        error: String? = null,
+        songPlaying: Boolean = false
+    ): String {
+        val parts = mutableListOf("VOLUME " + cell(before) + " → " + cell(after))
+        if (!moved(before, after)) parts += "NO CHANGE"
+        if (after?.muted == true) parts += "muted"
+        parts += mechanism.ifBlank { "none" }
+        parts += if (permitted) "permission granted" else "permission MISSING"
+        if (!error.isNullOrBlank()) parts += error.take(80)
+        if (songPlaying) parts += "song playing"
+        return parts.joinToString(" · ")
     }
 }
 

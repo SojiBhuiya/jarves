@@ -64,6 +64,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -116,6 +117,11 @@ fun JarvesHomeScreen(
     connected: Boolean,
     connecting: Boolean,
     status: String,
+    // 0.2.86: the phone's real volume trail ("53% (8/15) → 60% (9/15) ·
+    // setStreamVolume+UI · permission granted"), shown above the avatar status
+    // for every volume command and blank otherwise. Home used to ignore the
+    // `status` argument, so this text was invisible in 0.2.85.
+    volumeReport: String = "",
     wakeState: WakeWordState,
     wakeListenerAvailable: Boolean,
     // 0.2.49: the 3D avatar — its load state, the WebView controller, the
@@ -387,6 +393,21 @@ fun JarvesHomeScreen(
             )
             // Sci-fi corner brackets, like Stonic's panel frame.
             PanelCornerBrackets(Modifier.fillMaxSize())
+        }
+        // 0.2.86: the volume trail. Bright, full width, impossible to miss —
+        // the 0.2.85 status string never reached the screen at all.
+        if (volumeReport.isNotBlank()) {
+            Text(
+                text = volumeReport,
+                color = Color(0xFFFFC56B),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, top = 8.dp)
+            )
         }
         // 0.2.66: make the Live connection state unmistakable at a glance.
         LiveConnectionIndicator(

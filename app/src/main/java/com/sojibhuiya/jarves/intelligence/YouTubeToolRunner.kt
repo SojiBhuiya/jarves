@@ -226,7 +226,12 @@ class YouTubeToolRunner(
                 // percent and the real index/max, plus whether a song was
                 // playing. The phone test can then show where it stopped
                 // instead of us guessing.
-                val trail = "volume " + describeVolume(volumeBefore) + " → " + describeVolume(after)
+                // 0.2.86: say when the app is not even allowed to write the
+                // volume — that is the 0.2.85 phone-test root cause, and the
+                // trail must not look the same as a plain "did not move".
+                var trail = "volume " + describeVolume(volumeBefore) + " → " +
+                    describeVolume(after)
+                if (!after.writable) trail += " · BLOCKED (no audio-settings permission)"
                 onEvent(if (songPlaying) trail + " · song playing" else trail)
                 volumeResultText(volumeBefore, after, songPlaying, action, call.percent, controlFailed)
             }
@@ -555,6 +560,13 @@ class YouTubeToolRunner(
                 (now >= 100 || (after.max > 0 && after.index >= after.max))
             val atMinimum = action == "volume_down" && (now <= 0 || after.index == 0)
             return when {
+                // 0.2.86: the phone blocked the write (no MODIFY_AUDIO_SETTINGS):
+                // being honest about the cause is the whole point of this version.
+                !moved && !after.writable ->
+                    "This app is not allowed to change the phone media volume (the Android " +
+                        "audio-settings permission is missing), so it is still $now percent. " +
+                        "Tell the user honestly that the phone blocked the change; do not " +
+                        "claim the volume changed."
                 !moved && atMaximum ->
                     "The phone media volume is already at its maximum, $now percent. Tell the user that."
                 !moved && atMinimum ->

@@ -79,6 +79,7 @@ import com.sojibhuiya.jarves.chat.ChatSource
 import com.sojibhuiya.jarves.intelligence.CachedSearchBackend
 import com.sojibhuiya.jarves.intelligence.LiveSearchSession
 import com.sojibhuiya.jarves.intelligence.MusicVolumeMath
+import com.sojibhuiya.jarves.intelligence.MusicVolumeReport
 import com.sojibhuiya.jarves.intelligence.MusicVolumeState
 import com.sojibhuiya.jarves.intelligence.OkHttpLiveSearchTransport
 import com.sojibhuiya.jarves.update.AndroidInstalledAppReader
@@ -167,6 +168,7 @@ import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -355,6 +357,29 @@ private fun AgiApp() {
     // in the chat popup and stored like the assistant name above.
     var chatMicLanguage by remember(prefs) { mutableStateOf(ChatMicLanguage.fromTag(prefs?.get(PrefKeys.CHAT_MIC_LANGUAGE))) }
     var status by remember { mutableStateOf("মাঝের বাটনে চাপ দিয়ে Live Voice চালু করুন") }
+    // 0.2.86: the volume trail, rendered ABOVE everything else on Home for
+    // every volume command. 0.2.85 built this text but Home never drew it
+    // (JarvesHomeScreen ignored its `status` argument), so a failed change and
+    // a change that never ran looked the same on the phone. This state is
+    // cleared 20 seconds after the last volume command.
+    var volumeReport by remember { mutableStateOf("") }
+    var volumeReportJob by remember { mutableStateOf<Job?>(null) }
+    // 0.2.86: put that trail on Home and let it fade after 20 seconds, so the
+    // next phone test reads the real before → after index instead of guessing.
+    val showVolumeAttempt: (VolumeAttempt) -> Unit = { attempt ->
+        volumeReport = MusicVolumeReport.format(
+            before = attempt.before,
+            after = attempt.after,
+            mechanism = attempt.mechanism,
+            permitted = attempt.permitted,
+            error = attempt.error
+        )
+        volumeReportJob?.cancel()
+        volumeReportJob = scope.launch {
+            delay(20_000)
+            volumeReport = ""
+        }
+    }
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf<GeminiLiveVoice?>(null) }
@@ -947,16 +972,17 @@ private fun AgiApp() {
                                 closeYouTubePlayer()
                             }
                             "close_card" -> versionChoices = null
-                            // 0.2.85: one verified path for every phone-volume
+                            // 0.2.86: one verified path for every phone-volume
                             // command — unmute, move at least one real step,
                             // fall back to the platform step if the ROM ignored
-                            // us, and let the runner read the real state back.
-                            "volume_up" -> { applyMusicVolume(context, "volume_up") }
-                            "volume_down" -> { applyMusicVolume(context, "volume_down") }
+                            // us, and show the real before → after trail on
+                            // Home so the phone test is decisive either way.
+                            "volume_up" -> showVolumeAttempt(applyMusicVolume(context, "volume_up"))
+                            "volume_down" -> showVolumeAttempt(applyMusicVolume(context, "volume_down"))
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                             else -> if (action.startsWith("volume_set:")) {
-                                applyMusicVolume(context, action)
+                                showVolumeAttempt(applyMusicVolume(context, action))
                             }
                         }
                     }
@@ -1487,6 +1513,9 @@ private fun AgiApp() {
                             connected = connected,
                             connecting = connecting,
                             status = status,
+                            // 0.2.86: the volume trail — drawn above the
+                            // avatar's own status text, blank when idle.
+                            volumeReport = volumeReport,
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
                             // 0.2.49: the 3D avatar — its load state, the
@@ -2294,55 +2323,170 @@ internal fun musicVolumeState(context: Context): MusicVolumeState? {
         percent = MusicVolumeMath.percentForIndex(index, max),
         index = index,
         max = max,
-        muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)
+        muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false),
+        writable = hasVolumePermission(context)
     )
 }
+
+/**
+ * 0.2.86: does this app hold MODIFY_AUDIO_SETTINGS?
+ *
+ * This is the 0.2.85 phone-test root cause, made visible. Without the
+ * permission AudioService's setStreamVolume()/adjustStreamVolume() drop the
+ * request and return normally (no exception, no change), while the
+ * permission-free getStreamVolume() keeps reporting the old index — which is
+ * exactly what the phone showed: "did not move", every direction, every time.
+ * It is a normal permission, so it is granted at install; this check only
+ * proves the merged manifest really carries it.
+ */
+internal fun hasVolumePermission(context: Context): Boolean =
+    context.checkSelfPermission(Manifest.permission.MODIFY_AUDIO_SETTINGS) ==
+        PackageManager.PERMISSION_GRANTED
 
 /** The media volume percent, for callers that only need the number. */
 internal fun musicVolumePercent(context: Context): Int? = musicVolumeState(context)?.percent
 
 /**
- * 0.2.85: applies one volume command ("volume_up", "volume_down",
- * "volume_set:<percent>") and returns the state the phone really ended on.
- *
- * Three fixes over 0.2.84, each one a way the old code could change nothing
- * while reporting success:
- *  * a MUTED media stream is unmuted first — a muted stream still moves its
- *    index, so before this the phone "changed" the volume and stayed silent;
- *  * the step is at least one real STREAM_MUSIC step (see [MusicVolumeMath]);
- *  * if the index did not move, the platform's own step
- *    (ADJUST_RAISE/ADJUST_LOWER) is tried before giving up, because some ROMs
- *    ignore setStreamVolume() from an app that is not the one playing.
- *
- * Failures are not swallowed: the caller reads the returned state back and the
- * tool result reports the real percent.
+ * 0.2.86: what one volume command really did — the state before and after,
+ * which mechanism moved it, whether the permission was there and any error.
+ * [MusicVolumeReport] turns this into the one line Home shows.
  */
-internal fun applyMusicVolume(context: Context, action: String): MusicVolumeState? {
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+internal data class VolumeAttempt(
+    val before: MusicVolumeState?,
+    val after: MusicVolumeState?,
+    val mechanism: String,
+    val permitted: Boolean,
+    val error: String? = null
+)
+
+/**
+ * 0.2.86: applies one volume command ("volume_up", "volume_down",
+ * "volume_set:<percent>") and reports what the phone really ended on.
+ *
+ * Root cause fixed in this version: the manifest did not declare
+ * android.permission.MODIFY_AUDIO_SETTINGS (see [hasVolumePermission]), so from
+ * 0.2.79 to 0.2.85 AudioService silently dropped every write while the
+ * read-back honestly kept returning the unchanged index.
+ *
+ * The two 0.2.85 behaviours that stay: a MUTED stream is unmuted first (a muted
+ * stream moves its index and stays silent), and if the platform ignores the
+ * direct write the platform's own ADJUST_RAISE/ADJUST_LOWER step is used.
+ *
+ * 0.2.86 adds three things the phone test needed:
+ *  * FLAG_SHOW_UI on the write — some ROMs apply a programmatic change only
+ *    when the volume panel is shown, and the panel is the user's own proof;
+ *  * the exception text is KEPT (0.2.85 swallowed it), so a SecurityException
+ *    can no longer hide behind "did not move";
+ *  * the mechanism that actually ran is recorded for the visible trail.
+ */
+internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
+    val permitted = hasVolumePermission(context)
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        ?: return VolumeAttempt(null, null, "no AudioManager", permitted)
     val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val before = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    if (runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }.getOrDefault(false)) {
-        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0) }
-    }
+    val beforeIndex = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val before = MusicVolumeState(
+        percent = MusicVolumeMath.percentForIndex(beforeIndex, max),
+        index = beforeIndex,
+        max = max,
+        muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }
+            .getOrDefault(false),
+        writable = permitted
+    )
     val target: Int = when {
-        action == "volume_up" -> MusicVolumeMath.steppedIndex(before, max, +5)
-        action == "volume_down" -> MusicVolumeMath.steppedIndex(before, max, -5)
+        action == "volume_up" -> MusicVolumeMath.steppedIndex(beforeIndex, max, +5)
+        action == "volume_down" -> MusicVolumeMath.steppedIndex(beforeIndex, max, -5)
         action.startsWith("volume_set:") -> {
             val percent = action.removePrefix("volume_set:").trim().toIntOrNull()
-            if (percent == null) return musicVolumeState(context)
+                ?: return VolumeAttempt(
+                    before, musicVolumeState(context), "not a percent", permitted
+                )
             MusicVolumeMath.indexForPercent(percent, max)
         }
-        else -> return musicVolumeState(context)
+        else -> return VolumeAttempt(
+            before, musicVolumeState(context), "not a volume action", permitted
+        )
     }
-    runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) }
-    var after = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    if (after == before && target != before) {
-        // The ROM ignored setStreamVolume: fall back to the platform's own step.
-        val direction = if (target > before) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-        runCatching { audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, 0) }
-        after = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val mechanisms = mutableListOf<String>()
+    var error: String? = null
+    fun index(): Int = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+    if (target == beforeIndex) {
+        // Already on the requested step (at the end of the scale, or the same
+        // percent on a coarse scale): there is nothing to write, and the trail
+        // must say so instead of pretending a call failed.
+        mechanisms += "already at target"
     }
-    return musicVolumeState(context)
+
+    if (before.muted) {
+        try {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            mechanisms += "unmute"
+        } catch (exception: Exception) {
+            error = describeVolumeError(exception)
+        }
+    }
+    if (index() != target) {
+        mechanisms += "setStreamVolume+UI"
+        try {
+            audio.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                target,
+                AudioManager.FLAG_SHOW_UI
+            )
+        } catch (exception: Exception) {
+            error = describeVolumeError(exception)
+        }
+    }
+    if (index() == beforeIndex && target != beforeIndex) {
+        // The direct write was refused: use the platform's own step, which is
+        // what a hardware volume key does.
+        val direction =
+            if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        var steps = 0
+        while (steps < 3 && index() != target) {
+            try {
+                audio.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    direction,
+                    AudioManager.FLAG_SHOW_UI
+                )
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+                break
+            }
+            steps++
+            if (index() == beforeIndex) break
+        }
+        if (steps > 0) mechanisms += "adjust×$steps"
+    }
+    if (index() != target && target != beforeIndex && mechanisms.none { it.startsWith("adjust") }) {
+        // Last resort: the same write with no flags at all.
+        mechanisms += "setStreamVolume"
+        try {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        } catch (exception: Exception) {
+            error = describeVolumeError(exception)
+        }
+    }
+    val after = musicVolumeState(context)
+    return VolumeAttempt(
+        before = before,
+        after = after,
+        mechanism = mechanisms.joinToString(" + "),
+        permitted = permitted,
+        error = error
+    )
+}
+
+/** "SecurityException: MODIFY_AUDIO_SETTINGS" — short enough for one line. */
+private fun describeVolumeError(exception: Exception): String {
+    val message = exception.message?.takeIf { it.isNotBlank() }
+    return if (message == null) {
+        exception.javaClass.simpleName
+    } else {
+        exception.javaClass.simpleName + ": " + message
+    }
 }
 
 /**

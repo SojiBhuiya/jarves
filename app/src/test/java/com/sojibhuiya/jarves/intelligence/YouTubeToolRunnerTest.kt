@@ -34,6 +34,8 @@ class YouTubeToolRunnerTest {
     private val scheduling = LinkedBlockingQueue<String>()
     private val browserPlayed = LinkedBlockingQueue<YouTubeVideo>()
     private val controlled = LinkedBlockingQueue<String>()
+    // 0.2.86: the status trail the runner emits for a volume command.
+    private val events = LinkedBlockingQueue<String>()
     private val searched = LinkedBlockingQueue<List<YouTubeVideo>>()
     private val failedPlays = LinkedBlockingQueue<YouTubePlaybackIssue>()
     // 0.2.38: the browser tools.
@@ -79,6 +81,7 @@ class YouTubeToolRunnerTest {
             onVolumeState = state,
             onMusicPlaying = music,
             onAssistantSpeaking = speaking,
+            onEvent = { line -> events.add(line) },
             onSearchResults = { videos -> searched.add(videos) },
             onPlayFailure = { cause -> failedPlays.add(cause) }
         ).also { runner = it }
@@ -381,6 +384,27 @@ class YouTubeToolRunnerTest {
         val (_, _, result) = awaitResult()
         assertTrue(result.contains("did not move"))
         assertTrue(result.contains("53 percent"))
+    }
+
+    @Test
+    fun aBlockedVolumeWriteNamesTheMissingPermission() {
+        // 0.2.86: the 0.2.85 phone test — the index never moved and nothing
+        // said why. Without MODIFY_AUDIO_SETTINGS AudioService drops the write
+        // silently, so the result must name the block instead of only saying
+        // "did not move".
+        volumeStateValue = MusicVolumeState(
+            percent = 53, index = 8, max = 15, muted = false, writable = false
+        )
+        val r = runner(control = { action -> controlled.add(action) }, state = { volumeStateValue })
+        r.handleControl(YouTubeControlCall("v1", "volume_up"))
+        val (_, _, result) = awaitResult()
+        assertTrue(result.contains("not allowed"))
+        assertTrue(result.contains("audio-settings permission"))
+        assertTrue(result.contains("53 percent"))
+        assertFalse(result.contains("out loud"))
+        val trail = generateSequence { events.poll(200, TimeUnit.MILLISECONDS) }
+            .firstOrNull { it.startsWith("volume ") }
+        assertTrue(trail != null && trail.contains("BLOCKED"))
     }
 
     @Test
