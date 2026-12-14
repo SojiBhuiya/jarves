@@ -122,6 +122,11 @@ fun JarvesHomeScreen(
     // for every volume command and blank otherwise. Home used to ignore the
     // `status` argument, so this text was invisible in 0.2.85.
     volumeReport: String = "",
+    // 0.2.89: the control experiment — one tap runs the working comparison
+    // app's exact volume call (unmute + setStreamVolume(STREAM_MUSIC, +1,
+    // FLAG_SHOW_UI)) with no ladder and no live-session hook, so the same phone
+    // can answer "is this app blocked, or is this session blocked?".
+    onVolumeTest: () -> Unit = {},
     wakeState: WakeWordState,
     wakeListenerAvailable: Boolean,
     // 0.2.49: the 3D avatar — its load state, the WebView controller, the
@@ -411,6 +416,20 @@ fun JarvesHomeScreen(
                     .padding(start = 14.dp, end = 14.dp, top = 8.dp)
             )
         }
+        // 0.2.89: the plain volume test — always tappable, so it can be tried
+        // with the Live session OFF and again with it ON.
+        Text(
+            text = "VOLUME TEST +1",
+            color = Color(0xFFFFC56B),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, Color(0xFFFFC56B).copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                .clickable { onVolumeTest() }
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        )
         // 0.2.66: make the Live connection state unmistakable at a glance.
         LiveConnectionIndicator(
             connected = connected,

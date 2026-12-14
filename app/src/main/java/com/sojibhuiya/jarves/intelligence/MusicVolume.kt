@@ -109,7 +109,9 @@ object MusicVolumeReport {
         controlOp: Int? = null,
         adjustVolumeRestricted: Boolean? = null,
         outputKind: String? = null,
-        sdkInt: Int? = null
+        sdkInt: Int? = null,
+        recordingCount: Int? = null,
+        recordingSource: String? = null
     ): String {
         val parts = mutableListOf<String>()
         parts.add("fixed:" + when (fixedVolume) {
@@ -139,6 +141,19 @@ object MusicVolumeReport {
             parts.add("res:" + if (adjustVolumeRestricted) "YES" else "no")
         }
         if (sdkInt != null) parts.add("sdk:$sdkInt")
+        // 0.2.89: this app's own capture, e.g. "rec:1/vc". The comparison app
+        // on the same phone changes the media volume with the same call and no
+        // capture open, so this token is the one fact that separates the two
+        // runs.
+        if (recordingCount != null) {
+            parts.add(
+                if (recordingCount > 0 && !recordingSource.isNullOrBlank()) {
+                    "rec:$recordingCount/$recordingSource"
+                } else {
+                    "rec:$recordingCount"
+                }
+            )
+        }
         return "env " + parts.joinToString(" ")
     }
 

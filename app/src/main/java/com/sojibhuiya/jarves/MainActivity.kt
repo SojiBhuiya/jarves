@@ -11,6 +11,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.UserManager
 import android.net.Uri
@@ -397,6 +398,18 @@ private fun AgiApp() {
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf<GeminiLiveVoice?>(null) }
+    // 0.2.89: every volume command goes through one place, so the live
+    // microphone can be closed around the write (the 0.2.88 phone test proved
+    // the write is dropped while the VOICE_COMMUNICATION capture is open, and
+    // the comparison app on the same phone has no capture and works).
+    val runVolumeAttempt: (String) -> VolumeAttempt = { action ->
+        applyMusicVolume(
+            context = context,
+            action = action,
+            pauseMic = { engine?.pauseMicrophoneForVolume() ?: false },
+            resumeMic = { engine?.resumeMicrophoneAfterVolume() }
+        )
+    }
 
     // 0.2.49: the avatar's voice — about 7 times a second, read the real
     // audio level and the speech timestamps from the engine, derive the
@@ -991,12 +1004,12 @@ private fun AgiApp() {
                             // fall back to the platform step if the ROM ignored
                             // us, and show the real before → after trail on
                             // Home so the phone test is decisive either way.
-                            "volume_up" -> showVolumeAttempt(applyMusicVolume(context, "volume_up"))
-                            "volume_down" -> showVolumeAttempt(applyMusicVolume(context, "volume_down"))
+                            "volume_up" -> showVolumeAttempt(runVolumeAttempt("volume_up"))
+                            "volume_down" -> showVolumeAttempt(runVolumeAttempt("volume_down"))
                             "next" -> if (queueIndex >= 0) playQueueIndex(queueIndex + 1)
                             "previous" -> if (queueIndex >= 0) playQueueIndex(queueIndex - 1)
                             else -> if (action.startsWith("volume_set:")) {
-                                showVolumeAttempt(applyMusicVolume(context, action))
+                                showVolumeAttempt(runVolumeAttempt(action))
                             }
                         }
                     }
@@ -1540,6 +1553,12 @@ private fun AgiApp() {
                             // 0.2.86: the volume trail — drawn above the
                             // avatar's own status text, blank when idle.
                             volumeReport = volumeReport,
+                            // 0.2.89: the plain one-call volume test (the
+                            // comparison app's exact write), tap-able with the
+                            // Live session off and on.
+                            onVolumeTest = {
+                                showVolumeAttempt(plainVolumeTest(context))
+                            },
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
                             // 0.2.49: the 3D avatar — its load state, the
@@ -2408,7 +2427,12 @@ internal data class VolumeAttempt(
  * phone test, so a refusal is never a mystery again.
  */
 @Suppress("DEPRECATION") // adjustVolume(): the "suggested stream" path apps still use.
-internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
+internal fun applyMusicVolume(
+    context: Context,
+    action: String,
+    pauseMic: (() -> Boolean)? = null,
+    resumeMic: (() -> Unit)? = null
+): VolumeAttempt {
     val permitted = hasVolumePermission(context)
     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         ?: return VolumeAttempt(null, null, "no AudioManager", permitted)
@@ -2482,7 +2506,35 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
             error = describeVolumeError(exception)
         }
     }
-    // 3. The platform's own step (what a hardware volume key asks for).
+    // 3. 0.2.89: the same write with Jarves' live microphone CLOSED for a
+    //    moment. The 0.2.88 phone test dropped every other mechanism while the
+    //    comparison app on this same phone changed the same stream with the
+    //    same call — and that app holds no capture. So the open
+    //    VOICE_COMMUNICATION capture is the one difference left to test.
+    if (!done() && target != beforeIndex && pauseMic != null) {
+        val held = runCatching { pauseMic() }.getOrDefault(false)
+        if (held) {
+            mechanisms += "mic-off"
+            try {
+                // Give the ROM a moment to drop the capture state before the
+                // write, then keep the mic closed until it is answered.
+                Thread.sleep(MIC_CLOSED_MILLIS)
+                try {
+                    audio.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        target,
+                        AudioManager.FLAG_SHOW_UI
+                    )
+                } catch (exception: Exception) {
+                    error = describeVolumeError(exception)
+                }
+                Thread.sleep(MIC_CLOSED_SETTLE_MILLIS)
+            } finally {
+                runCatching { resumeMic?.invoke() }
+            }
+        }
+    }
+    // 4. The platform's own step (what a hardware volume key asks for).
     if (!done() && target != beforeIndex) {
         val direction =
             if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
@@ -2504,7 +2556,7 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
         }
         if (steps > 0) mechanisms += "step+dnd×$steps"
     }
-    // 4. 0.2.88: the same step, flagged as if it came from a hardware volume
+    // 5. 0.2.88: the same step, flagged as if it came from a hardware volume
     //    key (AudioManager.FLAG_FROM_KEY = 1 << 12, @hide — inlined because the
     //    constant is not app API). A ROM that treats key presses as the only
     //    legitimate volume source looks for exactly this flag.
@@ -2529,7 +2581,7 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
         }
         if (steps > 0) mechanisms += "keyflag×$steps"
     }
-    // 5. 0.2.88: the write sent while THIS app is playing on the media stream —
+    // 6. 0.2.88: the write sent while THIS app is playing on the media stream —
     //    150 ms of silence, volume 0, nothing audible. Android 15+ hardening
     //    (HardeningEnforcer, app-ops android:control_audio /
     //    android:control_audio_partial) and vivo's own gate both refuse public
@@ -2543,7 +2595,7 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
             mechanisms += "track"
         }
     }
-    // 6. The "suggested stream" path — the one the phone's own volume keys use.
+    // 7. The "suggested stream" path — the one the phone's own volume keys use.
     //    It targets whichever stream is active, so the ring volume is watched
     //    and put back if this path changed the ringtone instead of media.
     if (!done() && target != beforeIndex) {
@@ -2589,6 +2641,58 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
 }
 
 /**
+ * 0.2.89: the control experiment — exactly what the working comparison app does
+ * on this same phone, from a plain tap, with no ladder and no live session.
+ *
+ * `SojiBhuiya/Agi-personal-` (0.2.1) raises the media volume on the same vivo
+ * phone with one call: unmute if needed, then
+ * `setStreamVolume(STREAM_MUSIC, index+1, FLAG_SHOW_UI)` — and it holds no
+ * MODIFY_AUDIO_SETTINGS and runs no capture. Jarves' identical first attempt
+ * (mechanism "set" in the ladder) is dropped. Tapping this button with the Live
+ * session OFF and again with it ON separates the two causes:
+ *  * moves both times → the app is fine, the live session is irrelevant, and
+ *    the ladder itself is at fault;
+ *  * moves only with Live OFF → the live session (open capture) is the gate,
+ *    which is what the ladder's "mic-off" mechanism is for;
+ *  * never moves → this app really is blocked on this phone, whatever the
+ *    context, and only the ROM's own controls will change the volume.
+ */
+internal fun plainVolumeTest(context: Context): VolumeAttempt {
+    val permitted = hasVolumePermission(context)
+    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        ?: return VolumeAttempt(null, null, "no AudioManager", permitted)
+    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+    val beforeIndex = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    val muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }
+        .getOrDefault(false)
+    val before = MusicVolumeState(
+        percent = MusicVolumeMath.percentForIndex(beforeIndex, max),
+        index = beforeIndex,
+        max = max,
+        muted = muted,
+        writable = permitted
+    )
+    val target = (beforeIndex + 1).coerceAtMost(max)
+    var error: String? = null
+    try {
+        if (muted) {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        }
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+    } catch (exception: Exception) {
+        error = describeVolumeError(exception)
+    }
+    return VolumeAttempt(
+        before = before,
+        after = musicVolumeState(context),
+        mechanism = "plain+1 ($beforeIndex→$target)",
+        permitted = permitted,
+        error = error,
+        environment = volumeEnvironment(context)
+    )
+}
+
+/**
  * 0.2.87: the phone state that decides whether Android accepts a volume write.
  *
  * Read-only and permission-free on purpose: on the 0.2.86 phone test the write
@@ -2624,6 +2728,11 @@ internal fun volumeEnvironment(context: Context): String {
         (context.getSystemService(Context.USER_SERVICE) as? UserManager)
             ?.hasUserRestriction("no_adjust_volume")
     }.getOrNull()
+    // 0.2.89: this app's own capture — public API, and AudioService returns
+    // only the caller's own configurations to an ordinary app. THE comparison
+    // fact: the AGI app on the same phone changes this same stream with the
+    // same call and no capture open.
+    val recordings = runCatching { audio?.activeRecordingConfigurations.orEmpty() }.getOrNull()
     return MusicVolumeReport.formatEnvironment(
         fixedVolume = fixed,
         interruptionFilter = filter ?: 0,
@@ -2634,8 +2743,21 @@ internal fun volumeEnvironment(context: Context): String {
         controlOp = controlOp,
         adjustVolumeRestricted = restricted,
         outputKind = outputDeviceKind(audio),
-        sdkInt = Build.VERSION.SDK_INT
+        sdkInt = Build.VERSION.SDK_INT,
+        recordingCount = recordings?.size,
+        recordingSource = recordings?.firstOrNull()?.let { shortAudioSource(it.audioSource) }
     )
+}
+
+/** 0.2.89: a two-or-three letter name for a MediaRecorder audio source. */
+private fun shortAudioSource(source: Int): String = when (source) {
+    MediaRecorder.AudioSource.MIC -> "mic"
+    MediaRecorder.AudioSource.VOICE_COMMUNICATION -> "vc"
+    MediaRecorder.AudioSource.VOICE_RECOGNITION -> "vr"
+    MediaRecorder.AudioSource.VOICE_CALL -> "call"
+    MediaRecorder.AudioSource.CAMCORDER -> "cam"
+    MediaRecorder.AudioSource.DEFAULT -> "def"
+    else -> "src$source"
 }
 
 /**
@@ -2763,6 +2885,14 @@ private const val ASSISTANT_SPEECH_WINDOW_MILLIS = 700L
  * name from app code).
  */
 private const val FLAG_FROM_KEY_HIDDEN = 1 shl 12
+
+/**
+ * 0.2.89: how long the live microphone is kept closed around a media volume
+ * write — long enough for the ROM to stop treating Jarves as "capturing", short
+ * enough that the Live stream never notices (the capture loop just pauses).
+ */
+private const val MIC_CLOSED_MILLIS = 150L
+private const val MIC_CLOSED_SETTLE_MILLIS = 60L
 
 /** 0.2.88: the silent-probe track — short, quiet, mono. */
 private const val PROBE_SAMPLE_RATE = 44_100

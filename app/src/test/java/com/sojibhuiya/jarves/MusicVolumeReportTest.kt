@@ -120,6 +120,22 @@ class MusicVolumeReportTest {
                 sdkInt = 34
             )
         )
+        // 0.2.89: this app's own capture, the one fact that separates Jarves
+        // from the working comparison app on the same phone.
+        assertEquals(
+            "env fixed:no zen:all media:no mode:0 rec:0",
+            MusicVolumeReport.formatEnvironment(
+                fixedVolume = false, interruptionFilter = 1, activePlayers = null,
+                mediaPlayerActive = false, audioMode = 0, recordingCount = 0
+            )
+        )
+        assertTrue(
+            MusicVolumeReport.formatEnvironment(
+                fixedVolume = false, interruptionFilter = 1, activePlayers = null,
+                mediaPlayerActive = false, audioMode = 0,
+                recordingCount = 1, recordingSource = "vc"
+            ).contains("rec:1/vc")
+        )
         val dnd = MusicVolumeReport.formatEnvironment(
             fixedVolume = false,
             interruptionFilter = 2,
