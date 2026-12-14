@@ -375,13 +375,20 @@ private fun AgiApp() {
     val showVolumeAttempt: (VolumeAttempt) -> Unit = { attempt ->
         // 0.2.87: two lines — what the phone did, and the phone state that
         // decides whether Android accepts the write at all.
+        // 0.2.91: three lines now — what the phone did, the conditions the
+        // write happened in, and the phone state. The middle line is what
+        // distinguishes a tap from a voice command that made the same call.
         volumeReport = MusicVolumeReport.format(
             before = attempt.before,
             after = attempt.after,
             mechanism = attempt.mechanism,
             permitted = attempt.permitted,
             error = attempt.error
-        ) + if (attempt.environment.isNotBlank()) {
+        ) + if (attempt.diagnostics.isNotBlank()) {
+            "\n" + attempt.diagnostics
+        } else {
+            ""
+        } + if (attempt.environment.isNotBlank()) {
             "\n" + attempt.environment
         } else {
             ""
@@ -1536,8 +1543,12 @@ private fun AgiApp() {
                             // 0.2.89: the plain one-call volume test (the
                             // comparison app's exact write), tap-able with the
                             // Live session off and on.
+                            // 0.2.91: the button runs the SAME function the
+                            // voice command runs, so a tap and a voice command
+                            // can only differ in conditions, never in code —
+                            // and both trails carry the same diagnostics.
                             onVolumeTest = {
-                                showVolumeAttempt(plainVolumeTest(context))
+                                showVolumeAttempt(applyMusicVolume(context, "volume_up"))
                             },
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
@@ -2381,31 +2392,37 @@ internal data class VolumeAttempt(
     val mechanism: String,
     val permitted: Boolean,
     val error: String? = null,
-    val environment: String = ""
+    val environment: String = "",
+    /**
+     * 0.2.91: the facts that can make the SAME binder call behave differently
+     * on two different taps — thread, audio mode, media activity, this
+     * process's importance, the app-op verdict at write time, and the index
+     * sampled after the write. The 0.2.90 phone test showed the tap moving the
+     * index while the voice command did not, with the same call and the same
+     * thread, so these are what is left to compare.
+     */
+    val diagnostics: String = ""
 )
 
 /**
- * 0.2.90: applies one volume command ("volume_up", "volume_down",
- * "volume_set:<percent>") with the one call this phone has proved it accepts.
+ * 0.2.91: applies one volume command and records why the identical call can
+ * behave differently in two places on this phone.
  *
- * 0.2.89 on the phone settled the mystery with the VOLUME TEST button: the
- * plain comparison-app call — unmute if needed, then
- * `setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI)` — moves the media
- * index inside Jarves itself, with Live off (5 → 6) AND with Live on and the
- * VOICE_COMMUNICATION capture open (6 → 7). So the app is not blocked, the
- * capture is not the gate, and the background thread is not the gate either
- * (the control callback already runs on the main thread, like the button).
- *
- * What was left was the ladder itself: seven rungs, none of which was ever
- * proved to work, wrapping the one call that is. This version makes the voice
- * command do exactly what the button does — one plain write — and nothing
- * else, so the trail is unambiguous:
- *  * index moves → the command worked, and the percent can be announced;
- *  * index stays → the phone refused this exact call at this level, and no
- *    other mechanism is pretending to be a fix.
- * The read-back is always the phone's own index, never the request.
+ * Where 0.2.90 stands: the voice command and the Home button now make the same
+ * binder call — `setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI)` — on the
+ * same thread, in the same process, and the 0.2.90 phone test still showed the
+ * button moving the index while the voice command did not (that time a LOWER,
+ * 15 → 14). Direction, level, media activity, DND, app-op mode, permission and
+ * the capture are all ruled out. What can still differ between two moments in
+ * the same process is: the app-op verdict AudioService itself would get
+ * (`noteOp`, not `checkOp` — a foreground-only op answers differently), this
+ * process's importance at that instant, the audio mode, and whether the write
+ * lands late or is repeated. All four are recorded here, plus the index
+ * sampled over 320 ms after the write, and one identical repeat of the same
+ * call (a ROM dropping a single write during a session transition would look
+ * exactly like a refusal).
  */
-@Suppress("DEPRECATION") // adjustStreamVolume(): still the app API for mute.
+@Suppress("DEPRECATION") // adjustStreamVolume()/noteOpNoThrow(): still the app API.
 internal fun applyMusicVolume(
     context: Context,
     action: String
@@ -2441,11 +2458,21 @@ internal fun applyMusicVolume(
     }
     val mechanisms = mutableListOf<String>()
     var error: String? = null
+    fun music(): Int = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
 
+    // 0.2.91: snapshot the conditions AT WRITE TIME, before anything is sent.
+    val threadName = Thread.currentThread().name
+    val modeAtWrite = runCatching { audio.mode }.getOrNull()
+    val mediaAtWrite = runCatching { audio.isMusicActive }.getOrNull()
+    val importance = myProcessImportance()
+    val noteVerdict = appOpNoteVerdict(context, "android:audio_media_volume")
+
+    val trace = mutableListOf<Int>()
     if (target == beforeIndex) {
         mechanisms += "already at target $beforeIndex/$max"
+        trace += music()
     } else {
-        // The proven call. Same stream, same flags, same thread as the tap.
+        // The proven call: same stream, same flags, same thread as the button.
         mechanisms += "plain $beforeIndex→$target"
         try {
             if (before.muted) {
@@ -2455,6 +2482,42 @@ internal fun applyMusicVolume(
         } catch (exception: Exception) {
             error = describeVolumeError(exception)
         }
+        trace += music()
+        // One identical repeat after a short pause — same call, nothing new.
+        // A ROM that drops a single write during a session transition looks
+        // exactly like a refusal, and this costs 40 ms to rule out.
+        if (trace.last() == beforeIndex) {
+            Thread.sleep(VOLUME_REPEAT_DELAY_MILLIS)
+            try {
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+            mechanisms += "repeat"
+            trace += music()
+        }
+        // Settle: a write applied on the service's handler thread, or undone by
+        // another writer, shows up here.
+        var waited = 0L
+        for (step in VOLUME_TRACE_STEPS_MILLIS) {
+            Thread.sleep(step - waited)
+            waited = step
+            trace += music()
+        }
+    }
+    val diagnostics = buildString {
+        append("thr:").append(threadName)
+        append(" mode:").append(modeAtWrite ?: "?")
+        append(" media:").append(
+            when (mediaAtWrite) {
+                true -> "yes"
+                false -> "no"
+                null -> "?"
+            }
+        )
+        append(" imp:").append(importance ?: "?")
+        append(" note:").append(noteVerdict ?: "?")
+        append(" trace:").append(trace.joinToString(","))
     }
     return VolumeAttempt(
         before = before,
@@ -2462,59 +2525,42 @@ internal fun applyMusicVolume(
         mechanism = mechanisms.joinToString(" + "),
         permitted = permitted,
         error = error,
-        environment = volumeEnvironment(context)
+        environment = volumeEnvironment(context),
+        diagnostics = diagnostics
     )
 }
 
 /**
- * 0.2.90: the reference call, kept as a button for one more round.
+ * 0.2.91: what AudioService's own `checkNoteAppOp()` would get right now.
  *
- * 0.2.89's three phone tests answered the question this button was built for:
- * the plain comparison-app call (unmute, then
- * `setStreamVolume(STREAM_MUSIC, target, FLAG_SHOW_UI)`) moves the media index
- * inside Jarves itself with Live off (5 → 6) *and* with Live on and the
- * VOICE_COMMUNICATION capture open (6 → 7), while the seven-rung voice ladder
- * still reported NO CHANGE. The voice command now makes this same call and
- * nothing else, so this button is kept only as a like-for-like reference: tap
- * it at the level the voice command refuses, and the two lines together say
- * whether the phone refuses the call at that level (tap fails too) or whether
- * the voice path still differs (tap moves). Remove it once the voice path is
- * proven on the phone.
+ * `unsafeCheckOpNoThrow` (the env line) turns a foreground-only app-op into
+ * "allowed", but `noteOp` — which is what AudioService calls before it writes
+ * the volume — can still return IGNORED for the very same app-op when the
+ * process is not considered foreground. This records the note verdict, so a
+ * tap and a voice command can be compared on the exact decision that matters.
  */
-internal fun plainVolumeTest(context: Context): VolumeAttempt {
-    val permitted = hasVolumePermission(context)
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        ?: return VolumeAttempt(null, null, "no AudioManager", permitted)
-    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    val beforeIndex = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-    val muted = runCatching { audio.isStreamMute(AudioManager.STREAM_MUSIC) }
-        .getOrDefault(false)
-    val before = MusicVolumeState(
-        percent = MusicVolumeMath.percentForIndex(beforeIndex, max),
-        index = beforeIndex,
-        max = max,
-        muted = muted,
-        writable = permitted
-    )
-    val target = (beforeIndex + 1).coerceAtMost(max)
-    var error: String? = null
-    try {
-        if (muted) {
-            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
-        }
-        audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
-    } catch (exception: Exception) {
-        error = describeVolumeError(exception)
-    }
-    return VolumeAttempt(
-        before = before,
-        after = musicVolumeState(context),
-        mechanism = "plain+1 ($beforeIndex→$target)",
-        permitted = permitted,
-        error = error,
-        environment = volumeEnvironment(context)
-    )
+@Suppress("DEPRECATION")
+private fun appOpNoteVerdict(context: Context, op: String): String? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+            ?: return null
+        MusicVolumeReport.opToken(
+            appOps.noteOpNoThrow(op, android.os.Process.myUid(), context.packageName)
+        )
+    }.getOrNull()
 }
+
+/**
+ * 0.2.91: this process's importance (100 = foreground, 200 = visible,
+ * 300 = service, 400 = cached), read from public API. A visible activity is
+ * what makes a foreground-only app-op answer "allowed".
+ */
+private fun myProcessImportance(): Int? = runCatching {
+    val info = android.app.ActivityManager.RunningAppProcessInfo()
+    android.app.ActivityManager.getMyMemoryState(info)
+    info.importance
+}.getOrNull()
 
 /**
  * 0.2.87: the phone state that decides whether Android accepts a volume write.
@@ -2624,6 +2670,16 @@ private fun outputDeviceKind(audio: AudioManager?): String? = runCatching {
     }
 }.getOrNull()
 
+
+/**
+ * 0.2.91: when the index is sampled after a write. A write that lands late, or
+ * is undone by another writer, looks different from a refused one only if the
+ * index is watched afterwards.
+ */
+private val VOLUME_TRACE_STEPS_MILLIS = longArrayOf(60L, 160L, 320L)
+
+/** 0.2.91: pause before the one identical repeat of the same write. */
+private const val VOLUME_REPEAT_DELAY_MILLIS = 40L
 
 /** "SecurityException: MODIFY_AUDIO_SETTINGS" — short enough for one line. */
 private fun describeVolumeError(exception: Exception): String {

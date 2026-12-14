@@ -408,9 +408,10 @@ fun JarvesHomeScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
-                // 0.2.88: the env line grew (dev/op/ctl/res/sdk), so the trail
-                // needs room to wrap instead of clipping the newest facts.
-                maxLines = 8,
+                // 0.2.91: three lines now (result, write-time conditions, env),
+                // so the trail needs room to wrap instead of clipping the
+                // newest facts.
+                maxLines = 10,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 14.dp, end = 14.dp, top = 8.dp)
