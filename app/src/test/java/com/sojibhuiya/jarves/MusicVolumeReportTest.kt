@@ -89,37 +89,6 @@ class MusicVolumeReportTest {
     }
 
     @Test
-    fun theEnvironmentLineNamesTheGatesAudioServiceUses() {
-        // 0.2.87: fixed volume, DND and another app owning the media stream are
-        // the three silent refusals in Android 14's AudioService.
-        assertEquals(
-            "env fixed:no zen:all players:0 media:no mode:0",
-            MusicVolumeReport.formatEnvironment(
-                fixedVolume = false,
-                interruptionFilter = 1,
-                activePlayers = 0,
-                mediaPlayerActive = false,
-                audioMode = 0
-            )
-        )
-        val dnd = MusicVolumeReport.formatEnvironment(
-            fixedVolume = false,
-            interruptionFilter = 2,
-            activePlayers = 1,
-            mediaPlayerActive = true,
-            audioMode = 0
-        )
-        assertTrue(dnd.contains("zen:priority"))
-        assertTrue(dnd.contains("media:yes"))
-        assertTrue(
-            MusicVolumeReport.formatEnvironment(
-                fixedVolume = true, interruptionFilter = 0, activePlayers = null,
-                mediaPlayerActive = null, audioMode = null
-            ) == "env fixed:YES zen:?"
-        )
-    }
-
-    @Test
     fun percentOnlyReadingsCompareByPercent() {
         assertTrue(MusicVolumeReport.moved(MusicVolumeState.ofPercent(40), MusicVolumeState.ofPercent(47)))
         assertFalse(MusicVolumeReport.moved(MusicVolumeState.ofPercent(40), MusicVolumeState.ofPercent(40)))

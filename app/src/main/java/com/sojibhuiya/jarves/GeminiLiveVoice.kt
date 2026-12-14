@@ -158,12 +158,6 @@ internal class GeminiLiveVoice(
     private val onYouTubeVolumeState: (suspend () -> MusicVolumeState?)? = null,
     /** Whether Android currently reports active phone music playback. */
     private val onYouTubeMusicPlaying: (suspend () -> Boolean?)? = null,
-    /**
-     * 0.2.87: the phone state that decides whether Android accepts a volume
-     * write (fixed volume, DND filter, active players, audio mode) — read only
-     * when a change did not move the index, so the refusal can be explained.
-     */
-    private val onYouTubeVolumeEnvironment: (suspend () -> String?)? = null,
     /** True while Jarves' own voice is audible, so it is never mistaken for a song. */
     private val onYouTubeAssistantSpeaking: (suspend () -> Boolean)? = null,
     /**
@@ -1550,7 +1544,6 @@ internal class GeminiLiveVoice(
             onVolumePercent = { onYouTubeVolumePercent?.invoke() },
             onVolumeState = { onYouTubeVolumeState?.invoke() },
             onMusicPlaying = { onYouTubeMusicPlaying?.invoke() },
-            onVolumeEnvironment = { onYouTubeVolumeEnvironment?.invoke() },
             onAssistantSpeaking = { onYouTubeAssistantSpeaking?.invoke() ?: false },
             onSearchResults = { videos -> onYouTubeSearchResults?.invoke(videos) },
             onPlayFailure = { issue ->

@@ -4,8 +4,6 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.app.NotificationManager
-import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
@@ -377,7 +375,7 @@ private fun AgiApp() {
             mechanism = attempt.mechanism,
             permitted = attempt.permitted,
             error = attempt.error
-        ) + if (attempt.environment.isNotBlank()) "\n" + attempt.environment else ""
+        )
         volumeReportJob?.cancel()
         volumeReportJob = scope.launch {
             delay(20_000)
@@ -1032,11 +1030,6 @@ private fun AgiApp() {
                 // result can report what the phone really did, not a guess.
                 onYouTubeVolumeState = {
                     withContext(Dispatchers.Main.immediate) { musicVolumeState(context) }
-                },
-                // 0.2.87: only read when a change did not move the index — the
-                // phone state that decides whether Android accepts a write.
-                onYouTubeVolumeEnvironment = {
-                    withContext(Dispatchers.Main.immediate) { volumeEnvironment(context) }
                 },
                 // 0.2.85: isMusicActive() is true for ANY playback on the music
                 // stream — including Jarves' own voice, which Android plays as
@@ -2366,8 +2359,7 @@ internal data class VolumeAttempt(
     val after: MusicVolumeState?,
     val mechanism: String,
     val permitted: Boolean,
-    val error: String? = null,
-    val environment: String = ""
+    val error: String? = null
 )
 
 /**
@@ -2413,14 +2405,12 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
         action.startsWith("volume_set:") -> {
             val percent = action.removePrefix("volume_set:").trim().toIntOrNull()
                 ?: return VolumeAttempt(
-                    before, musicVolumeState(context), "not a percent", permitted,
-                    environment = volumeEnvironment(context)
+                    before, musicVolumeState(context), "not a percent", permitted
                 )
             MusicVolumeMath.indexForPercent(percent, max)
         }
         else -> return VolumeAttempt(
-            before, musicVolumeState(context), "not a volume action", permitted,
-            environment = volumeEnvironment(context)
+            before, musicVolumeState(context), "not a volume action", permitted
         )
     }
     val mechanisms = mutableListOf<String>()
@@ -2529,41 +2519,7 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
         after = musicVolumeState(context),
         mechanism = mechanisms.joinToString(" + "),
         permitted = permitted,
-        error = error,
-        environment = volumeEnvironment(context)
-    )
-}
-
-/**
- * 0.2.87: the phone state that decides whether Android accepts a volume write.
- *
- * Read-only and permission-free on purpose: on the 0.2.86 phone test the write
- * was refused with no exception at all, and the only honest way to name the
- * reason is to show the inputs AudioService uses (fixed volume, DND/interruption
- * filter, whether any player is active on the media stream, and the audio mode).
- */
-internal fun volumeEnvironment(context: Context): String {
-    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    val fixed = runCatching { audio?.isVolumeFixed }.getOrNull()
-    val filter = runCatching {
-        (context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager)
-            ?.currentInterruptionFilter
-    }.getOrNull()
-    val players = runCatching { audio?.activePlaybackConfigurations }.getOrNull()
-    val activePlayers = players?.let { list -> list.count { it.isActive } }
-    val mediaActive = players?.let { list ->
-        list.any {
-            it.isActive &&
-                it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA
-        }
-    }
-    val mode = runCatching { audio?.mode }.getOrNull()
-    return MusicVolumeReport.formatEnvironment(
-        fixedVolume = fixed,
-        interruptionFilter = filter ?: 0,
-        activePlayers = activePlayers,
-        mediaPlayerActive = mediaActive,
-        audioMode = mode
+        error = error
     )
 }
 
