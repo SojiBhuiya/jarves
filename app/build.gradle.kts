@@ -153,15 +153,16 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 // compile error or a failed assertion used to be an opaque "exit code 1".
 // These two hooks re-print the reason as a GitHub `::error::` workflow command,
 // which GitHub turns into a check-run annotation next to the failed step.
-gradle.taskGraph.afterTask {
-    val taskFailure = state.failure
+println("::warning::JARVES_BUILD_SCRIPT_LOADED 0.2.87")
+gradle.taskGraph.afterTask { finishedTask ->
+    val taskFailure = finishedTask.state.failure
     if (taskFailure != null) {
         val reason = (taskFailure.message ?: taskFailure.toString())
             .lineSequence()
             .filter { it.isNotBlank() }
             .take(25)
             .joinToString(" || ")
-        println("::error::JARVES_TASK_FAILED ${path}: ${reason.take(1900)}")
+        println("::error::JARVES_TASK_FAILED ${finishedTask.path}: ${reason.take(1900)}")
     }
 }
 
