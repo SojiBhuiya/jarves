@@ -227,7 +227,7 @@ class YouTubeToolRunner(
                 // playing. The phone test can then show where it stopped
                 // instead of us guessing.
                 val trail = "volume " + describeVolume(volumeBefore) + " → " + describeVolume(after)
-                onEvent(if (songPlaying) trail + " · গান চলছে" else trail)
+                onEvent(if (songPlaying) trail + " · song playing" else trail)
                 volumeResultText(volumeBefore, after, songPlaying, action, call.percent, controlFailed)
             }
             else -> "Playback: $action."
@@ -483,7 +483,7 @@ class YouTubeToolRunner(
 
         /** 0.2.85: "80% (12/15)" — the percent plus the real scale, for the status line. */
         internal fun describeVolume(state: MusicVolumeState?): String {
-            if (state == null) return "অজানা"
+            if (state == null) return "unknown"
             return if (state.index >= 0 && state.max > 0) {
                 "${state.percent}% (${state.index}/${state.max})"
             } else {
