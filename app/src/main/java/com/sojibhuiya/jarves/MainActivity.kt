@@ -2630,8 +2630,10 @@ internal suspend fun applyMusicVolume(
                 val decor = activity?.window?.decorView
                 if (decor != null) {
                     val now = SystemClock.uptimeMillis()
-                    val x = decor.width / 2f
-                    val y = decor.height / 2f
+                    // Top-left corner: a centre touch lands on the avatar
+                    // and toggles Live off (seen on the 0.2.94 phone test).
+                    val x = 4f
+                    val y = 4f
                     val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
                     val up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, x, y, 0)
                     decor.dispatchTouchEvent(down)
