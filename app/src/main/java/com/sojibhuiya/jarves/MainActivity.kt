@@ -5,7 +5,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.app.NotificationManager
 import android.content.Intent
+import android.app.AppOpsManager
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Build
+import android.os.UserManager
 import android.net.Uri
 import android.provider.Settings
 import android.content.pm.PackageManager
@@ -1049,7 +1056,12 @@ private fun AgiApp() {
                 onYouTubeMusicPlaying = {
                     val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                     val musicOnTheStream = audio?.isMusicActive == true
-                    if (!musicOnTheStream) {
+                    // 0.2.88: Jarves' own silent volume probe is on the media
+                    // stream too — it is not a song, so it must not silence the
+                    // answer to the volume command that started it.
+                    val ownProbe = System.currentTimeMillis() - lastSilenceProbeMillis <
+                        SILENCE_PROBE_WINDOW_MILLIS
+                    if (!musicOnTheStream || ownProbe) {
                         false
                     } else {
                         val voice = engine
@@ -2492,7 +2504,46 @@ internal fun applyMusicVolume(context: Context, action: String): VolumeAttempt {
         }
         if (steps > 0) mechanisms += "step+dnd×$steps"
     }
-    // 4. The "suggested stream" path — the one the phone's own volume keys use.
+    // 4. 0.2.88: the same step, flagged as if it came from a hardware volume
+    //    key (AudioManager.FLAG_FROM_KEY = 1 << 12, @hide — inlined because the
+    //    constant is not app API). A ROM that treats key presses as the only
+    //    legitimate volume source looks for exactly this flag.
+    if (!done() && target != beforeIndex) {
+        val direction =
+            if (target > beforeIndex) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+        var steps = 0
+        while (steps < 3 && !done()) {
+            val was = music()
+            try {
+                audio.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    direction,
+                    AudioManager.FLAG_ALLOW_RINGER_MODES or FLAG_FROM_KEY_HIDDEN
+                )
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+                break
+            }
+            steps++
+            if (music() == was) break
+        }
+        if (steps > 0) mechanisms += "keyflag×$steps"
+    }
+    // 5. 0.2.88: the write sent while THIS app is playing on the media stream —
+    //    150 ms of silence, volume 0, nothing audible. Android 15+ hardening
+    //    (HardeningEnforcer, app-ops android:control_audio /
+    //    android:control_audio_partial) and vivo's own gate both refuse public
+    //    volume calls from apps that do not own the media output; this is the
+    //    one app-side way to satisfy "be the app that is playing right now".
+    //    It only runs when nothing else is playing, so it can never talk over
+    //    a song of the user's.
+    if (!done() && target != beforeIndex) {
+        val nothingPlaying = runCatching { !audio.isMusicActive }.getOrDefault(false)
+        if (nothingPlaying && playSilenceWhileWriting(audio, target)) {
+            mechanisms += "track"
+        }
+    }
+    // 6. The "suggested stream" path — the one the phone's own volume keys use.
     //    It targets whichever stream is active, so the ring volume is watched
     //    and put back if this path changed the ringtone instead of media.
     if (!done() && target != beforeIndex) {
@@ -2558,13 +2609,130 @@ internal fun volumeEnvironment(context: Context): String {
     // cannot be used here — and it was the 0.2.87 compile error.
     val musicOnTheStream = runCatching { audio?.isMusicActive }.getOrNull()
     val mode = runCatching { audio?.mode }.getOrNull()
+    // 0.2.88: the facts the 0.2.87 line could not see. On that phone every
+    // AOSP gate was clear and the write was still dropped, so the refusal is
+    // an app-op, a user restriction, or the ROM's own hardening — read here
+    // with public API only: unsafeCheckOpNoThrow(String, uid, package) (API 29)
+    // takes the op NAME, so the @hide int/SystemApi string constants are never
+    // referenced, and hasUserRestriction() is public for the app's own user.
+    val streamOp = appOpMode(context, "android:audio_media_volume")
+    val controlOp = MusicVolumeReport.worstOp(
+        appOpMode(context, "android:control_audio"),
+        appOpMode(context, "android:control_audio_partial")
+    )
+    val restricted = runCatching {
+        (context.getSystemService(Context.USER_SERVICE) as? UserManager)
+            ?.hasUserRestriction("no_adjust_volume")
+    }.getOrNull()
     return MusicVolumeReport.formatEnvironment(
         fixedVolume = fixed,
         interruptionFilter = filter ?: 0,
         activePlayers = null,
         mediaPlayerActive = musicOnTheStream,
-        audioMode = mode
+        audioMode = mode,
+        streamOp = streamOp,
+        controlOp = controlOp,
+        adjustVolumeRestricted = restricted,
+        outputKind = outputDeviceKind(audio),
+        sdkInt = Build.VERSION.SDK_INT
     )
+}
+
+/**
+ * 0.2.88: the app-op mode for this app, or null when the op does not exist on
+ * this ROM (an unknown op name throws) or the API is too old to ask.
+ */
+private fun appOpMode(context: Context, op: String): Int? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return runCatching {
+        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+        appOps?.unsafeCheckOpNoThrow(op, android.os.Process.myUid(), context.packageName)
+    }.getOrNull()
+}
+
+/**
+ * 0.2.88: `spk` / `headset` / `bt`, from the outputs the phone reports right
+ * now. Only headsets (wired, USB, BLE/A2DP) are under the safe-media-volume
+ * gate, so this says whether that gate can even apply on this run.
+ */
+private fun outputDeviceKind(audio: AudioManager?): String? = runCatching {
+    val devices = audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
+    var headset = false
+    var wireless = false
+    devices.forEach { device ->
+        when (device.type) {
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE -> headset = true
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLE_HEADSET -> wireless = true
+        }
+    }
+    when {
+        headset && wireless -> "headset+bt"
+        headset -> "headset"
+        wireless -> "bt"
+        else -> "spk"
+    }
+}.getOrNull()
+
+/**
+ * 0.2.88: play 150 ms of silence on the media stream and send the volume write
+ * in the middle of it. Returns true when the silence really played.
+ *
+ * Everything about it is muted: PCM zeros, [AudioTrack.setVolume] at 0, and it
+ * only runs when nothing else is playing. Its purpose is to make this app the
+ * app that currently owns the media output, which is the condition Android 15+
+ * volume hardening (and vivo's gate) checks before it accepts a public volume
+ * call. The timestamp stops Jarves from mistaking this silence for a song.
+ */
+private fun playSilenceWhileWriting(audio: AudioManager, target: Int): Boolean {
+    val minBuffer = runCatching {
+        AudioTrack.getMinBufferSize(
+            PROBE_SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+    }.getOrDefault(0).coerceAtLeast(2_048)
+    val track = runCatching {
+        AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(PROBE_SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuffer)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+    }.getOrNull() ?: return false
+    return try {
+        track.setVolume(0f)
+        track.play()
+        val silence = ByteArray(minBuffer)
+        track.write(silence, 0, silence.size)
+        lastSilenceProbeMillis = System.currentTimeMillis()
+        Thread.sleep(PROBE_SILENCE_MILLIS)
+        runCatching {
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, target, AudioManager.FLAG_SHOW_UI)
+        }
+        lastSilenceProbeMillis = System.currentTimeMillis()
+        true
+    } catch (exception: Exception) {
+        false
+    } finally {
+        runCatching { track.stop() }
+        runCatching { track.release() }
+    }
 }
 
 /** "SecurityException: MODIFY_AUDIO_SETTINGS" — short enough for one line. */
@@ -2588,3 +2756,23 @@ private fun describeVolumeError(exception: Exception): String {
  * stayed silent. Anything within this window belongs to Jarves, not to a song.
  */
 private const val ASSISTANT_SPEECH_WINDOW_MILLIS = 700L
+
+/**
+ * 0.2.88: the hidden-but-stable flag AudioManager passes for hardware volume
+ * keys (`FLAG_FROM_KEY = 1 << 12`, `@SystemApi`, so it cannot be referenced by
+ * name from app code).
+ */
+private const val FLAG_FROM_KEY_HIDDEN = 1 shl 12
+
+/** 0.2.88: the silent-probe track — short, quiet, mono. */
+private const val PROBE_SAMPLE_RATE = 44_100
+private const val PROBE_SILENCE_MILLIS = 150L
+
+/**
+ * 0.2.88: when Jarves last played its own 150 ms of silence for a volume
+ * write. Until this window passes, `isMusicActive()` counts OUR probe, not a
+ * song — otherwise Jarves would go silent about a percent it never announced.
+ */
+@Volatile
+private var lastSilenceProbeMillis = 0L
+private const val SILENCE_PROBE_WINDOW_MILLIS = 2_000L

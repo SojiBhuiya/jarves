@@ -4,6 +4,7 @@ import com.sojibhuiya.jarves.intelligence.MusicVolumeReport
 import com.sojibhuiya.jarves.intelligence.MusicVolumeState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -102,6 +103,23 @@ class MusicVolumeReportTest {
                 audioMode = 0
             )
         )
+        // 0.2.88: the app-op, user-restriction, output and ROM-level facts the
+        // 0.2.87 line was missing, in a fixed order.
+        assertEquals(
+            "env fixed:no zen:all media:no mode:0 dev:spk op:allow ctl:default res:no sdk:34",
+            MusicVolumeReport.formatEnvironment(
+                fixedVolume = false,
+                interruptionFilter = 1,
+                activePlayers = null,
+                mediaPlayerActive = false,
+                audioMode = 0,
+                streamOp = 0,
+                controlOp = 3,
+                adjustVolumeRestricted = false,
+                outputKind = "spk",
+                sdkInt = 34
+            )
+        )
         val dnd = MusicVolumeReport.formatEnvironment(
             fixedVolume = false,
             interruptionFilter = 2,
@@ -117,6 +135,47 @@ class MusicVolumeReportTest {
                 mediaPlayerActive = null, audioMode = null
             ) == "env fixed:YES zen:?"
         )
+    }
+
+    @Test
+    fun aDeniedAppOpOrVendorHardeningIsNamedAsTheCause() {
+        // 0.2.88: the 0.2.87 phone test cleared every Android 14 gate
+        // (fixed:no zen:all media:no mode:0) and the write was still dropped,
+        // so the refusal is an app-op, a user restriction, or ROM hardening.
+        assertNull(MusicVolumeReport.blockReason("env fixed:no zen:all media:no mode:0"))
+        assertNull(MusicVolumeReport.blockReason(null))
+        assertTrue(
+            MusicVolumeReport.blockReason("env op:ignore ctl:allow")!!
+                .contains("android:audio_media_volume")
+        )
+        assertTrue(
+            MusicVolumeReport.blockReason("env op:error")!!.contains("android:audio_media_volume")
+        )
+        assertTrue(
+            MusicVolumeReport.blockReason("env op:allow ctl:ignore")!!
+                .contains("android:control_audio")
+        )
+        assertTrue(
+            MusicVolumeReport.blockReason("env op:allow ctl:default res:YES")!!
+                .contains("no_adjust_volume")
+        )
+        assertTrue(
+            MusicVolumeReport.blockReason("env fixed:YES")!!.contains("fixed volume is ON")
+        )
+        // The ops are read by name from public API only, so an unknown op must
+        // simply vanish instead of inventing a token.
+        assertEquals("allow", MusicVolumeReport.opToken(0))
+        assertEquals("ignore", MusicVolumeReport.opToken(1))
+        assertEquals("error", MusicVolumeReport.opToken(2))
+        assertEquals("default", MusicVolumeReport.opToken(3))
+        assertEquals("fg", MusicVolumeReport.opToken(4))
+        assertEquals("?9", MusicVolumeReport.opToken(9))
+        // Worst-of: a denial on either hardening op wins over "default".
+        assertEquals(3, MusicVolumeReport.worstOp(null, 3))
+        assertNull(MusicVolumeReport.worstOp(null, null))
+        assertEquals(1, MusicVolumeReport.worstOp(0, 1))
+        assertEquals(2, MusicVolumeReport.worstOp(2, 4))
+        assertEquals(4, MusicVolumeReport.worstOp(4, 3))
     }
 
     @Test

@@ -615,10 +615,20 @@ class YouTubeToolRunner(
                         "audio-settings permission is missing), so it is still $now percent. " +
                         "Tell the user honestly that the phone blocked the change; do not " +
                         "claim the volume changed."
-                !moved && !environment.isNullOrBlank() && environment.contains("fixed:YES") ->
-                    "The phone fixes its own volume (fixed volume is ON), so it is still " +
-                        "$now percent. Tell the user the phone locks the volume and this app " +
-                        "cannot change it; do not claim the volume changed."
+                !moved && MusicVolumeReport.blockReason(environment) != null ->
+                    "The phone kept the media volume at $now percent because " +
+                        MusicVolumeReport.blockReason(environment) +
+                        ". Tell the user honestly that the phone blocks the change and do not " +
+                        "claim the volume changed." +
+                        (if (environment.isNullOrBlank()) "" else " Phone state: $environment") +
+                        (if (environment?.contains("dev:headset") == true ||
+                            environment?.contains("dev:bt") == true
+                        ) {
+                            " A headset or speaker-level device is connected; safe-media-volume " +
+                                "also applies to those."
+                        } else {
+                            ""
+                        })
                 !moved && atMaximum ->
                     "The phone media volume is already at its maximum, $now percent. Tell the user that."
                 !moved && atMinimum ->
