@@ -1598,17 +1598,6 @@ private fun AgiApp() {
                             // 0.2.93: the reference tap keeps the single
                             // proven write (voiceRoutes = false), so the two
                             // trails stay directly comparable.
-                            onVolumeTest = {
-                                scope.launch {
-                                    showVolumeAttempt(
-                                        applyMusicVolume(
-                                            context,
-                                            "volume_up",
-                                            wakeListening = wakeState == WakeWordState.LISTENING
-                                        )
-                                    )
-                                }
-                            },
                             wakeState = wakeState,
                             wakeListenerAvailable = wakeListenerAvailable && micPermissionGranted,
                             // 0.2.49: the 3D avatar — its load state, the
@@ -2552,6 +2541,28 @@ internal suspend fun applyMusicVolume(
         mechanisms += "already at target $beforeIndex/$max"
         sample()
     } else {
+        // 0.2.96 (Noor): phone-proven on 0.2.95 — a hands-free voice write is
+        // refused until a touch event reaches the window (7% -> 100% once
+        // touchwrite ran). So for voice commands, dispatch the corner touch
+        // FIRST, then make the proven plain write immediately.
+        if (voiceRoutes) {
+            mechanisms += "touchfirst"
+            try {
+                val decor = (context as? Activity)?.window?.decorView
+                if (decor != null) {
+                    val now = SystemClock.uptimeMillis()
+                    val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 4f, 4f, 0)
+                    val up = MotionEvent.obtain(now, now + 50, MotionEvent.ACTION_UP, 4f, 4f, 0)
+                    decor.dispatchTouchEvent(down)
+                    decor.dispatchTouchEvent(up)
+                    down.recycle()
+                    up.recycle()
+                }
+                kotlinx.coroutines.delay(120)
+            } catch (exception: Exception) {
+                error = describeVolumeError(exception)
+            }
+        }
         // 1. The proven call: same stream, same flags, same thread as the button.
         mechanisms += "plain $beforeIndex→$target"
         try {
