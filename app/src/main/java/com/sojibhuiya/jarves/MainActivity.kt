@@ -2567,7 +2567,6 @@ internal fun volumeEnvironment(context: Context): String {
     )
 }
 
-/**
 /** "SecurityException: MODIFY_AUDIO_SETTINGS" — short enough for one line. */
 private fun describeVolumeError(exception: Exception): String {
     val message = exception.message?.takeIf { it.isNotBlank() }
