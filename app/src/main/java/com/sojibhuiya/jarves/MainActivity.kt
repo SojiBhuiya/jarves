@@ -108,6 +108,7 @@ import com.sojibhuiya.jarves.intelligence.LiveState
 import com.sojibhuiya.jarves.intelligence.LiveStateRouting
 import com.sojibhuiya.jarves.intelligence.VoiceSearchModeSettings
 import com.sojibhuiya.jarves.intelligence.CloseInitiator
+import com.sojibhuiya.jarves.intelligence.MediaNameGate
 import com.sojibhuiya.jarves.intelligence.MicSensitivity
 import com.sojibhuiya.jarves.intelligence.MicSensitivitySettings
 import com.sojibhuiya.jarves.intelligence.VoiceSearchMode
@@ -479,23 +480,35 @@ private fun AgiApp() {
     // 0.2.36: voice control for the browser player (pause, resume, mute,
     // unmute) — the page, not an own player, plays the video there.
     val youTubeBrowserController = remember { YouTubeBrowserController() }
-    // 0.2.79: audio ducking — while Jarves speaks or the user is talking,
-    // the music volume drops so nobody shouts over it; it comes back when
-    // the talk ends, like a phone notification ducking the music.
+    // 0.2.97: the media name gate replaces the 0.2.79 any-talk ducking.
+    // That loop dipped the song whenever Sojeeb talked at all, which spoils
+    // casual conversation over music (his objection, 2026-12-15). Now the
+    // song dips only when he calls "Jarves" while a song/video plays; the
+    // gate (intelligence.MediaNameGate) opens a short listen window and the
+    // song returns after the command or a few seconds of silence. The dip
+    // is the signal — no beep, and the old wake-word loop stays off.
+    // Limit: setDucked drives Jarves' own browser player only; music from
+    // other apps cannot be dipped from here.
+    val mediaNameGate = remember { MediaNameGate() }
     LaunchedEffect(engine, connected) {
         var ducked = false
         while (true) {
             val eng = engine
-            val talking = eng != null && connected && (
+            val now = System.currentTimeMillis()
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val mediaPlaying = browserVideoId != null ||
+                runCatching { audio?.isMusicActive == true }.getOrDefault(false)
+            val jarvesSpeaking = eng != null && (
                 eng.playbackLevel() > 0.02f ||
-                    System.currentTimeMillis() - eng.lastUserSpeechMillis() < 1500L ||
-                    System.currentTimeMillis() - eng.lastResponseAudioMillis() < 1500L
+                    now - eng.lastResponseAudioMillis() < 1200L
                 )
-            if (talking != ducked) {
-                ducked = talking
+            val shouldDuck = eng != null && connected &&
+                mediaNameGate.tick(mediaPlaying, jarvesSpeaking, now)
+            if (shouldDuck != ducked) {
+                ducked = shouldDuck
                 youTubeBrowserController.setDucked(ducked)
             }
-            kotlinx.coroutines.delay(300)
+            kotlinx.coroutines.delay(200)
         }
     }
     // 0.2.34: the last crash, read once at startup from the file CrashLog
@@ -1126,6 +1139,23 @@ private fun AgiApp() {
                             }
                         }
                     }
+                },
+                // 0.2.97: media name gate — transcript chunks watch for
+                // "Jarves" while a song/video plays; turn complete lets the
+                // song come back. Runs on the WebSocket thread; the gate is
+                // synchronized and the ducking loop polls it.
+                onInputTranscript = { chunk ->
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    val mediaPlaying = browserVideoId != null ||
+                        runCatching { audio?.isMusicActive == true }.getOrDefault(false)
+                    mediaNameGate.onUserTranscript(
+                        chunk,
+                        mediaPlaying,
+                        System.currentTimeMillis()
+                    )
+                },
+                onModelTurnComplete = {
+                    mediaNameGate.onTurnComplete(System.currentTimeMillis())
                 },
                 mode = voiceMode,
                 voice = liveVoice,

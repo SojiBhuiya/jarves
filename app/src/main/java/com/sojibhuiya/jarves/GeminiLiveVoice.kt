@@ -229,7 +229,14 @@ internal class GeminiLiveVoice(
     private val wakeLock: LiveWakeLock = LiveWakeLock.NONE,
     private val clock: LiveScheduler = AndroidLiveScheduler(),
     private val transport: LiveSocketTransport = OkHttpVoiceTransport(pingIntervalSeconds),
-    private val microphoneFactory: () -> LiveMicrophone = { androidMicrophone() }
+    private val microphoneFactory: () -> LiveMicrophone = { androidMicrophone() },
+    /**
+     * 0.2.97: every input-transcription chunk, for the media name gate
+     * (intelligence.MediaNameGate). Called on the WebSocket thread.
+     */
+    private val onInputTranscript: (String) -> Unit = {},
+    /** 0.2.97: the model finished a turn (the name gate restores the song). */
+    private val onModelTurnComplete: () -> Unit = {}
 ) {
     companion object {
         /**
@@ -961,6 +968,9 @@ internal class GeminiLiveVoice(
                                 // measured from; a new turn clears the old one.
                                 lastUserSpeechMillis = now()
                                 lastResponseAudioDelayMillis = null
+                                // 0.2.97: the media name gate watches these
+                                // chunks for "Jarves" while a song/video plays.
+                                onInputTranscript(chunk)
                                 onTranscript(chunk, false)
                                 // The user is now talking about something else while a search is
                                 // still running: the result that arrives later must name its own
@@ -1027,6 +1037,9 @@ internal class GeminiLiveVoice(
                             // Rule 5: the turn really ended — this is the one place the answer is
                             // handed to the chat.
                             flushAssistantTurn()
+                            // 0.2.97: command done — the name gate lets the
+                            // song come back after a short grace.
+                            onModelTurnComplete()
                             liveStatus("শুনছি… আপনি কথা বলতে পারেন")
                             searchTimeline.mark("turn boundary (turnComplete)")
                             modelGenerating = false
@@ -1390,17 +1403,26 @@ internal class GeminiLiveVoice(
         "\nSystem: " + runCatching { systemLine() }.getOrDefault("unknown (line failed)")
 
     /**
-     * What the OS gives this app for echo/noise handling. The recorder uses
-     * `MediaRecorder.AudioSource.VOICE_COMMUNICATION`
-     * (https://developer.android.com/reference/android/media/MediaRecorder.AudioSource#VOICE_COMMUNICATION),
-     * which the platform routes through echo cancellation and noise suppression where the device
-     * provides them; this line reports whether the effect APIs exist at all, so a device that
-     * lacks them is visible instead of guessed at.
+     * What echo/noise handling is actually enabled on the live microphone.
+     * Until 0.2.96 this only reported whether the effect APIs existed; no
+     * code ever created or enabled them, so cancelling the phone speaker's
+     * music out of the mic input depended entirely on implicit ROM
+     * behaviour for `VOICE_COMMUNICATION` — the weak point behind the
+     * 0.2.96 phone test (loud speaker song drowned Sojeeb's speech).
+     * [androidMicrophone] now enables AEC/NS/AGC explicitly on the capture
+     * session; this line reports the enabled state from the recorder.
      */
     private fun audioEffectsSummary(): String = try {
-        val aec = android.media.audiofx.AcousticEchoCanceler.isAvailable()
-        val ns = android.media.audiofx.NoiseSuppressor.isAvailable()
-        "source=VOICE_COMMUNICATION, AEC available=$aec, NS available=$ns"
+        val live = recorder?.effectsSummary
+        if (live != null) {
+            "source=VOICE_COMMUNICATION, $live"
+        } else {
+            val aec = android.media.audiofx.AcousticEchoCanceler.isAvailable()
+            val ns = android.media.audiofx.NoiseSuppressor.isAvailable()
+            val agc = android.media.audiofx.AutomaticGainControl.isAvailable()
+            "source=VOICE_COMMUNICATION, mic not created, " +
+                "AEC available=$aec, NS available=$ns, AGC available=$agc"
+        }
     } catch (e: Throwable) {
         "source=VOICE_COMMUNICATION, effects unknown (${e.javaClass.simpleName})"
     }
@@ -2370,12 +2392,60 @@ private fun androidMicrophone(): LiveMicrophone {
         audio.release()
         error("Microphone could not start")
     }
+    // 0.2.97: explicitly enable the capture effects on this session.
+    // VOICE_COMMUNICATION alone left speaker-music cancellation to whatever
+    // the ROM does implicitly; the 0.2.96 phone test showed that is not
+    // enough on Sojeeb's vivo — a loud song on the phone speaker drowned
+    // his speech. AEC subtracts the known speaker output from the mic
+    // input, NS removes steady background, AGC lifts a quiet voice. Each
+    // is created only when the device offers it, enabled at once, and
+    // released with the microphone. Failures are recorded, never fatal:
+    // a session without effects still talks, it just hears worse over music.
+    val effects = mutableListOf<android.media.audiofx.AudioEffect>()
+    fun enableEffect(
+        name: String,
+        available: Boolean,
+        create: (Int) -> android.media.audiofx.AudioEffect?
+    ): String {
+        if (!available) return "$name unavailable"
+        return try {
+            val effect = create(audio.audioSessionId)
+            if (effect == null) {
+                "$name create=null"
+            } else {
+                effect.setEnabled(true)
+                effects += effect
+                "$name enabled=${effect.enabled}"
+            }
+        } catch (e: Throwable) {
+            "$name failed=${e.javaClass.simpleName}"
+        }
+    }
+    val effectsLine = listOf(
+        enableEffect(
+            "AEC",
+            android.media.audiofx.AcousticEchoCanceler.isAvailable()
+        ) { session -> android.media.audiofx.AcousticEchoCanceler.create(session) },
+        enableEffect(
+            "NS",
+            android.media.audiofx.NoiseSuppressor.isAvailable()
+        ) { session -> android.media.audiofx.NoiseSuppressor.create(session) },
+        enableEffect(
+            "AGC",
+            android.media.audiofx.AutomaticGainControl.isAvailable()
+        ) { session -> android.media.audiofx.AutomaticGainControl.create(session) }
+    ).joinToString(", ")
     return object : LiveMicrophone {
         override val recording: Boolean get() = audio.recordingState == AudioRecord.RECORDSTATE_RECORDING
+        override val effectsSummary: String get() = effectsLine
         override fun start() = audio.startRecording()
         override fun read(buffer: ByteArray): Int = audio.read(buffer, 0, buffer.size)
         override fun stopAndRelease() {
             runCatching { audio.stop() }
+            // Effects belong to the capture session: release them with the
+            // microphone, before the AudioRecord itself goes away.
+            effects.forEach { effect -> runCatching { effect.release() } }
+            effects.clear()
             audio.release()
         }
     }

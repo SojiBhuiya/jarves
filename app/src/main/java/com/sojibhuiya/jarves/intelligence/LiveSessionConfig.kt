@@ -96,6 +96,9 @@ object LiveSessionConfig {
     /** Marker the tests use to prove the laugh rule is present in the instruction. */
     const val MARK_LAUGH_RULE = "LAUGH RULE"
 
+    /** Marker the tests use to prove the media name rule is present in the instruction. */
+    const val MARK_MEDIA_NAME_RULE = "MEDIA NAME RULE"
+
     /**
      * The strict language rule, identical for all three modes.
      *
@@ -174,6 +177,17 @@ object LiveSessionConfig {
         // the system instructions." (https://ai.google.dev/gemini-api/docs/live-guide#supported-languages)
         // There is no languageCode field for this, so the rule lives here — once, for every mode.
         appendLine(languageRule())
+        // 0.2.97: Sojeeb's media name gate. The app dips the song in code
+        // when the name is heard (MediaNameGate); this rule is the model
+        // complement — casual talk and lyrics during a song/video are not
+        // addressed to Jarves and must get no reaction. No song/video, no
+        // name needed.
+        appendLine(
+            MARK_MEDIA_NAME_RULE + ": while a song or video is playing, stay silent and do " +
+                "nothing for casual talk or song lyrics; act only when the user calls you by " +
+                "name, Jarves — then do that command at once. With no song or video playing, " +
+                "talk normally; your name is not needed."
+        )
         appendLine("CURRENT INFORMATION RULES:")
         if (searchTool.usesBuiltInSearch) {
             // Mode A. Google Search is built into the session: the model searches by itself, so

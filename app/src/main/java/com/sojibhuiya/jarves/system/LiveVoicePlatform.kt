@@ -98,4 +98,10 @@ internal interface LiveMicrophone {
     fun read(buffer: ByteArray): Int
     fun stopAndRelease()
 
+    /**
+     * 0.2.97: which capture effects (echo cancellation, noise suppression,
+     * automatic gain) are actually enabled on this microphone, for the
+     * diagnostics block. Fakes report "none".
+     */
+    val effectsSummary: String get() = "none"
 }

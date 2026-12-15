@@ -399,7 +399,11 @@ class LiveSessionConfigTest {
         // and to stop phrasing the quiet as an order the model might read
         // aloud ("no speaking" was spoken over the music in the 0.2.84
         // phone test). The guard still catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 7_000)
+        // 0.2.97: raised to 7,300 — the MEDIA NAME RULE (+~270) tells the
+        // model to stay silent for casual talk during a song/video and act
+        // only when called by name (Sojeeb's rule, 2026-12-15). The guard
+        // still catches accidental growth.
+        assertTrue("instruction length ${text.length}", text.length < 7_300)
     }
 
     @Test
@@ -492,6 +496,20 @@ class LiveSessionConfigTest {
         assertTrue(text.contains("playful nakhre"))
         // 0.2.71: voice must never slip into a male/deeper voice mid-talk.
         assertTrue(text.contains("never drop into a male, deep or different voice"))
+    }
+
+    @Test
+    fun mediaNameRulePresentInEveryMode() {
+        // 0.2.97: Sojeeb's rule — while a song/video plays, casual talk gets
+        // no reaction; only being called by name opens the gate. The app
+        // dips the song in code (MediaNameGate); this is the model complement.
+        LiveSearchTool.entries.forEach { mode ->
+            val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, mode)
+            assertTrue("$mode must carry the media name rule", text.contains(LiveSessionConfig.MARK_MEDIA_NAME_RULE))
+            assertTrue(text.contains("stay silent and do nothing for casual talk"))
+            assertTrue(text.contains("only when the user calls you by name, Jarves"))
+            assertTrue(text.contains("your name is not needed"))
+        }
     }
 
     @Test
