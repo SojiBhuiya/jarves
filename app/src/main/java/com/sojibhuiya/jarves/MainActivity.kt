@@ -202,28 +202,6 @@ class MainActivity : ComponentActivity() {
 private fun AgiApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // Noor MCP heartbeat is maintained while the app's main composition is alive,
-    // independent of which screen the user is viewing.
-    LaunchedEffect(Unit) {
-        val noor = NoorLinkClient(context.applicationContext)
-        while (true) {
-            val token = noor.savedToken()
-            if (token != null) {
-                try {
-                    noor.heartbeat(token)
-                    noor.inbox(token)
-                } catch (error: Exception) {
-                    runCatching {
-                        noor.report(token, listOf(
-                            org.json.JSONObject().put("kind", "diagnostics")
-                                .put("event", "offline").put("reason", (error.message ?: "sync_failed").take(120))
-                        ))
-                    }
-                }
-            }
-            delay(45_000)
-        }
-    }
     val repository = remember { ApiProvidersModule.repository(context) }
     val prefs by context.jarvesDataStore.data.collectAsState(initial = null)
     // 0.2.6: the voice/search mode is read once from its own prefs file and kept in state, so the
@@ -627,6 +605,7 @@ private fun AgiApp() {
     var projectCreateDialogOpen by remember { mutableStateOf(false) }
     val userBuffer = remember { StringBuilder() }
     val assistantBuffer = remember { StringBuilder() }
+    var activeNoorMessageId by remember { mutableStateOf<String?>(null) }
     // Web sources returned by Google Search grounding for the current assistant turn.
     var pendingSources by remember { mutableStateOf<List<ChatSource>>(emptyList()) }
     var flushJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -675,10 +654,22 @@ private fun AgiApp() {
         val conversationId = activeConversationId ?: return
         val sources = if (fromUser) emptyList() else pendingSources
         if (!fromUser) pendingSources = emptyList()
+        val noorReplyId = if (!fromUser) activeNoorMessageId else null
         scope.launch {
             val last = conversations.firstOrNull { it.id == conversationId }?.messages?.lastOrNull()
-            if (last != null && last.text == text && last.fromUser == fromUser) return@launch
-            conversationRepository.appendMessage(conversationId, text, fromUser, sources)?.let { conversations = it }
+            if (last == null || last.text != text || last.fromUser != fromUser) {
+                conversationRepository.appendMessage(conversationId, text, fromUser, sources)?.let { conversations = it }
+            }
+            if (noorReplyId != null && !fromUser) {
+                val token = NoorLinkClient(context.applicationContext).savedToken()
+                if (token != null) runCatching {
+                    NoorLinkClient(context.applicationContext).report(token, listOf(
+                        org.json.JSONObject().put("kind", "reply")
+                            .put("message_id", noorReplyId).put("text", text)
+                    ))
+                }
+                activeNoorMessageId = null
+            }
         }
     }
 
@@ -1373,6 +1364,87 @@ private fun AgiApp() {
             pendingChatText?.let { queued ->
                 if (engine?.sendUserText(queued) == true) pendingChatText = null
             }
+        }
+    }
+
+    // Noor messages enter the same conversation pipeline as chat input. Live sessions
+    // answer through their normal voice path; otherwise use Jarves' configured Gemini key.
+    LaunchedEffect(Unit) {
+        val noor = NoorLinkClient(context.applicationContext)
+        val handled = mutableSetOf<String>()
+        while (true) {
+            val token = noor.savedToken()
+            if (token != null) {
+                try {
+                    noor.heartbeat(token)
+                    val inbox = noor.inbox(token)
+                    for (message in inbox) {
+                        if (message.id.isBlank() || !handled.add(message.id)) continue
+                        noor.report(token, listOf(
+                            org.json.JSONObject().put("kind", "ack")
+                                .put("message_id", message.id).put("status", "received")
+                        ))
+                        var conversationId = activeConversationId
+                        if (conversationId == null) {
+                            val existing = conversationRepository.load()
+                            val chats = if (existing.isEmpty()) conversationRepository.newConversation() else existing
+                            conversations = chats
+                            conversationId = chats.firstOrNull()?.id
+                            activeConversationId = conversationId
+                        }
+                        val targetChat = conversationId ?: continue
+                        conversationRepository.appendMessage(targetChat, message.text, fromUser = true)
+                            ?.let { conversations = it }
+                        val live = engine
+                        if (live != null && connected && live.sendUserText(message.text)) {
+                            activeNoorMessageId = message.id
+                        } else {
+                            val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
+                                is CredentialResult.Success -> credential.apiKey
+                                is CredentialResult.Failure -> legacyFallbackKey()
+                            }
+                            if (apiKey.isNullOrBlank()) {
+                                noor.report(token, listOf(
+                                    org.json.JSONObject().put("kind", "reply")
+                                        .put("message_id", message.id)
+                                        .put("error", "Jarves has no available Gemini API key.")
+                                ))
+                            } else {
+                                val chatContext = conversations.firstOrNull { it.id == targetChat }
+                                    ?.messages?.takeLast(12)
+                                    ?.joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}" }
+                                    .orEmpty()
+                                try {
+                                    val answer = noor.generateTextReply(
+                                        apiKey, assistantName, chatContext, message.text
+                                    )
+                                    conversationRepository.appendMessage(targetChat, answer, fromUser = false)
+                                        ?.let { conversations = it }
+                                    noor.report(token, listOf(
+                                        org.json.JSONObject().put("kind", "reply")
+                                            .put("message_id", message.id).put("text", answer)
+                                    ))
+                                } catch (replyError: Exception) {
+                                    noor.report(token, listOf(
+                                        org.json.JSONObject().put("kind", "reply")
+                                            .put("message_id", message.id)
+                                            .put("error", (replyError.message ?: "Jarves could not generate a reply.").take(180))
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                } catch (syncError: Exception) {
+                    runCatching {
+                        noor.report(token, listOf(
+                            org.json.JSONObject().put("kind", "diagnostics")
+                                .put("event", "offline")
+                                .put("reason", (syncError.message ?: "Noor sync failed").take(120))
+                        ))
+                    }
+                }
+            }
+            delay(8_000)
         }
     }
 
