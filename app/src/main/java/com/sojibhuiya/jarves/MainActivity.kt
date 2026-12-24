@@ -202,6 +202,28 @@ class MainActivity : ComponentActivity() {
 private fun AgiApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Noor MCP heartbeat is maintained while the app's main composition is alive,
+    // independent of which screen the user is viewing.
+    LaunchedEffect(Unit) {
+        val noor = NoorLinkClient(context.applicationContext)
+        while (true) {
+            val token = noor.savedToken()
+            if (token != null) {
+                try {
+                    noor.heartbeat(token)
+                    noor.inbox(token)
+                } catch (error: Exception) {
+                    runCatching {
+                        noor.report(token, listOf(
+                            org.json.JSONObject().put("kind", "diagnostics")
+                                .put("event", "offline").put("reason", (error.message ?: "sync_failed").take(120))
+                        ))
+                    }
+                }
+            }
+            delay(45_000)
+        }
+    }
     val repository = remember { ApiProvidersModule.repository(context) }
     val prefs by context.jarvesDataStore.data.collectAsState(initial = null)
     // 0.2.6: the voice/search mode is read once from its own prefs file and kept in state, so the
