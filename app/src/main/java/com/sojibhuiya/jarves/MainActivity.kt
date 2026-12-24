@@ -1379,11 +1379,13 @@ private fun AgiApp() {
                     noor.heartbeat(token)
                     val inbox = noor.inbox(token)
                     for (message in inbox) {
-                        if (message.id.isBlank() || !handled.add(message.id)) continue
+                        if (activeNoorMessageId != null) break
+                        if (message.id.isBlank() || message.id in handled) continue
                         noor.report(token, listOf(
                             org.json.JSONObject().put("kind", "ack")
                                 .put("message_id", message.id).put("status", "received")
                         ))
+                        handled.add(message.id)
                         var conversationId = activeConversationId
                         if (conversationId == null) {
                             val existing = conversationRepository.load()
@@ -1398,6 +1400,7 @@ private fun AgiApp() {
                         val live = engine
                         if (live != null && connected && live.sendUserText(message.text)) {
                             activeNoorMessageId = message.id
+                            break
                         } else {
                             val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
                                 is CredentialResult.Success -> credential.apiKey
