@@ -151,3 +151,39 @@ internal fun NoorLinkCard() {
         }
     }
 }
+
+
+/** Compact Home overlay: Noor messages remain visible without opening Plugins. */
+@Composable
+fun NoorHomeInbox() {
+    val context = LocalContext.current.applicationContext
+    val client = remember { NoorLinkClient(context) }
+    var messages by remember { mutableStateOf<List<NoorMessage>>(emptyList()) }
+    var syncError by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val saved = client.savedToken() ?: return@LaunchedEffect
+        while (true) {
+            try {
+                client.heartbeat(saved)
+                messages = client.inbox(saved)
+                syncError = ""
+            } catch (e: Exception) {
+                syncError = e.message ?: "Noor sync failed."
+            }
+            delay(45_000)
+        }
+    }
+    if (messages.isNotEmpty() || syncError.isNotBlank()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Noor", style = MaterialTheme.typography.titleSmall)
+                if (syncError.isNotBlank()) {
+                    Text("Sync issue: $syncError", color = MaterialTheme.colorScheme.error)
+                }
+                messages.take(3).forEach { message ->
+                    Text(message.text, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
