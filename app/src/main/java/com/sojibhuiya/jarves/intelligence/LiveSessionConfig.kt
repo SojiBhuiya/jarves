@@ -297,7 +297,12 @@ object LiveSessionConfig {
             appendLine(
                 "BROWSER RULE: to scroll the page, open a web page, search in the " +
                     "browser or click a link on the page, call `$FUNCTION_BROWSE`. To click, " +
-                    "call list_links first, then click_link with the link's number."
+                    "call list_links first, then click_link with the link's number. " +
+                    "LINK RULE: when the user gives any link (Facebook, Instagram, YouTube, any site) " +
+                    "or asks what a link/video/post says, call browse read_link AT ONCE with that exact " +
+                    "link — never ask for the link again, it is already given. Answer from the returned " +
+                    "caption/text/spoken words only; if it says login wall or unreadable, say that plainly " +
+                    "and never invent content."
             )
         } else {
             appendLine(
@@ -449,7 +454,8 @@ object LiveSessionConfig {
     fun browseDeclaration(nonBlocking: Boolean): Map<String, Any?> = linkedMapOf<String, Any?>(
         "name" to FUNCTION_BROWSE,
         "description" to (
-            "Use the in-app browser: scroll the page, open a web page, search the web " +
+            "Use the in-app browser: read a link the user gave (Facebook, Instagram, YouTube, any page) " +
+                "and get its caption/text/spoken words, scroll the page, open a web page, search the web " +
                 "in the browser, list the links and buttons on the page, or click one of them. " +
                 "To click something, first call list_links, then click_link with its number."
             ),
@@ -460,12 +466,12 @@ object LiveSessionConfig {
                     "type" to "STRING",
                     // 0.2.38: the model only calls actions the declaration names — the
                     // 0.2.37 phone test could not scroll, because no scroll action existed.
-                    "description" to "One of: scroll_up, scroll_down, open_url, search, list_links, click_link.",
-                    "enum" to listOf("scroll_up", "scroll_down", "open_url", "search", "list_links", "click_link")
+                    "description" to "One of: scroll_up, scroll_down, open_url, read_link, search, list_links, click_link.",
+                    "enum" to listOf("scroll_up", "scroll_down", "open_url", "read_link", "search", "list_links", "click_link")
                 ),
                 "url" to linkedMapOf<String, Any?>(
                     "type" to "STRING",
-                    "description" to "The web page to open, for action open_url (a bare host like github.com works)."
+                    "description" to "The exact link, for action open_url or read_link. Use the link the user gave, unchanged."
                 ),
                 "query" to linkedMapOf<String, Any?>(
                     "type" to "STRING",

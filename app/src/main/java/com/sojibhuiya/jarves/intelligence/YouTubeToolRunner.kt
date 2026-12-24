@@ -90,7 +90,9 @@ class YouTubeToolRunner(
     /** A search succeeded: the video list, so the UI can show tappable version cards. */
     private val onSearchResults: (List<YouTubeVideo>) -> Unit = {},
     /** A play failed: the issue, so the UI can show the failure dialog. */
-    private val onPlayFailure: suspend (YouTubePlaybackIssue) -> Unit = {}
+    private val onPlayFailure: suspend (YouTubePlaybackIssue) -> Unit = {},
+    /** 0.2.97: read a user-given link (Facebook/Instagram/YouTube/any page) and return its text. */
+    private val onReadLink: suspend (String) -> String = { url -> LinkReader.read(url) }
 ) {
 
     private val lock = Any()
@@ -371,6 +373,22 @@ class YouTubeToolRunner(
                     deliver(call.callId, LiveSessionConfig.FUNCTION_BROWSE, "Opened $url in the browser.")
                 }
             }
+            "read_link" -> {
+                val url = normalizeBrowseUrl(call.url)
+                if (url == null) {
+                    deliver(
+                        call.callId, LiveSessionConfig.FUNCTION_BROWSE,
+                        "No link was given to read. The user already gave a link if one is in the chat — use that exact link, never ask for it again."
+                    )
+                } else {
+                    onEvent("লিংক পড়া হচ্ছে…")
+                    val text = withTimeoutOrNull(timeoutMillis) { runCatching { onReadLink(url) }.getOrNull() }
+                    deliver(
+                        call.callId, LiveSessionConfig.FUNCTION_BROWSE,
+                        text ?: "LINK READ FAILED: timed out reading $url. Tell the user plainly; do not invent its content."
+                    )
+                }
+            }
             "search" -> {
                 val query = call.query.trim()
                 if (query.isEmpty()) {
@@ -405,7 +423,7 @@ class YouTubeToolRunner(
             else -> deliver(
                 call.callId,
                 LiveSessionConfig.FUNCTION_BROWSE,
-                "Unknown browser action \"$action\". Use scroll_up, scroll_down, open_url, search, list_links or click_link."
+                "Unknown browser action \"$action\". Use scroll_up, scroll_down, open_url, read_link, search, list_links or click_link."
             )
         }
     }

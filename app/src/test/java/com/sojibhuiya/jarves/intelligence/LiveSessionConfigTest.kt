@@ -103,7 +103,7 @@ class LiveSessionConfigTest {
             ((browse["parameters"] as Map<*, *>)["required"] as List<*>)
         )
         assertEquals(
-            listOf("scroll_up", "scroll_down", "open_url", "search", "list_links", "click_link"),
+            listOf("scroll_up", "scroll_down", "open_url", "read_link", "search", "list_links", "click_link"),
             (((browse["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
         )
     }
@@ -399,7 +399,9 @@ class LiveSessionConfigTest {
         // and to stop phrasing the quiet as an order the model might read
         // aloud ("no speaking" was spoken over the music in the 0.2.84
         // phone test). The guard still catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 7_000)
+        // 0.2.97: raised to 7,400 — the LINK RULE (read any user-given link
+        // at once, never ask for it again, never invent content) adds ~380.
+        assertTrue("instruction length ${text.length}", text.length < 7_400)
     }
 
     @Test
