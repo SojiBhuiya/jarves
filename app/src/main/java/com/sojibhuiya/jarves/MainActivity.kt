@@ -1218,6 +1218,7 @@ private fun AgiApp() {
                     }
                 },
                 onTranscript = { text, isAssistant -> onTranscriptChunk(text, isAssistant) },
+                onTurnComplete = { scope.launch { delay(1_500); flushTranscript(fromUser = false) } },
                 onGrounding = { sources ->
                     // 0.2.14 (task D): the stored/rendered title is the real site name from the
                     // grounding metadata; when the metadata only has a redirect wrapper the label
