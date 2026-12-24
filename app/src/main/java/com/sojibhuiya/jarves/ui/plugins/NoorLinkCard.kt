@@ -11,7 +11,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,7 +25,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sojibhuiya.jarves.noor.NoorLinkClient
 import com.sojibhuiya.jarves.noor.NoorLinkException
-import com.sojibhuiya.jarves.noor.NoorMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -41,10 +39,9 @@ internal fun NoorLinkCard() {
     var code by remember { mutableStateOf("") }
     var token by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Not connected") }
+    var status by remember { mutableStateOf("Checking Noor connection…") }
     var error by remember { mutableStateOf("") }
     var lastSync by remember { mutableStateOf("Never") }
-    var messages by remember { mutableStateOf<List<NoorMessage>>(emptyList()) }
 
     LaunchedEffect(Unit) {
         token = client.savedToken()
@@ -107,45 +104,13 @@ internal fun NoorLinkCard() {
                     scope.launch {
                         client.clearToken()
                         token = null
-                        messages = emptyList()
                         status = "Not connected"
                         lastSync = "Never"
                     }
                 }) { Text("Disconnect") }
             }
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            if (messages.isNotEmpty()) {
-                Text("Messages from Noor", style = MaterialTheme.typography.titleMedium)
-                messages.forEach { message ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(message.text, style = MaterialTheme.typography.bodyMedium)
-                            if (message.id.isNotBlank()) {
-                                TextButton(onClick = {
-                                    val activeToken = token ?: return@TextButton
-                                    scope.launch {
-                                        try {
-                                            client.report(activeToken, listOf(
-                                                JSONObject().put("kind", "ack")
-                                                    .put("message_id", message.id)
-                                                    .put("status", "received")
-                                            ))
-                                        } catch (e: Exception) {
-                                            error = e.message ?: "Could not acknowledge the message."
-                                        }
-                                    }
-                                }) { Text("Acknowledge") }
-                            }
-                        }
-                    }
-                }
-            } else if (token != null) {
-                Text("No new Noor messages.", style = MaterialTheme.typography.bodySmall)
-            }
+
         }
     }
 }
