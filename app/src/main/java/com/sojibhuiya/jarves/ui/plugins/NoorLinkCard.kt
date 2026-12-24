@@ -38,6 +38,7 @@ internal fun NoorLinkCard() {
     val scope = rememberCoroutineScope()
     var code by remember { mutableStateOf("") }
     var token by remember { mutableStateOf<String?>(null) }
+    var tokenLoaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Checking Noor connection…") }
     var error by remember { mutableStateOf("") }
@@ -45,7 +46,8 @@ internal fun NoorLinkCard() {
 
     LaunchedEffect(Unit) {
         token = client.savedToken()
-        if (token != null) status = "Connected · checking sync"
+        tokenLoaded = true
+        if (token != null) status = "Checking Noor connection…" else status = "Not connected"
     }
 
     LaunchedEffect(token) {
@@ -72,7 +74,9 @@ internal fun NoorLinkCard() {
             Text("Noor Link", style = MaterialTheme.typography.titleLarge)
             Text("Connect this app to Noor MCP and receive messages.", style = MaterialTheme.typography.bodyMedium)
             Text(status, style = MaterialTheme.typography.titleSmall)
-            if (token == null) {
+            if (!tokenLoaded) {
+                Text("Checking saved pairing…", style = MaterialTheme.typography.bodySmall)
+            } else if (token == null) {
                 OutlinedTextField(
                     value = code,
                     onValueChange = { code = it.filter(Char::isLetterOrDigit).take(8).uppercase() },
