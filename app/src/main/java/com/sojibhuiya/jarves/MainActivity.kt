@@ -1218,7 +1218,7 @@ private fun AgiApp() {
                     }
                 },
                 onTranscript = { text, isAssistant -> onTranscriptChunk(text, isAssistant) },
-                onTurnComplete = { scope.launch { delay(1_500); flushTranscript(fromUser = false) } },
+                onTurnComplete = { scope.launch { delay(1_500); flushTranscript(fromUser = false); activeNoorMessageId = null } },
                 onGrounding = { sources ->
                     // 0.2.14 (task D): the stored/rendered title is the real site name from the
                     // grounding metadata; when the metadata only has a redirect wrapper the label
@@ -1397,6 +1397,7 @@ private fun AgiApp() {
                         val targetChat = conversationId ?: continue
                         conversationRepository.appendMessage(targetChat, message.text, fromUser = true)
                             ?.let { conversations = it }
+                        homePopup = HomePopup.CHAT
                         val live = engine
                         if (live != null && connected && live.sendUserText(message.text)) {
                             activeNoorMessageId = message.id
