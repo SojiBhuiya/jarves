@@ -545,6 +545,19 @@ private fun AgiApp() {
         else youTubeBrowserController.restoreQuality()
     }
 
+    // Noor diagnostics are metadata-only; never attach audio or transcript text.
+    val reportNoorDiagnostic: (String, String) -> Unit = { eventName, target ->
+        scope.launch {
+            val client = NoorLinkClient(context.applicationContext)
+            val token = client.savedToken()
+            if (token != null) runCatching {
+                client.report(token, listOf(
+                    org.json.JSONObject().put("kind", "diagnostics")
+                        .put("event", eventName).put("target", target.take(180))
+                ))
+            }
+        }
+    }
     /** Plays a video picked from a card, from the queue (next / previous), or by voice. */
     fun playYouTubeVideo(video: YouTubeVideo) {
         youTubeIssue = null
@@ -553,8 +566,10 @@ private fun AgiApp() {
         if (officialYouTubeWatchUrl(video.videoId) != null) {
             queueIndex = videoQueue.indexOfFirst { it.videoId == video.videoId }
             browserVideoId = video.videoId
+            reportNoorDiagnostic("youtube_open", "video")
         } else {
             youTubeIssue = YouTubePlaybackIssue(video.videoId, "invalid videoId")
+            reportNoorDiagnostic("youtube_error", "invalid_video_id")
         }
     }
 
@@ -564,6 +579,7 @@ private fun AgiApp() {
         versionChoices = null
         browserVideoId = null
         browserPageUrl = url
+        reportNoorDiagnostic("browser_open", "url")
         // Already open: navigate in place instead of reopening. Closed: the
         // player opens with this URL and the load does nothing.
         youTubeBrowserController.loadUrl(url)
