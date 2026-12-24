@@ -58,12 +58,7 @@ internal fun NoorLinkCard() {
                 client.heartbeat(activeToken)
                 status = "Online · v0.0.99"
                 error = ""
-                try {
-                    messages = client.inbox(activeToken)
-                    lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())
-                } catch (syncError: Exception) {
-                    error = "Online, but inbox sync failed: " + (syncError.message ?: "Unknown error")
-                }
+                lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())
             } catch (e: Exception) {
                 status = "Offline"
                 error = e.message ?: "Could not reach Noor."
