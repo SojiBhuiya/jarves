@@ -146,7 +146,6 @@ import com.sojibhuiya.jarves.plugins.PluginRegistry
 import com.sojibhuiya.jarves.plugins.PluginRunners
 import com.sojibhuiya.jarves.plugins.SkillRegistry
 import com.sojibhuiya.jarves.ui.plugins.PluginsScreen
-import com.sojibhuiya.jarves.ui.plugins.NoorHomeInbox
 import com.sojibhuiya.jarves.noor.NoorLinkClient
 import com.sojibhuiya.jarves.ui.projects.ProjectsScreen
 import com.sojibhuiya.jarves.storage.jarvesDataStore
@@ -1783,13 +1782,6 @@ private fun AgiApp() {
                             onOpenChat = { homePopup = HomePopup.CHAT },
                             onOpenYourWorld = { homePopup = HomePopup.YOUR_WORLD }
                             )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                NoorHomeInbox()
-                            }
                         }
                     }
                     // ---- 0.2.47: home-page popups — only one opens at a time.
