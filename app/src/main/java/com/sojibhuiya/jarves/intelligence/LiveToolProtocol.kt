@@ -30,8 +30,10 @@ data class YouTubePlayCall(
 /** One `control_playback` call requested by the model. */
 data class YouTubeControlCall(
     val callId: String,
-    /** pause, resume, next, previous or stop. */
-    val action: String
+    /** pause/resume, browser controls, volume_up/down/set, or volume_get. */
+    val action: String,
+    /** 0.2.79: for volume_set, the requested volume percent; -1 when not given. */
+    val percent: Int = -1
 )
 
 /** One `browse` call requested by the model (0.2.38). */
@@ -120,13 +122,69 @@ object LiveToolProtocol {
             YouTubePlayCall(callId = callId, videoId = videoId, title = title)
         }
 
-    /** Extracts every `control_playback` call from a server message. Unknown actions are kept — the runner refuses them with a plain answer. */
+    /**
+     * Extracts every `control_playback` call from a server message. Unknown
+     * actions are kept — the runner refuses them with a plain answer.
+     *
+     * 0.2.85 (volume): the phone test showed how much can go wrong in three
+     * little words. The action is normalised (case, surrounding space, and
+     * "volume up" written with a space instead of an underscore), and the
+     * percent is read from whatever the model actually sent: a number, a
+     * string with a percent sign ("70%"), Bengali numerals ("৭০"), or the
+     * percent glued onto the action itself ("volume_set:70"). A percent that
+     * cannot be read stays -1, so the runner asks the user instead of changing
+     * the volume to something nobody asked for.
+     */
     fun parseYouTubeControlCalls(message: String?): List<YouTubeControlCall> =
         parseCalls(message, LiveSessionConfig.FUNCTION_CONTROL_PLAYBACK) { callId, args ->
-            val action = (args?.get("action") as? String)?.trim().orEmpty()
-            if (action.isEmpty()) return@parseCalls null
-            YouTubeControlCall(callId = callId, action = action)
+            val rawAction = (args?.get("action") as? String)
+                ?.trim()
+                .orEmpty()
+                .lowercase()
+                .replace(' ', '_')
+            if (rawAction.isEmpty()) return@parseCalls null
+            val gluedToAction = rawAction.startsWith("volume_set") && containsDigit(rawAction)
+            val action = if (gluedToAction) "volume_set" else rawAction
+            val fromArgument = percentOf(args?.get("percent"))
+            val percent = if (fromArgument in 0..100) {
+                fromArgument
+            } else if (gluedToAction) {
+                percentOf(rawAction)
+            } else {
+                -1
+            }
+            YouTubeControlCall(callId = callId, action = action, percent = percent)
         }
+
+    /** True when [text] holds a western or Bengali digit. */
+    internal fun containsDigit(text: String): Boolean =
+        text.any { it in '0'..'9' || it in BENGALI_ZERO..BENGALI_NINE }
+
+    /**
+     * 0.2.85: the volume percent in [raw] as an integer, or -1 when it is not a
+     * percent between 0 and 100. Accepts a JSON number, "70", "70%", "70 %"
+     * and Bengali numerals ("৭০"), and ignores any other word around it.
+     */
+    internal fun percentOf(raw: Any?): Int {
+        val value = when (raw) {
+            is Number -> return raw.toInt().takeIf { it in 0..100 } ?: -1
+            is String -> raw
+            else -> return -1
+        }
+        val digits = StringBuilder()
+        value.forEach { ch ->
+            when {
+                ch in '0'..'9' -> digits.append(ch)
+                ch in BENGALI_ZERO..BENGALI_NINE -> digits.append('0' + (ch - BENGALI_ZERO))
+            }
+        }
+        if (digits.isEmpty()) return -1
+        return digits.toString().toIntOrNull()?.takeIf { it in 0..100 } ?: -1
+    }
+
+    /** '০' — the Bengali digit zero, used to read "৭০" as 70. */
+    private const val BENGALI_ZERO = '\u09E6'
+    private const val BENGALI_NINE = '\u09EF'
 
     /** Extracts every `browse` call from a server message. Unknown actions are kept — the runner refuses them with a plain answer. */
     fun parseBrowseCalls(message: String?): List<BrowseCall> =

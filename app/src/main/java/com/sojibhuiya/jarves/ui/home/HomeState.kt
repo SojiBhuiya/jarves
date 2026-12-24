@@ -329,6 +329,22 @@ enum class AvatarVoiceState {
     SPEAKING
 }
 
+/** The explicit Live connection state shown on the Home screen. */
+enum class LiveIndicatorState {
+    LIVE,
+    CONNECTING,
+    OFFLINE
+}
+
+/** Connected takes precedence so a brief reconnect flag cannot hide a live session. */
+fun liveIndicatorState(connected: Boolean, connecting: Boolean): LiveIndicatorState =
+    when {
+        connected -> LiveIndicatorState.LIVE
+        connecting -> LiveIndicatorState.CONNECTING
+        else -> LiveIndicatorState.OFFLINE
+    }
+
+
 /**
  * The avatar's voice state, from the live session's timestamps. Pure, so the
  * phone test can be argued from numbers instead of guesses:
@@ -583,10 +599,9 @@ class ChatPopupHistory(
  * the native fallback move the same face.
  */
 object FaceFigure {
-    /** Breathing scale: 1.0 at rest, 1.03 at the inhale. */
+    /** 0.2.61: the portrait stays at exactly the same scale. */
     const val BREATHE_MIN = 1.0f
-    const val BREATHE_MAX = 1.03f
-    /** One breath in-and-out, in seconds. */
+    const val BREATHE_MAX = 1.0f
     const val BREATHE_SECONDS = 4.5f
     /** Hair-warp mesh: 16 columns x 24 rows for Canvas.drawBitmapMesh. */
     const val HAIR_MESH_W = 16
@@ -657,22 +672,15 @@ fun faceImageFrame(
     gestureProgress: Float = 0f
 ): FaceImageFrame {
     val twoPi = PI.toFloat() * 2f
-    val scale = FaceFigure.BREATHE_MIN + (FaceFigure.BREATHE_MAX - FaceFigure.BREATHE_MIN) *
-        (0.5f + 0.5f * sin(tSec * (twoPi / FaceFigure.BREATHE_SECONDS)))
-    // 0.2.55: whole-picture motion shrank (was 0.012 / 0.008 / 0.7) so
-    // the movement reads as hair flowing, not the picture shaking.
-    val driftX = 0.003f * sin(tSec * (twoPi / 6f))
-    var driftY = 0.002f * sin(tSec * (twoPi / FaceFigure.BREATHE_SECONDS))
-    var tiltDeg = 0.15f * sin(tSec * (twoPi / 7f))
+    // 0.2.61: no portrait breathing, drift, or tilt. Keep the face locked.
+    val scale = 1f
+    val driftX = 0f
+    val driftY = 0f
+    val tiltDeg = 0f
     var hairBoost = 1f
     when (gesture) {
-        "nod" -> driftY += 0.02f * sin(gestureProgress * PI.toFloat()) *
-            gestureEnvelope(gestureProgress, 0.5f, 0.5f)
-        "wave" -> {
-            val env = gestureEnvelope(gestureProgress, 0.5f, 0.5f)
-            tiltDeg += 1.2f * sin(gestureProgress * PI.toFloat() * 4f) * env
-            hairBoost = 1f + 1.5f * env
-        }
+        "nod" -> hairBoost = 1f + 0.9f * gestureEnvelope(gestureProgress, 0.5f, 0.5f)
+        "wave" -> hairBoost = 1f + 1.8f * gestureEnvelope(gestureProgress, 0.5f, 0.5f)
     }
     val glowPulse = 0.5f + 0.5f * sin(tSec * (twoPi / 4f))
     val talkGlow = talkLevel * 0.35f
@@ -718,10 +726,13 @@ fun hairMeshVertices(tSec: Float, amp: Float, dw: Float, dh: Float, out: FloatAr
             val hairMaskV = smooth01((FaceFigure.SHOULDER_V - v) / 0.15f)
             val scarfBand = smooth01((v - FaceFigure.SCARF_V0) / 0.08f) *
                 (1f - smooth01((v - FaceFigure.SCARF_V1) / 0.08f))
-            val dx = 0.018f * amp * weight * mask * hairMaskV *
+            val dx = 0.04f * amp * weight * mask * hairMaskV *
                 (sin(v * 7f - tSec * 1.1f) + 0.5f * sin(v * 13f - tSec * 1.9f + 1.3f)) +
-                0.004f * scarfBand * sin(tSec * (PI.toFloat() * 2f / 9f) + v * 1.5f)
-            val dy = 0.006f * amp * mask * hairMaskV * sin(u * 9f - tSec * 0.9f)
+                0.008f * scarfBand * sin(tSec * (PI.toFloat() * 2f / 8f) + v * 1.8f)
+            val hairDy = 0.009f * amp * mask * hairMaskV * sin(u * 9f - tSec * 0.9f)
+            val scarfDy = 0.0025f * scarfBand *
+                sin(tSec * (PI.toFloat() * 2f / 7.5f) + u * 2f)
+            val dy = hairDy + scarfDy
             out[i++] = (u + dx) * dw
             out[i++] = (v + dy) * dh
         }

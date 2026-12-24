@@ -48,25 +48,42 @@ object FreshnessClassifier {
         "governor", "mayor", "who is the", "who leads", "who won", "election", "poll",
         "exchange rate", "weather", "temperature", "price", "prices", "rate", "score",
         "result", "standings", "schedule", "stock", "cricket",
-        // Generic freshness words.
-        "current", "currently", "now", "today", "tonight", "this year", "latest", "newest",
+        // Generic freshness words. 0.2.73: bare "now"/"today"/"current" removed —
+        // they fired on casual chat and produced the false "could not verify"
+        // apology (phone screenshot 2026-12-13). A real current-info question
+        // almost always also names the topic (weather, price, news…), which
+        // still triggers above.
+        "latest", "newest",
         "news", "breaking", "update", "is it raining", "how much is",
         // Bangla markers (most specific first).
         "প্রধানমন্ত্রী", "রাষ্ট্রপতি", "উপদেষ্টা", "মন্ত্রী", "নির্বাচন", "আবহাওয়া",
         "বিনিময় হার", "দাম", "স্কোর", "ফলাফল", "খবর", "সর্বশেষ", "বর্তমান", "বর্তমানে",
-        "চ্যাম্পিয়ন", "কে আছেন", "কে হচ্ছেন", "কত টাকা", "এখন", "আজ", "আজকের", "বৃষ্টি"
+        // 0.2.73: bare "এখন"/"আজ"/"আজকের" removed for the same reason —
+        // "আজ আড্ডা দিবো" is chat, not a current-affairs question.
+        "চ্যাম্পিয়ন", "কে আছেন", "কে হচ্ছেন", "কত টাকা", "বৃষ্টি"
     )
+
+    /**
+     * 0.2.73: ASCII hints must match on word boundaries — substring matching
+     * made "rate" fire inside "separate" and "now" inside "know". Bangla
+     * hints keep substring matching (suffixes attach to the stem).
+     */
+    private fun containsHint(text: String, hint: String): Boolean {
+        val ascii = hint.all { it.code < 128 }
+        if (!ascii) return text.contains(hint)
+        return Regex("\\b" + Regex.escape(hint) + "\\b").containsMatchIn(text)
+    }
 
     fun classify(text: String): Classification {
         val normalised = text.lowercase(Locale.ROOT).trim()
         if (normalised.isEmpty()) return Classification(Kind.STABLE, "empty")
 
-        if (TIME_HINTS.any { normalised.contains(it) }) {
+        if (TIME_HINTS.any { containsHint(normalised, it) }) {
             return Classification(Kind.TIME, "time-or-date question")
         }
 
-        val stable = STABLE_HINTS.firstOrNull { normalised.contains(it) }
-        val current = CURRENT_HINTS.firstOrNull { normalised.contains(it) }
+        val stable = STABLE_HINTS.firstOrNull { containsHint(normalised, it) }
+        val current = CURRENT_HINTS.firstOrNull { containsHint(normalised, it) }
 
         return when {
             // Historical framing wins over an office name: "who was the first President…".

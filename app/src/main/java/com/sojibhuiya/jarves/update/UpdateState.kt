@@ -29,32 +29,29 @@ sealed interface UpdateUiState {
     val isBusy: Boolean get() = this is Checking || this is Downloading
 }
 
-/** The one-line Bengali status shown under the update button. */
+/** English status text for the Update section. */
 fun UpdateUiState.statusText(currentVersionName: String): String = when (this) {
-    is UpdateUiState.Idle -> "বর্তমান ভার্সন: $currentVersionName"
-    is UpdateUiState.Checking -> "বর্তমান ভার্সন: $currentVersionName — GitHub-এ খোঁজা হচ্ছে…"
-    is UpdateUiState.UpToDate -> "বর্তমান ভার্সন: $currentVersionName — নতুন ভার্সন নেই। অ্যাপ আপডেট আছে।"
+    is UpdateUiState.Idle -> "Current version: $currentVersionName"
+    is UpdateUiState.Checking -> "Current version: $currentVersionName — checking GitHub…"
+    is UpdateUiState.UpToDate -> "Current version: $currentVersionName — you're up to date."
     is UpdateUiState.Available ->
-        "বর্তমান ভার্সন: $currentVersionName → নতুন ভার্সন: ${release.versionName} (${formatSize(release.apkSize)})"
+        "Current version: $currentVersionName → new version: ${release.versionName} (${formatSize(release.apkSize)})"
     is UpdateUiState.Downloading ->
-        "ডাউনলোড হচ্ছে: ${release.versionName} — ${(progress * 100).toInt()}%"
+        "Downloading ${release.versionName}: ${(progress * 100).toInt()}%"
     is UpdateUiState.ReadyToInstall ->
-        "${release.versionName} ডাউনলোড ও যাচাই সম্পন্ন (SHA-256 + সার্টিফিকেট)। এখন ইনস্টল করুন।"
-    is UpdateUiState.Failed -> failure.message + if (detail.isBlank()) "" else "\n($detail)"
+        "${release.versionName} downloaded and verified (SHA-256 + certificate). Ready to install."
+    is UpdateUiState.Failed -> "Update failed." + if (detail.isBlank()) "" else "\n($detail)"
     is UpdateUiState.Message -> text
 }
 
-/**
- * 0.2.8: the short result line under the update button. Deliberately *without* the version, because
- * the version is shown once, on the card's right edge — the 0.2.7 screen printed it twice.
- */
+/** Short English result line shown under the update button. */
 fun UpdateUiState.resultLine(): String = when (this) {
     is UpdateUiState.Idle -> ""
-    is UpdateUiState.Checking -> "খোঁজা হচ্ছে…"
-    is UpdateUiState.UpToDate -> "নতুন ভার্সন নেই — অ্যাপ আপডেট আছে।"
-    is UpdateUiState.Available -> "নতুন ভার্সন: ${release.versionName} (${formatSize(release.apkSize)})"
-    is UpdateUiState.Downloading -> "ডাউনলোড হচ্ছে — ${(progress * 100).toInt()}%"
-    is UpdateUiState.ReadyToInstall -> "যাচাই সম্পন্ন (SHA-256 + সার্টিফিকেট)। এখন ইনস্টল করুন।"
-    is UpdateUiState.Failed -> failure.message
+    is UpdateUiState.Checking -> "Checking for updates…"
+    is UpdateUiState.UpToDate -> "You're up to date."
+    is UpdateUiState.Available -> "New version: ${release.versionName} (${formatSize(release.apkSize)})"
+    is UpdateUiState.Downloading -> "Downloading… ${(progress * 100).toInt()}%"
+    is UpdateUiState.ReadyToInstall -> "Verification complete (SHA-256 + certificate). Ready to install."
+    is UpdateUiState.Failed -> "Update failed."
     is UpdateUiState.Message -> text
 }

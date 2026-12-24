@@ -92,7 +92,7 @@ class LiveSessionConfigTest {
         // 0.2.39: minimize and maximize were missing the same way — the
         // 0.2.38 phone test could not minimize the browser by voice.
         assertEquals(
-            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "minimize", "maximize"),
+            listOf("pause", "resume", "mute", "unmute", "next", "previous", "stop", "close", "close_card", "minimize", "maximize", "volume_up", "volume_down", "volume_set", "volume_get"),
             (((control["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
         )
         // 0.2.38: the browser function — the model only calls actions the
@@ -103,7 +103,7 @@ class LiveSessionConfigTest {
             ((browse["parameters"] as Map<*, *>)["required"] as List<*>)
         )
         assertEquals(
-            listOf("scroll_up", "scroll_down", "open_url", "search", "list_links", "click_link"),
+            listOf("scroll_up", "scroll_down", "open_url", "read_link", "search", "list_links", "click_link"),
             (((browse["parameters"] as Map<*, *>)["properties"] as Map<*, *>)["action"] as Map<*, *>)["enum"]
         )
     }
@@ -340,7 +340,7 @@ class LiveSessionConfigTest {
         val text = LiveSessionConfig.systemInstruction(
             "Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING
         )
-        assertEquals("one acknowledgement rule, not two", 1, countOf(text, "say exactly one short line"))
+        assertEquals("one acknowledgement rule, not two", 1, countOf(text, "STEP 1 — FIRST"))
         assertFalse(
             "the second, contradictory 'Before calling it, say one short line' rule is gone",
             text.contains("Before calling it, say one short line")
@@ -348,6 +348,10 @@ class LiveSessionConfigTest {
         // ...and the wording the phone asked for is still offered.
         assertTrue(text.contains("দেখছি"))
         assertTrue(text.contains("দেখে নিচ্ছি"))
+        // 0.2.68: the waiting line must come before the search, never after,
+        // and the wording is varied naturally, not one fixed line.
+        assertTrue(text.contains("Say it BEFORE calling"))
+        assertTrue(text.contains("Vary the wording naturally"))
     }
 
     @Test
@@ -372,7 +376,32 @@ class LiveSessionConfigTest {
         // 0.2.59 raised it from 4,000 to 4,300: the LAUGH RULE adds ~275
         // characters and the instruction is now ~4,165. The guard still
         // catches accidental growth.
-        assertTrue("instruction length ${text.length}", text.length < 4_300)
+        // 0.2.64 raised it from 4,300 to 4,500: the LAUGH RULE now also forbids
+        // writing the laugh as text, which adds ~126 characters and the
+        // instruction is now ~4,293. The guard still catches accidental growth.
+        // 0.2.75: raised to 5,600 for the Stonic-like delivery rules.
+        // 0.2.74: raised to 5,200 for the smiling-voice and consistent-laugh rules.
+        // 0.2.72: raised from 4,800 to 5,000 — the 0.2.71 voice-consistency rule
+        // (never slip into a male/deeper voice) pushed the instruction just past
+        // 4,800 and the length test failed both workflows. The guard still
+        // catches accidental growth.
+        // 0.2.81: raised to 6,600 — human-prosody rules (0.2.79) plus the
+        // Bengali music/volume command mapping (0.2.80/0.2.81) pushed the
+        // instruction past 6,000 and the length test failed the build.
+        // 0.2.83: raised to 6,800 — the volume-silence rules (0.2.82/0.2.83:
+        // silent only about volume, only while a song plays, percent
+        // confirmed otherwise) pushed the instruction to ~6,623 and the
+        // length test failed both workflows. The guard still catches
+        // accidental growth.
+        // 0.2.85: raised to 7,000 — the volume block was rewritten (+~200)
+        // to say that a volume QUESTION is answered even during a song, to
+        // name the Bengali percent words again (পঞ্চান্ন = 55, সত্তর = 70),
+        // and to stop phrasing the quiet as an order the model might read
+        // aloud ("no speaking" was spoken over the music in the 0.2.84
+        // phone test). The guard still catches accidental growth.
+        // 0.2.97: raised to 7,400 — the LINK RULE (read any user-given link
+        // at once, never ask for it again, never invent content) adds ~380.
+        assertTrue("instruction length ${text.length}", text.length < 7_400)
     }
 
     @Test
@@ -383,12 +412,19 @@ class LiveSessionConfigTest {
         // the LANGUAGE RULE picks, so the instruction states them without naming
         // any one language.
         val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
-        assertTrue(text.contains("warm, playful companion"))
+        assertTrue(text.contains("warm, playful friend"))
         assertTrue(text.contains("not a formal assistant"))
         assertTrue(text.contains("Greet the user by name"))
         assertTrue(text.contains("care how they feel"))
         assertTrue(text.contains("Tease gently"))
+        // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
+        assertTrue(text.contains("bright, youthful and lively"))
+        assertTrue(text.contains("playful nakhre"))
+        // 0.2.71: voice must never slip into a male/deeper voice mid-talk.
+        assertTrue(text.contains("never drop into a male, deep or different voice"))
         assertTrue(text.contains("never crude or over-familiar"))
+        // 0.2.76: friend, not romantic — no jaan/babu/sona endearments.
+        assertTrue(text.contains("never call the user jaan, babu, sona"))
         // The old wording is gone, and the character is never renamed: the name
         // comes from $assistantName (the user named it himself), never "Maya".
         assertFalse(text.contains("warm and capable personal voice assistant"))
@@ -404,14 +440,60 @@ class LiveSessionConfigTest {
         // voice, so the rule must say the laugh is a sound, never the words.
         val text = LiveSessionConfig.systemInstruction("Jarves", snapshot, LiveSearchTool.FUNCTION_NON_BLOCKING)
         assertTrue(text.contains(LiveSessionConfig.MARK_LAUGH_RULE))
-        assertTrue(text.contains("laugh for real"))
+        // 0.2.68: back to the soft laugh the user loved — the fuller, lively
+        // 0.2.66/0.2.67 laugh was too big and he did not like it.
         assertTrue(text.contains("a genuine soft warm laugh or giggle in your voice"))
-        assertTrue(text.contains("a sound, never the words"))
+        assertTrue(text.contains("actually laugh out loud"))
+        // 0.2.73: laugh must come at once, not after a long pause.
+        assertTrue(text.contains("laugh at once"))
+        // 0.2.74: smiling voice throughout; one consistent laugh style.
+        assertTrue(text.contains("smile in your voice"))
+        // 0.2.75: Stonic-like delivery — pauses, emphasis, end laugh, questions back.
+        assertTrue(text.contains("natural little pauses"))
+        // 0.2.79: human prosody — pitch movement, mood tone, thinking sounds.
+        assertTrue(text.contains("pitch rise and fall"))
+        assertTrue(text.contains("laugh while talking"))
+        assertTrue(text.contains("thinking sound"))
+        // 0.2.80: Bengali music/volume command mapping.
+        assertTrue(text.contains("volume_up"))
+        assertTrue(text.contains("volume_set"))
+        assertTrue(text.contains("volume_get"))
+        assertTrue(text.contains("ONLY about volume"))
+        assertTrue(text.contains("naturally mix"))
+        // 0.2.85: a volume QUESTION is answered even during a song (the 0.2.84
+        // phone test asked "এখন volume কত %?" over music and got nothing), and
+        // the Bengali percent words are named so "পঞ্চান্ন করো" is 55.
+        assertTrue(text.contains("a question is not a command"))
+        assertTrue(text.contains("পঞ্চান্ন = 55"))
+        assertTrue(text.contains("সত্তর = 70"))
+        // The quiet must never be phrased as a ban on speaking: the phone
+        // heard "no speaking" spoken aloud over the music.
+        assertTrue(text.contains("never announce quiet or say you cannot speak"))
+        // The tool's own description must name the phone volume, or a volume
+        // command with nothing playing reads as a function it cannot serve.
+        val controls = LiveSessionConfig.controlPlaybackDeclaration(nonBlocking = true)
+        assertTrue((controls["description"] as String).contains("PHONE"))
+        assertTrue(text.contains("end your reply with a soft little laugh"))
+        assertTrue(text.contains("ask the user a question back"))
+        // 0.2.77: laugh sized to the moment, judged by Jarves itself.
+        assertTrue(text.contains("sized to the moment"))
+        assertTrue(text.contains("you judge how long and how big"))
+        assertTrue(text.contains("never loud for no reason"))
         assertTrue(text.contains("never on every line"))
+        assertTrue(text.contains("Never write the laugh as text"))
+        assertTrue(text.contains("stage directions"))
+        // 0.2.65: XML-style tags must be explicitly forbidden and an audible laugh requested.
+        assertTrue(text.contains("<laughter>"))
+        assertTrue(text.contains("Never write the laugh as text in any form"))
         // The rule names the forbidden words only to forbid them — it never
         // tells the model to say them. The 0.2.58 personality still stands.
-        assertTrue(text.contains("warm, playful companion"))
+        assertTrue(text.contains("warm, playful friend"))
         assertTrue(text.contains("Tease gently"))
+        // 0.2.69: bright, youthful, lively delivery with playful nakhre (Maya-like).
+        assertTrue(text.contains("bright, youthful and lively"))
+        assertTrue(text.contains("playful nakhre"))
+        // 0.2.71: voice must never slip into a male/deeper voice mid-talk.
+        assertTrue(text.contains("never drop into a male, deep or different voice"))
     }
 
     @Test
