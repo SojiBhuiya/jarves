@@ -1425,8 +1425,8 @@ private fun AgiApp() {
                                 ))
                             } else {
                                 val chatContext = conversations.firstOrNull { it.id == targetChat }
-                                    ?.messages?.takeLast(12)
-                                    ?.joinToString("\\n") { if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}" }
+                                    ?.messages?.takeLast(13)?.dropLast(1)
+                                    ?.joinToString("\n") { if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}" }
                                     .orEmpty()
                                 try {
                                     val answer = noor.generateTextReply(
