@@ -48,7 +48,7 @@ internal fun NoorLinkCard() {
 
     LaunchedEffect(Unit) {
         token = client.savedToken()
-        if (token != null) status = "Paired — waiting for first sync"
+        if (token != null) status = "Connected · checking sync"
     }
 
     LaunchedEffect(token) {
@@ -56,14 +56,17 @@ internal fun NoorLinkCard() {
         while (true) {
             try {
                 client.heartbeat(activeToken)
-                val fresh = client.inbox(activeToken)
-                messages = fresh
-                lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())
-                status = "Online · v0.2.98"
+                status = "Online · v0.0.99"
                 error = ""
+                try {
+                    messages = client.inbox(activeToken)
+                    lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())
+                } catch (syncError: Exception) {
+                    error = "Online, but inbox sync failed: " + (syncError.message ?: "Unknown error")
+                }
             } catch (e: Exception) {
-                status = "Connection problem"
-                error = e.message ?: "Could not sync with Noor."
+                status = "Offline"
+                error = e.message ?: "Could not reach Noor."
             }
             delay(45_000)
         }
