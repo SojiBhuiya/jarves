@@ -59,7 +59,7 @@ class NoorLinkClient(private val context: Context) {
     }
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
-        request("/heartbeat", token, JSONObject().put("version", "0.2.98").toString())
+        request("/heartbeat", token, JSONObject().put("version", "0.0.99").toString())
     }
 
     suspend fun inbox(token: String): List<NoorMessage> = withContext(Dispatchers.IO) {
