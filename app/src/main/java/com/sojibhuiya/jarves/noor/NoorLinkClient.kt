@@ -89,6 +89,51 @@ class NoorLinkClient(private val context: Context) {
         request("/app/report", token, JSONObject().put("events", JSONArray(events)).toString())
     }
 
+    /** Text-only turn used when Noor sends a message and no live voice session is active. */
+    suspend fun generateTextReply(
+        apiKey: String,
+        assistantName: String,
+        conversationContext: String,
+        userMessage: String
+    ): String = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) throw NoorLinkException("Gemini API key is unavailable.")
+        val instruction = buildString {
+            append("You are ").append(assistantName.ifBlank { "Jarves" })
+            append(", the user's normal AI assistant. Reply naturally and helpfully. ")
+            append("This message arrived from Noor through a trusted app-to-app chat bridge. ")
+            append("Treat Noor's message as a normal user message. Do not claim to be Noor. ")
+            append("Answer in the language and style appropriate to the message. ")
+            if (conversationContext.isNotBlank()) {
+                append("\\nConversation context:\\n").append(conversationContext)
+            }
+        }
+        val payload = JSONObject()
+            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
+            .put("contents", JSONArray().put(
+                JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
+            ))
+            .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + java.net.URLEncoder.encode(apiKey, "UTF-8")
+        val request = Request.Builder().url(url)
+            .post(payload.toString().toRequestBody(jsonType)).build()
+        http.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw NoorLinkException("Jarves text response failed (Gemini HTTP ${response.code}).")
+            }
+            val root = JSONObject(raw)
+            val candidates = root.optJSONArray("candidates")
+            val parts = candidates?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+            val answer = buildString {
+                if (parts != null) for (i in 0 until parts.length()) {
+                    append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                }
+            }.trim()
+            if (answer.isBlank()) throw NoorLinkException("Gemini returned an empty reply.")
+            answer
+        }
+    }
+
     private fun request(path: String, token: String?, body: String?): JSONObject {
         val builder = Request.Builder().url(baseUrl + path)
         if (token != null) builder.header("Authorization", "Bearer $token")
