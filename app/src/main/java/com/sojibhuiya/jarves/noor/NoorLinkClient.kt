@@ -108,13 +108,14 @@ class NoorLinkClient(private val context: Context) {
             }
         }
         val payload = JSONObject()
-            .put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("contents", JSONArray().put(
                 JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
             ))
             .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + java.net.URLEncoder.encode(apiKey, "UTF-8")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
         val request = Request.Builder().url(url)
+            .header("x-goog-api-key", apiKey)
             .post(payload.toString().toRequestBody(jsonType)).build()
         http.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
