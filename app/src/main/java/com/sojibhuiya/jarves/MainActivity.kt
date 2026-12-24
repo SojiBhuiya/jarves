@@ -605,6 +605,7 @@ private fun AgiApp() {
     val userBuffer = remember { StringBuilder() }
     val assistantBuffer = remember { StringBuilder() }
     var activeNoorMessageId by remember { mutableStateOf<String?>(null) }
+    val noorAssistantBuffer = remember { StringBuilder() }
     // Web sources returned by Google Search grounding for the current assistant turn.
     var pendingSources by remember { mutableStateOf<List<ChatSource>>(emptyList()) }
     var flushJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
@@ -653,21 +654,10 @@ private fun AgiApp() {
         val conversationId = activeConversationId ?: return
         val sources = if (fromUser) emptyList() else pendingSources
         if (!fromUser) pendingSources = emptyList()
-        val noorReplyId = if (!fromUser) activeNoorMessageId else null
         scope.launch {
             val last = conversations.firstOrNull { it.id == conversationId }?.messages?.lastOrNull()
             if (last == null || last.text != text || last.fromUser != fromUser) {
                 conversationRepository.appendMessage(conversationId, text, fromUser, sources)?.let { conversations = it }
-            }
-            if (noorReplyId != null && !fromUser) {
-                val token = NoorLinkClient(context.applicationContext).savedToken()
-                if (token != null) runCatching {
-                    NoorLinkClient(context.applicationContext).report(token, listOf(
-                        org.json.JSONObject().put("kind", "reply")
-                            .put("message_id", noorReplyId).put("text", text)
-                    ))
-                }
-                activeNoorMessageId = null
             }
         }
     }
@@ -710,6 +700,7 @@ private fun AgiApp() {
             return
         }
         if (isAssistant) {
+            if (activeNoorMessageId != null) noorAssistantBuffer.append(text)
             if (userBuffer.isNotEmpty()) flushTranscript(fromUser = true)
             assistantBuffer.append(text)
         } else {
@@ -1218,7 +1209,26 @@ private fun AgiApp() {
                     }
                 },
                 onTranscript = { text, isAssistant -> onTranscriptChunk(text, isAssistant) },
-                onTurnComplete = { scope.launch { delay(1_500); flushTranscript(fromUser = false); activeNoorMessageId = null } },
+                onTurnComplete = {
+                    scope.launch {
+                        delay(1_500)
+                        flushTranscript(fromUser = false)
+                        val messageId = activeNoorMessageId
+                        val reply = noorAssistantBuffer.toString().trim()
+                        noorAssistantBuffer.setLength(0)
+                        if (messageId != null && reply.isNotBlank()) {
+                            val noor = NoorLinkClient(context.applicationContext)
+                            val token = noor.savedToken()
+                            if (token != null) runCatching {
+                                noor.report(token, listOf(
+                                    org.json.JSONObject().put("kind", "reply")
+                                        .put("message_id", messageId).put("text", reply)
+                                ))
+                            }
+                        }
+                        activeNoorMessageId = null
+                    }
+                },
                 onGrounding = { sources ->
                     // 0.2.14 (task D): the stored/rendered title is the real site name from the
                     // grounding metadata; when the metadata only has a redirect wrapper the label
