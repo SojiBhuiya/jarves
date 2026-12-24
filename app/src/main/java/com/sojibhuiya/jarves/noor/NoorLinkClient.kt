@@ -1,0 +1,117 @@
+package com.sojibhuiya.jarves.noor
+
+import android.content.Context
+import androidx.datastore.preferences.core.edit
+import com.sojibhuiya.jarves.apiproviders.AesGcmCredentialCipher
+import com.sojibhuiya.jarves.storage.AndroidKeystoreKeyProvider
+import com.sojibhuiya.jarves.storage.KeystoreAliases
+import com.sojibhuiya.jarves.storage.PrefKeys
+import com.sojibhuiya.jarves.storage.jarvesDataStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class NoorMessage(val id: String, val text: String)
+
+class NoorLinkException(message: String) : IOException(message)
+
+/** Noor MCP transport. Secrets are never included in exceptions, logs or request diagnostics. */
+class NoorLinkClient(private val context: Context) {
+    private val baseUrl = "https://jarves-mcp.sojeeb-butuni.workers.dev"
+    private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .build()
+    private val cipher by lazy {
+        AesGcmCredentialCipher(AndroidKeystoreKeyProvider(KeystoreAliases.NOOR_LINK))
+    }
+
+    suspend fun pair(code: String): String = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("code", code).toString()
+        val response = request("/pair", null, body)
+        val token = response.optString("token").ifBlank {
+            response.optJSONObject("data")?.optString("token").orEmpty()
+        }
+        if (token.isBlank()) throw NoorLinkException("The server response did not contain a pairing token.")
+        val encrypted = cipher.encrypt(token)
+        context.jarvesDataStore.edit { it[PrefKeys.NOOR_TOKEN_ENCRYPTED] = encrypted }
+        token
+    }
+
+    suspend fun savedToken(): String? = withContext(Dispatchers.IO) {
+        val encrypted = context.jarvesDataStore.data.first()[PrefKeys.NOOR_TOKEN_ENCRYPTED]
+            ?.takeIf { it.isNotBlank() } ?: return@withContext null
+        runCatching { cipher.decrypt(encrypted) }.getOrNull()
+    }
+
+    suspend fun clearToken() {
+        context.jarvesDataStore.edit { it.remove(PrefKeys.NOOR_TOKEN_ENCRYPTED) }
+    }
+
+    suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
+        request("/heartbeat", token, JSONObject().put("version", "0.2.98").toString())
+    }
+
+    suspend fun inbox(token: String): List<NoorMessage> = withContext(Dispatchers.IO) {
+        val response = request("/app/inbox", token, null)
+        val array = response.optJSONArray("messages")
+            ?: response.optJSONObject("data")?.optJSONArray("messages")
+            ?: response.optJSONArray("items")
+            ?: JSONArray()
+        buildList {
+            for (i in 0 until array.length()) {
+                val item = array.opt(i)
+                if (item is JSONObject) {
+                    val id = item.optString("id").ifBlank { item.optString("message_id") }
+                    val text = item.optString("text")
+                        .ifBlank { item.optString("message") }
+                        .ifBlank { item.optString("content") }
+                    if (text.isNotBlank()) add(NoorMessage(id, text))
+                } else if (item is String && item.isNotBlank()) {
+                    add(NoorMessage("message-$i", item))
+                }
+            }
+        }
+    }
+
+    suspend fun report(token: String, events: List<JSONObject>) = withContext(Dispatchers.IO) {
+        if (events.isEmpty()) return@withContext
+        request("/app/report", token, JSONObject().put("events", JSONArray(events)).toString())
+    }
+
+    private fun request(path: String, token: String?, body: String?): JSONObject {
+        val builder = Request.Builder().url(baseUrl + path)
+        if (token != null) builder.header("Authorization", "Bearer $token")
+        if (body == null) builder.get() else builder.post(body.toRequestBody(jsonType))
+        http.newCall(builder.build()).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                val detail = runCatching { JSONObject(raw).optString("error") }.getOrNull().orEmpty()
+                val message = when (response.code) {
+                    400, 401, 403, 404, 410, 422 -> detail.ifBlank { "Pairing code is invalid, expired, or already used." }
+                    else -> "Noor server error (HTTP ${response.code})."
+                }
+                throw NoorLinkException(message)
+            }
+            return if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }
+    }
+
+    companion object {
+        fun volumeEvent(requested: String, before: Int, after: Int, success: Boolean, failure: String? = null) =
+            JSONObject().put("kind", "diagnostics").put("event", "volume_change")
+                .put("requested", requested).put("before_percent", before)
+                .put("after_percent", after).put("success", success)
+                .apply { if (!failure.isNullOrBlank()) put("failure", failure.take(160)) }
+    }
+}
