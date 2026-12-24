@@ -11,6 +11,9 @@ object KeystoreAliases {
     /** Key for the API provider store. */
     const val API_PROVIDERS = "jarves_api_providers_v1"
 
+    /** Dedicated non-exportable key for Noor MCP bearer tokens. */
+    const val NOOR_LINK = "jarves_noor_link_v1"
+
     /** Original key the app used for `gemini_key_encrypted`; kept for migration only. */
     const val LEGACY_GEMINI = "agi_gemini_key_v1"
 }

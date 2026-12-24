@@ -146,6 +146,7 @@ import com.sojibhuiya.jarves.plugins.PluginRegistry
 import com.sojibhuiya.jarves.plugins.PluginRunners
 import com.sojibhuiya.jarves.plugins.SkillRegistry
 import com.sojibhuiya.jarves.ui.plugins.PluginsScreen
+import com.sojibhuiya.jarves.noor.NoorLinkClient
 import com.sojibhuiya.jarves.ui.projects.ProjectsScreen
 import com.sojibhuiya.jarves.storage.jarvesDataStore
 import com.sojibhuiya.jarves.ui.apiproviders.ApiProvidersScreen
@@ -398,6 +399,19 @@ private fun AgiApp() {
             "\n" + attempt.environment
         } else {
             ""
+        }
+        scope.launch {
+            val noor = NoorLinkClient(context)
+            val token = noor.savedToken()
+            if (token != null) runCatching {
+                noor.report(token, listOf(NoorLinkClient.volumeEvent(
+                    requested = attempt.mechanism,
+                    before = attempt.before?.percent ?: 0,
+                    after = attempt.after?.percent ?: 0,
+                    success = MusicVolumeReport.moved(attempt.before, attempt.after),
+                    failure = attempt.error
+                )))
+            }
         }
         volumeReportJob?.cancel()
         volumeReportJob = scope.launch {

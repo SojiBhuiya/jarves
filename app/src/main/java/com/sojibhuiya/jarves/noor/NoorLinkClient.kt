@@ -63,7 +63,7 @@ class NoorLinkClient(private val context: Context) {
     }
 
     suspend fun inbox(token: String): List<NoorMessage> = withContext(Dispatchers.IO) {
-        val response = request("/app/inbox", token, null)
+        val response = request("/app/inbox", token, "{}")
         val array = response.optJSONArray("messages")
             ?: response.optJSONObject("data")?.optJSONArray("messages")
             ?: response.optJSONArray("items")

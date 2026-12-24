@@ -94,6 +94,7 @@ fun PluginsScreen(
             text = "Only enabled plugins can act.",
             style = MaterialTheme.typography.bodyMedium
         )
+        NoorLinkCard()
         for (plugin in plugins) {
             PluginRow(
                 plugin = plugin,
