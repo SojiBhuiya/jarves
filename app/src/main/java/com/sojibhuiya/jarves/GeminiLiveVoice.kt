@@ -105,8 +105,6 @@ internal class GeminiLiveVoice(
     private val assistantName: String,
     private val onStatus: (String) -> Unit,
     private val onTranscript: (String, Boolean) -> Unit,
-    /** Called once when the model completes a full response turn. */
-    private val onTurnComplete: () -> Unit = {},
     private val onError: (String) -> Unit,
     /** Web sources returned by Google Search grounding for the latest turn. */
     private val onGrounding: (List<GroundedSource>) -> Unit = {},
@@ -231,7 +229,9 @@ internal class GeminiLiveVoice(
     private val wakeLock: LiveWakeLock = LiveWakeLock.NONE,
     private val clock: LiveScheduler = AndroidLiveScheduler(),
     private val transport: LiveSocketTransport = OkHttpVoiceTransport(pingIntervalSeconds),
-    private val microphoneFactory: () -> LiveMicrophone = { androidMicrophone() }
+    private val microphoneFactory: () -> LiveMicrophone = { androidMicrophone() },
+    /** Called once when the model completes a full response turn. */
+    private val onTurnComplete: () -> Unit = {}
 ) {
     companion object {
         /**
