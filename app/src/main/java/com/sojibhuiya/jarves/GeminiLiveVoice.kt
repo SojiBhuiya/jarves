@@ -105,6 +105,8 @@ internal class GeminiLiveVoice(
     private val assistantName: String,
     private val onStatus: (String) -> Unit,
     private val onTranscript: (String, Boolean) -> Unit,
+    /** Called once when the model completes a full response turn. */
+    private val onTurnComplete: () -> Unit = {},
     private val onError: (String) -> Unit,
     /** Web sources returned by Google Search grounding for the latest turn. */
     private val onGrounding: (List<GroundedSource>) -> Unit = {},
@@ -940,6 +942,7 @@ internal class GeminiLiveVoice(
                         if (serverContent.optBoolean("interrupted", false)) {
                             // Rule 5: an interruption is a real turn end as well.
                             flushAssistantTurn()
+                            runCatching { onTurnComplete() }
                             playbackQueue.clear()
                             try { player?.pause(); player?.flush(); player?.play() } catch (_: Exception) {}
                             modelGenerating = false
