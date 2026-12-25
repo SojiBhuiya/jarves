@@ -60,6 +60,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -147,6 +148,7 @@ import com.sojibhuiya.jarves.plugins.PluginRunners
 import com.sojibhuiya.jarves.plugins.SkillRegistry
 import com.sojibhuiya.jarves.ui.plugins.PluginsScreen
 import com.sojibhuiya.jarves.noor.NoorLinkClient
+import com.sojibhuiya.jarves.noor.NoorMessage
 import com.sojibhuiya.jarves.ui.projects.ProjectsScreen
 import com.sojibhuiya.jarves.storage.jarvesDataStore
 import com.sojibhuiya.jarves.ui.apiproviders.ApiProvidersScreen
@@ -595,6 +597,11 @@ private fun AgiApp() {
     val conversationRepository = remember { ConversationModule.repository(context) }
     var conversations by remember { mutableStateOf<List<Conversation>>(emptyList()) }
     var activeConversationId by remember { mutableStateOf<String?>(null) }
+    var conversationsReady by remember { mutableStateOf(false) }
+    val noorPendingMessages = remember { mutableStateListOf<NoorMessage>() }
+    val noorPendingAcks = remember { mutableStateListOf<NoorMessage>() }
+    val noorPendingReplies = remember { mutableStateListOf<Pair<String, String>>() }
+    val noorHandledIds = remember { mutableSetOf<String>() }
     var selectedConversationId by remember { mutableStateOf<String?>(null) }
 
     // ---- Projects (0.2.43): named groups of conversations, stored in DataStore like chats.
@@ -910,6 +917,7 @@ private fun AgiApp() {
         if (activeConversationId != null && repaired.none { it.id == activeConversationId }) {
             activeConversationId = repaired.firstOrNull()?.id
         }
+        conversationsReady = true
     }
 
     val assistantName = prefs?.get(PrefKeys.ASSISTANT_NAME).orEmpty()
@@ -1377,88 +1385,133 @@ private fun AgiApp() {
         }
     }
 
-    // Noor messages enter the same conversation pipeline as chat input. Live sessions
-    // answer through their normal voice path; otherwise use Jarves' configured Gemini key.
+    // Noor's inbox is a destructive queue: always copy the complete batch into
+    // a local queue before starting one reply. Never break out of the fetched batch.
+    // Ack/reply reports are retried independently so a report failure cannot discard
+    // a message that has already been consumed by the server.
     LaunchedEffect(Unit) {
         val noor = NoorLinkClient(context.applicationContext)
-        val handled = mutableSetOf<String>()
         while (true) {
+            if (!conversationsReady) {
+                delay(500)
+                continue
+            }
             val token = noor.savedToken()
             if (token != null) {
                 try {
                     noor.heartbeat(token)
                     val inbox = noor.inbox(token)
                     for (message in inbox) {
-                        if (activeNoorMessageId != null) break
-                        if (message.id.isBlank() || message.id in handled) continue
-                        noor.report(token, listOf(
-                            org.json.JSONObject().put("kind", "ack")
-                                .put("message_id", message.id).put("status", "received")
-                        ))
-                        handled.add(message.id)
-                        var conversationId = activeConversationId
-                        if (conversationId == null) {
-                            val existing = conversationRepository.load()
-                            val chats = if (existing.isEmpty()) conversationRepository.newConversation() else existing
-                            conversations = chats
-                            conversationId = chats.firstOrNull()?.id
-                            activeConversationId = conversationId
-                        }
-                        val targetChat = conversationId ?: continue
-                        conversationRepository.appendMessage(targetChat, message.text, fromUser = true)
-                            ?.let { conversations = it }
-                        homePopup = HomePopup.CHAT
-                        val live = engine
-                        if (live != null && connected && live.sendUserText(message.text)) {
-                            activeNoorMessageId = message.id
-                            break
-                        } else {
-                            val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
-                                is CredentialResult.Success -> credential.apiKey
-                                is CredentialResult.Failure -> legacyFallbackKey()
-                            }
-                            if (apiKey.isNullOrBlank()) {
-                                noor.report(token, listOf(
-                                    org.json.JSONObject().put("kind", "reply")
-                                        .put("message_id", message.id)
-                                        .put("error", "Jarves has no available Gemini API key.")
-                                ))
-                            } else {
-                                val chatContext = conversations.firstOrNull { it.id == targetChat }
-                                    ?.messages?.takeLast(13)?.dropLast(1)
-                                    ?.joinToString("\n") { if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}" }
-                                    .orEmpty()
-                                try {
-                                    val answer = noor.generateTextReply(
-                                        apiKey, assistantName, chatContext, message.text
-                                    )
-                                    conversationRepository.appendMessage(targetChat, answer, fromUser = false)
-                                        ?.let { conversations = it }
-                                    noor.report(token, listOf(
-                                        org.json.JSONObject().put("kind", "reply")
-                                            .put("message_id", message.id).put("text", answer)
-                                    ))
-                                } catch (replyError: Exception) {
-                                    noor.report(token, listOf(
-                                        org.json.JSONObject().put("kind", "reply")
-                                            .put("message_id", message.id)
-                                            .put("error", (replyError.message ?: "Jarves could not generate a reply.").take(180))
-                                    ))
-                                }
-                            }
-                        }
+                        if (message.id.isNotBlank() &&
+                            noorPendingMessages.none { it.id == message.id } &&
+                            message.id !in noorHandledIds
+                        ) noorPendingMessages.add(message)
                     }
                 } catch (syncError: Exception) {
                     runCatching {
                         noor.report(token, listOf(
                             org.json.JSONObject().put("kind", "diagnostics")
-                                .put("event", "offline")
-                                .put("reason", (syncError.message ?: "Noor sync failed").take(120))
+                                .put("event", "inbox_sync_error")
+                                .put("reason", (syncError.message ?: "Noor inbox sync failed").take(120))
                         ))
                     }
                 }
+
+                // Acknowledgements and replies never block local message persistence.
+                val ackIterator = noorPendingAcks.toList()
+                for (message in ackIterator) {
+                    val sent = runCatching {
+                        noor.report(token, listOf(
+                            org.json.JSONObject().put("kind", "ack")
+                                .put("message_id", message.id).put("status", "received")
+                        ))
+                    }.isSuccess
+                    if (sent) noorPendingAcks.removeAll { it.id == message.id }
+                }
+                val replyIterator = noorPendingReplies.toList()
+                for ((messageId, replyText) in replyIterator) {
+                    val sent = runCatching {
+                        noor.report(token, listOf(
+                            org.json.JSONObject().put("kind", "reply")
+                                .put("message_id", messageId).put("text", replyText)
+                        ))
+                    }.isSuccess
+                    if (sent) noorPendingReplies.removeAll { it.first == messageId }
+                }
+
+                if (activeNoorMessageId == null && noorPendingMessages.isNotEmpty()) {
+                    val message = noorPendingMessages.first()
+                    var targetChat = activeConversationId?.takeIf { id ->
+                        conversations.any { it.id == id }
+                    }
+                    if (targetChat == null) {
+                        val existing = conversationRepository.load()
+                        val available = if (existing.isEmpty()) conversationRepository.newConversation()
+                            else existing
+                        conversations = available
+                        targetChat = available.firstOrNull { it.projectId == null }?.id
+                            ?: available.firstOrNull()?.id
+                        if (targetChat == null) {
+                            val created = conversationRepository.newConversation()
+                            conversations = created
+                            targetChat = created.firstOrNull()?.id
+                        }
+                        activeConversationId = targetChat
+                    }
+                    val chatId = targetChat
+                    if (chatId != null) {
+                        // Persist and display before trying to acknowledge or generate a reply.
+                        val updated = conversationRepository.appendMessage(chatId, message.text, fromUser = true)
+                        if (updated != null) {
+                            conversations = updated
+                            activeConversationId = chatId
+                            selectedConversationId = chatId
+                            screen = JarvesNavigation.HOME
+                            homePopup = HomePopup.CHAT
+                            noorPendingMessages.removeAll { it.id == message.id }
+                            noorHandledIds.add(message.id)
+                            noorPendingAcks.add(message)
+                            val live = engine
+                            if (live != null && connected) {
+                                activeNoorMessageId = message.id
+                                if (!live.sendUserText(message.text)) {
+                                    activeNoorMessageId = null
+                                } else {
+                                    // The live callback reports the completed response.
+                                }
+                            }
+                            if (activeNoorMessageId == null) {
+                                val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
+                                    is CredentialResult.Success -> credential.apiKey
+                                    is CredentialResult.Failure -> legacyFallbackKey()
+                                }
+                                if (apiKey.isNullOrBlank()) {
+                                    noorPendingReplies.add(message.id to
+                                        "I received your message, but Jarves has no available Gemini API key.")
+                                } else {
+                                    val chatContext = updated.firstOrNull { it.id == chatId }
+                                        ?.messages?.dropLast(1)?.takeLast(12)
+                                        ?.joinToString("\n") {
+                                            if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}"
+                                        }.orEmpty()
+                                    try {
+                                        val answer = noor.generateTextReply(
+                                            apiKey, assistantName, chatContext, message.text
+                                        )
+                                        conversationRepository.appendMessage(chatId, answer, fromUser = false)
+                                            ?.let { conversations = it }
+                                        noorPendingReplies.add(message.id to answer)
+                                    } catch (replyError: Exception) {
+                                        noorPendingReplies.add(message.id to
+                                            "Jarves could not generate a reply: ${(replyError.message ?: "Unknown error").take(140)}")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            delay(8_000)
+            delay(5_000)
         }
     }
 
