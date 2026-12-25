@@ -40,7 +40,7 @@ fun UpdateUiState.statusText(currentVersionName: String): String = when (this) {
         "Downloading ${release.versionName}: ${(progress * 100).toInt()}%"
     is UpdateUiState.ReadyToInstall ->
         "${release.versionName} downloaded and verified (SHA-256 + certificate). Ready to install."
-    is UpdateUiState.Failed -> "Update failed." + if (detail.isBlank()) "" else "\n($detail)"
+    is UpdateUiState.Failed -> "Update failed: " + detail.ifBlank { failure.name } + if (detail.isBlank()) "" else "\n($detail)"
     is UpdateUiState.Message -> text
 }
 
@@ -52,6 +52,6 @@ fun UpdateUiState.resultLine(): String = when (this) {
     is UpdateUiState.Available -> "New version: ${release.versionName} (${formatSize(release.apkSize)})"
     is UpdateUiState.Downloading -> "Downloading… ${(progress * 100).toInt()}%"
     is UpdateUiState.ReadyToInstall -> "Verification complete (SHA-256 + certificate). Ready to install."
-    is UpdateUiState.Failed -> "Update failed."
+    is UpdateUiState.Failed -> "Update failed: " + detail.ifBlank { failure.name }
     is UpdateUiState.Message -> text
 }
