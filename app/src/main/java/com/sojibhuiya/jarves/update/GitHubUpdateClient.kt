@@ -99,7 +99,7 @@ open class GitHubUpdateClient(
             }
         } catch (e: IOException) {
             runCatching { destination.delete() }
-            Result.failure(UpdateException(UpdateFailure.DOWNLOAD_FAILED, e.javaClass.simpleName))
+            Result.failure(UpdateException(UpdateFailure.DOWNLOAD_FAILED, e.message ?: e.javaClass.simpleName))
         }
     }
 
