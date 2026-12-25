@@ -72,12 +72,12 @@ open class GitHubUpdateClient(
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(
-                        UpdateException(UpdateFailure.DOWNLOAD_FAILED, "HTTP ${response.code}")
+                        UpdateException(UpdateFailure.DOWNLOAD_FAILED, "HTTP ${response.code}: ${response.message}")
                     )
                 }
                 val body = response.body
                     ?: return@withContext Result.failure(
-                        UpdateException(UpdateFailure.DOWNLOAD_FAILED, "empty body")
+                        UpdateException(UpdateFailure.DOWNLOAD_FAILED, "HTTP response body was empty")
                     )
                 val total = body.contentLength()
                 destination.parentFile?.mkdirs()
