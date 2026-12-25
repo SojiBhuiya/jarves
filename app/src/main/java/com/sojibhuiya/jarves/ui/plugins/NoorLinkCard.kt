@@ -67,7 +67,7 @@ internal fun NoorLinkCard() {
         }
     }
 
-    LaunchedEffect(connection) {
+    LaunchedEffect(token, connection) {
         status = when {
             token == null -> "Not connected"
             connection.online -> "Online · v0.0.101"
