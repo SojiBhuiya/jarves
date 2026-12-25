@@ -76,13 +76,13 @@ internal fun NoorLinkCard() {
             else -> "Checking Noor connection…"
         }
         error = connection.error.orEmpty()
-        if (connection.lastSuccessMillis != null) {
+        connection.lastSuccessMillis?.let { successMillis ->
             lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
-                .format(Date(connection.lastSuccessMillis))
+                .format(Date(successMillis))
         }
-        if (connection.lastInboxMillis != null) {
+        connection.lastInboxMillis?.let { inboxMillis ->
             lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
-                .format(Date(connection.lastInboxMillis))
+                .format(Date(inboxMillis))
         }
     }
 
