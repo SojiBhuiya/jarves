@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.sojibhuiya.jarves.noor.NoorLinkClient
+import com.sojibhuiya.jarves.noor.NoorLinkConnection
 import com.sojibhuiya.jarves.noor.NoorLinkException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -40,6 +42,7 @@ internal fun NoorLinkCard() {
     var token by remember { mutableStateOf<String?>(null) }
     var tokenLoaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val connection by NoorLinkConnection.status.collectAsState()
     var status by remember { mutableStateOf("Checking Noor connection…") }
     var error by remember { mutableStateOf("") }
     var lastSync by remember { mutableStateOf("Never") }
@@ -53,16 +56,22 @@ internal fun NoorLinkCard() {
     LaunchedEffect(token) {
         val activeToken = token ?: return@LaunchedEffect
         while (true) {
-            try {
-                client.heartbeat(activeToken)
-                status = "Online · v0.0.99"
-                error = ""
-                lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM).format(Date())
-            } catch (e: Exception) {
-                status = "Offline"
-                error = e.message ?: "Could not reach Noor."
-            }
+            runCatching { client.heartbeat(activeToken) }
             delay(45_000)
+        }
+    }
+
+    LaunchedEffect(connection) {
+        status = when {
+            token == null -> "Not connected"
+            connection.online -> "Online · v0.0.101"
+            connection.lastSuccessMillis != null -> "Recently online · checking"
+            else -> "Checking Noor connection…"
+        }
+        error = connection.error.orEmpty()
+        if (connection.lastSuccessMillis != null) {
+            lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
+                .format(Date(connection.lastSuccessMillis))
         }
     }
 
