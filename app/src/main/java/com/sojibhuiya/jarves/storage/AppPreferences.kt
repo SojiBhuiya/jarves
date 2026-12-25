@@ -64,6 +64,9 @@ object PrefKeys {
     /** AES-GCM encrypted Noor MCP bearer token; plaintext is never persisted. */
     val NOOR_TOKEN_ENCRYPTED = stringPreferencesKey("noor_token_encrypted")
 
+    /** Locally persisted Noor inbox items not yet committed to a Jarves conversation. */
+    val NOOR_PENDING_INBOX_JSON = stringPreferencesKey("noor_pending_inbox_json")
+
     // ---- 0.2.57: chat-mic speech language. BCP-47 tag, e.g. "bn-BD". ----
 
     /** Chat-mic speech language — the BCP-47 tag the recogniser listens in. */
