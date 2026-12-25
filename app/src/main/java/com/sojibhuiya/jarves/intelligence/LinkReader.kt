@@ -65,12 +65,24 @@ object LinkReader {
     }
 
     /** Full read: resolve + extract. Returns model-facing text. */
-    fun read(url: String): String {
+    fun read(url: String): String = readWithAudio(url, "")
+
+    /**
+     * Stage 2: like [read], plus — when no caption track exists — download
+     * the page's published media and transcribe it with Gemini audio
+     * understanding using the user's saved [apiKey]. Captionless Facebook /
+     * Instagram reels are the main case. Any audio failure degrades to the
+     * stage-1 text with an honest note; speech is never invented.
+     */
+    fun readWithAudio(url: String, apiKey: String): String {
         val fetched = runCatching { fetch(url) }.getOrNull()
             ?: return "LINK READ FAILED: could not reach $url. Tell the user plainly the link did not load; do not invent its content."
         val extracted = extract(fetched.finalUrl, fetched.html)
         val captions = youtubeCaptions(fetched.finalUrl, fetched.html)
-        return format(url, fetched, extracted, captions)
+        val heard = if (captions.isBlank() && apiKey.isNotBlank()) {
+            runCatching { LinkAudio.hearPage(apiKey, fetched.html) }.getOrDefault("")
+        } else ""
+        return format(url, fetched, extracted, captions, heard)
     }
 
     data class Extracted(val title: String, val description: String, val text: String)
@@ -141,7 +153,7 @@ object LinkReader {
             .replace(Regex("""\s+"""), " ")
             .trim()
 
-    fun format(originalUrl: String, fetched: Fetched, extracted: Extracted, captions: String): String {
+    fun format(originalUrl: String, fetched: Fetched, extracted: Extracted, captions: String, heard: String = ""): String {
         val loginWall = fetched.html.contains("login", ignoreCase = true) &&
             extracted.description.isBlank() && captions.isBlank() &&
             (fetched.finalUrl.contains("facebook.com") || fetched.finalUrl.contains("instagram.com"))
@@ -151,12 +163,13 @@ object LinkReader {
         if (extracted.title.isNotBlank()) parts += "Title: ${extracted.title}"
         if (extracted.description.isNotBlank()) parts += "Caption/description: ${extracted.description}"
         if (captions.isNotBlank()) parts += "Spoken words (captions): ${captions.take(MAX_CHARS)}"
+        if (heard.isNotBlank()) parts += "Heard from the video audio (transcribed):\n${heard.take(MAX_CHARS)}"
         val usefulText = extracted.text
             .takeIf { it.length > 80 && !it.contains("Log in", ignoreCase = true).and(it.length < 400) }
-        if (captions.isBlank() && usefulText != null) {
+        if (captions.isBlank() && heard.isBlank() && usefulText != null) {
             parts += "Page text: ${usefulText.take(MAX_CHARS)}"
         }
-        if (extracted.title.isBlank() && extracted.description.isBlank() && captions.isBlank() && usefulText == null) {
+        if (extracted.title.isBlank() && extracted.description.isBlank() && captions.isBlank() && heard.isBlank() && usefulText == null) {
             parts += if (loginWall) {
                 "RESULT: the page needs login and gave no caption text. Tell the user plainly: " +
                     "this link is behind a login wall, so its content could not be read. Do not invent what it says."
@@ -166,7 +179,8 @@ object LinkReader {
             }
         } else {
             parts += "Answer the user from this content only, in their language. " +
-                "If spoken words are not in it, say the caption/text is what was readable; do not invent speech."
+                "If spoken words are not in it, say the caption/text is what was readable; do not invent speech. " +
+                "If MUSIC names a song or lyric, you may search the web to find the original full track."
         }
         return parts.joinToString("\n").take(MAX_CHARS + 1_000)
     }
