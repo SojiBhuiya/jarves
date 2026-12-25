@@ -1461,11 +1461,17 @@ private fun AgiApp() {
                             noorPendingMessages.removeAll { it.id == message.id }
                             noor.savePendingInbox(noorPendingMessages.toList())
                             noorHandledIds.add(message.id)
-                            noorPendingReports.add(
-                                org.json.JSONObject().put("kind", "ack")
-                                    .put("message_id", message.id).put("status", "received")
-                            )
+                            val ackEvent = org.json.JSONObject()
+                                .put("kind", "ack")
+                                .put("message_id", message.id)
+                                .put("message", "Jarves received your message.")
+                            noorPendingReports.add(ackEvent)
                             noor.savePendingReports(noorPendingReports.toList())
+                            // Acknowledge immediately; keep it persisted if the network call fails.
+                            if (runCatching { noor.report(token, listOf(ackEvent)) }.isSuccess) {
+                                noorPendingReports.remove(ackEvent)
+                                noor.savePendingReports(noorPendingReports.toList())
+                            }
                             // Use voice only when a live transport is already ready. A missing or
                             // still-connecting session must never leave Noor waiting for a manual Send.
                             activeNoorMessageId = null
