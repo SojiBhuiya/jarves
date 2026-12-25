@@ -133,7 +133,13 @@ class NoorLinkClient(private val context: Context) {
     }
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
-        request("/heartbeat", token, JSONObject().put("version", "0.0.101").toString())
+        try {
+            request("/heartbeat", token, JSONObject().put("version", "0.0.101").toString())
+            NoorLinkConnection.onHeartbeatSuccess()
+        } catch (error: Exception) {
+            NoorLinkConnection.onHeartbeatFailure(error.message ?: "Heartbeat failed.")
+            throw error
+        }
     }
 
     suspend fun inbox(token: String): List<NoorMessage> = withContext(Dispatchers.IO) {
