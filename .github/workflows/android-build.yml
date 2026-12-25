@@ -2,12 +2,12 @@ name: Android Build
 # 0.2.7
 #  * every APK (debug and release) is signed with ONE fixed keystore, so a new build installs over
 #    the previous one instead of "App not installed";
-#  * every build from jarves-wip-backup publishes a GitHub Release with the signed APK and its
+#  * the release branch publishes a GitHub Release with the signed APK and its
 #    SHA-256, which is what the in-app updater reads through the public GitHub API.
 
 on:
   push:
-    branches: [ "main", "fix/gemini-live-session-lifecycle", "jarves-wip-backup", "feature/noor-mcp-link" ]
+    branches: [ "main", "fix/gemini-live-session-lifecycle", "jarves-wip-backup", "feature/noor-mcp-link", "feature/noor-link-audio-stage2" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
@@ -135,7 +135,7 @@ jobs:
 
       # ---- In-app updater assets. Only GITHUB_TOKEN; no keystore, password or PAT is attached.
       - name: Prepare release assets
-        if: steps.signing.outputs.available == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/jarves-wip-backup'
+        if: steps.signing.outputs.available == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feature/noor-link-audio-stage2'
         id: assets
         run: |
           set -euo pipefail
@@ -149,7 +149,7 @@ jobs:
           echo "::notice::Uploading jarves-$VERSION.apk (versionCode $CODE)"
 
       - name: Publish GitHub Release
-        if: steps.signing.outputs.available == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/jarves-wip-backup'
+        if: steps.signing.outputs.available == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/feature/noor-link-audio-stage2'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.assets.outputs.version }}
