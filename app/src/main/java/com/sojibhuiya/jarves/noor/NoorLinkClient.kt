@@ -91,6 +91,28 @@ class NoorLinkClient(private val context: Context) {
         context.jarvesDataStore.edit { it.remove(PrefKeys.NOOR_TOKEN_ENCRYPTED) }
     }
 
+    suspend fun loadPendingInbox(): List<NoorMessage> = withContext(Dispatchers.IO) {
+        val raw = context.jarvesDataStore.data.first()[PrefKeys.NOOR_PENDING_INBOX_JSON]
+            ?: return@withContext emptyList()
+        runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val id = item.optString("id")
+                    val text = item.optString("text")
+                    if (id.isNotBlank() && text.isNotBlank()) add(NoorMessage(id, text))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun savePendingInbox(messages: List<NoorMessage>) = withContext(Dispatchers.IO) {
+        val array = JSONArray()
+        messages.forEach { array.put(JSONObject().put("id", it.id).put("text", it.text)) }
+        context.jarvesDataStore.edit { it[PrefKeys.NOOR_PENDING_INBOX_JSON] = array.toString() }
+    }
+
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
         request("/heartbeat", token, JSONObject().put("version", "0.0.101").toString())
     }
