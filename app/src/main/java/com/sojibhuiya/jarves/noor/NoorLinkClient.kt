@@ -27,6 +27,7 @@ data class NoorMessage(val id: String, val text: String)
 data class NoorConnectionStatus(
     val online: Boolean = false,
     val lastSuccessMillis: Long? = null,
+    val lastInboxMillis: Long? = null,
     val error: String? = null
 )
 
@@ -40,6 +41,17 @@ object NoorLinkConnection {
             online = true,
             lastSuccessMillis = System.currentTimeMillis()
         )
+    }
+
+    fun onInboxSuccess() {
+        mutableStatus.value = mutableStatus.value.copy(
+            lastInboxMillis = System.currentTimeMillis(),
+            error = null
+        )
+    }
+
+    fun onInboxFailure(message: String) {
+        mutableStatus.value = mutableStatus.value.copy(error = message.take(180))
     }
 
     fun onHeartbeatFailure(message: String) {
@@ -165,7 +177,23 @@ class NoorLinkClient(private val context: Context) {
         if (value is JSONArray) return value
         if (value !is JSONObject) return null
         val arrayKeys = listOf("messages", "items", "inbox", "queue", "pending", "results", "tasks", "requests", "updates")
-        for (key in arrayKeys) value.optJSONArray(key)?.let { return it }
+        for (key in arrayKeys) {
+            value.optJSONArray(key)?.let { return it }
+            val objectValue = value.optJSONObject(key)
+            if (objectValue != null) {
+                // Some workers return a single message object; others key messages by ID.
+                if (extractMessageText(objectValue) != null) {
+                    return JSONArray().put(objectValue)
+                }
+                val keyedItems = JSONArray()
+                val iterator = objectValue.keys()
+                while (iterator.hasNext()) {
+                    val item = objectValue.opt(iterator.next())
+                    if (extractMessageText(item) != null) keyedItems.put(item)
+                }
+                if (keyedItems.length() > 0) return keyedItems
+            }
+        }
         val nestedKeys = listOf("data", "result", "payload", "response", "inbox", "task", "request")
         for (key in nestedKeys) {
             val nested = value.opt(key)
@@ -208,7 +236,7 @@ class NoorLinkClient(private val context: Context) {
                     }
                     if (text.isNotBlank()) return text
                 }
-                for (key in listOf("payload", "data", "request", "parts")) {
+                for (key in listOf("payload", "data", "request", "parts", "messages", "task", "item")) {
                     extractMessageText(value.opt(key))?.let { return it }
                 }
             }
