@@ -1498,8 +1498,15 @@ private fun AgiApp() {
                                 // Always put the result (including a useful failure explanation) in chat.
                                 conversationRepository.appendMessage(chatId, answer, fromUser = false)
                                     ?.let { conversations = it }
-                                val replyEvent = org.json.JSONObject().put("kind", "reply")
-                                    .put("message_id", message.id).put("text", answer)
+                                val generationFailed = answer.startsWith(
+                                    "I received your message, but could not generate a reply:"
+                                ) || answer.startsWith(
+                                    "I received your message, but Jarves has no available Gemini API key."
+                                )
+                                val replyEvent = org.json.JSONObject()
+                                    .put("kind", if (generationFailed) "failure" else "reply")
+                                    .put("message_id", message.id)
+                                    .put("message", answer)
                                 noorPendingReports.add(replyEvent)
                                 noor.savePendingReports(noorPendingReports.toList())
                                 // Do not wait for the next five-second poll to deliver the answer.
