@@ -1466,52 +1466,46 @@ private fun AgiApp() {
                                     .put("message_id", message.id).put("status", "received")
                             )
                             noor.savePendingReports(noorPendingReports.toList())
+                            // Use voice only when a live transport is already ready. A missing or
+                            // still-connecting session must never leave Noor waiting for a manual Send.
+                            activeNoorMessageId = null
+                            noorAssistantBuffer.setLength(0)
                             val live = engine
-                            if (live != null && connected) {
+                            val sentToLive = live != null && connected &&
+                                live.sendUserText(message.text)
+                            if (sentToLive) {
                                 activeNoorMessageId = message.id
-                                if (!live.sendUserText(message.text)) {
-                                    activeNoorMessageId = null
-                                } else {
-                                    // The live callback reports the completed response.
-                                }
-                            }
-                            if (activeNoorMessageId == null) {
+                            } else {
+                                activeNoorMessageId = null
                                 val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
                                     is CredentialResult.Success -> credential.apiKey
                                     is CredentialResult.Failure -> legacyFallbackKey()
                                 }
-                                if (apiKey.isNullOrBlank()) {
-                                    noorPendingReports.add(
-                                        org.json.JSONObject().put("kind", "reply")
-                                            .put("message_id", message.id)
-                                            .put("text", "I received your message, but Jarves has no available Gemini API key.")
-                                    )
-                                    noor.savePendingReports(noorPendingReports.toList())
-                                } else {
-                                    val chatContext = updated.firstOrNull { it.id == chatId }
-                                        ?.messages?.dropLast(1)?.takeLast(12)
-                                        ?.joinToString("\n") {
-                                            if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}"
-                                        }.orEmpty()
-                                    try {
-                                        val answer = noor.generateTextReply(
-                                            apiKey, assistantName, chatContext, message.text
-                                        )
-                                        conversationRepository.appendMessage(chatId, answer, fromUser = false)
-                                            ?.let { conversations = it }
-                                        noorPendingReports.add(
-                                            org.json.JSONObject().put("kind", "reply")
-                                                .put("message_id", message.id).put("text", answer)
-                                        )
-                                        noor.savePendingReports(noorPendingReports.toList())
-                                    } catch (replyError: Exception) {
-                                        noorPendingReports.add(
-                                            org.json.JSONObject().put("kind", "reply")
-                                                .put("message_id", message.id)
-                                                .put("text", "Jarves could not generate a reply: ${(replyError.message ?: "Unknown error").take(140)}")
-                                        )
-                                        noor.savePendingReports(noorPendingReports.toList())
+                                val chatContext = updated.firstOrNull { it.id == chatId }
+                                    ?.messages?.dropLast(1)?.takeLast(12)
+                                    ?.joinToString("\n") {
+                                        if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}"
+                                    }.orEmpty()
+                                val answer = try {
+                                    if (apiKey.isNullOrBlank()) {
+                                        "I received your message, but Jarves has no available Gemini API key. Please configure Gemini in API Providers."
+                                    } else {
+                                        noor.generateTextReply(apiKey, assistantName, chatContext, message.text)
                                     }
+                                } catch (replyError: Exception) {
+                                    "I received your message, but could not generate a reply: ${(replyError.message ?: "Unknown error").take(180)}"
+                                }
+                                // Always put the result (including a useful failure explanation) in chat.
+                                conversationRepository.appendMessage(chatId, answer, fromUser = false)
+                                    ?.let { conversations = it }
+                                val replyEvent = org.json.JSONObject().put("kind", "reply")
+                                    .put("message_id", message.id).put("text", answer)
+                                noorPendingReports.add(replyEvent)
+                                noor.savePendingReports(noorPendingReports.toList())
+                                // Do not wait for the next five-second poll to deliver the answer.
+                                if (runCatching { noor.report(token, listOf(replyEvent)) }.isSuccess) {
+                                    noorPendingReports.remove(replyEvent)
+                                    noor.savePendingReports(noorPendingReports.toList())
                                 }
                             }
                         }
