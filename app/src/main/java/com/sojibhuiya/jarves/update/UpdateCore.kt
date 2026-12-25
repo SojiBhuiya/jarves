@@ -40,7 +40,9 @@ data class ReleaseInfo(
     val apkName: String,
     val checksumUrl: String,
     val apkSize: Long,
-    val publishedAt: String
+    val publishedAt: String,
+    /** versionCode read from the release notes ("versionCode 103"), or 0 when not stated. */
+    val versionCode: Long = 0L
 )
 
 /** Why an update could not be offered. Every message is Bengali and safe to show as-is. */
@@ -111,11 +113,18 @@ object VersionCompare {
             .split('.', '-', '+', '_')
             .map { part -> part.takeWhile(Char::isDigit).toLongOrNull() ?: 0L }
 
-    /** A release is an update when its name is newer, or equal in name but a higher versionCode. */
+    /**
+     * A release is an update only when Android would accept it: a strictly higher
+     * versionCode. The version NAME must never decide alone: the app was renumbered
+     * 0.2.98 to 0.0.98 on 2026-12-25, so the older 0.2.97 (code 100) has a "newer"
+     * name than the installed 0.0.98 (code 102), and the old name-first rule offered
+     * it as an update, which Android refused as a downgrade. When the remote code
+     * is unknown (0), fall back to the name; the downloaded APK is always re-checked
+     * with its real code before install.
+     */
     fun isNewer(remote: AppVersion, local: AppVersion): Boolean {
-        val byName = compare(remote.name, local.name)
-        if (byName != 0) return byName > 0
-        return remote.code > local.code
+        if (remote.code > 0L && local.code > 0L) return remote.code > local.code
+        return compare(remote.name, local.name) > 0
     }
 }
 
@@ -230,7 +239,8 @@ object ReleaseJson {
             apkName = apk.name,
             checksumUrl = checksum.url,
             apkSize = apk.size,
-            publishedAt = (map["published_at"] as? String).orEmpty()
+            publishedAt = (map["published_at"] as? String).orEmpty(),
+            versionCode = versionCodeFromNotes((map["body"] as? String).orEmpty())
         )
     }
 
@@ -245,7 +255,19 @@ object ReleaseJson {
 
     private data class ReleaseAsset(val name: String, val url: String, val size: Long)
 
-    /** The newest usable release by version name. */
+    /** "Jarves 0.0.99 (versionCode 103)" in the release notes -> 103; absent -> 0. */
+    fun versionCodeFromNotes(notes: String): Long =
+        Regex("versionCode\\s*[:=]?\\s*(\\d+)").find(notes)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+
+    /**
+     * The newest usable release: highest versionCode first (the only ordering
+     * Android honours, and the one that survives a version-name renumbering),
+     * then most recently published, then version name.
+     */
     fun latest(releases: List<ReleaseInfo>): ReleaseInfo? =
-        releases.maxWithOrNull { a, b -> VersionCompare.compare(a.versionName, b.versionName) }
+        releases.maxWithOrNull(
+            compareBy<ReleaseInfo> { it.versionCode }
+                .thenBy { it.publishedAt }
+                .thenComparator { a, b -> VersionCompare.compare(a.versionName, b.versionName) }
+        )
 }

@@ -43,7 +43,10 @@ class UpdateLogicTest {
     fun anEqualNameWithAHigherVersionCodeIsStillAnUpdate() {
         assertTrue(VersionCompare.isNewer(AppVersion("0.2.7", 9), AppVersion("0.2.7", 8)))
         assertFalse(VersionCompare.isNewer(AppVersion("0.2.7", 8), AppVersion("0.2.7", 9)))
-        assertFalse(VersionCompare.isNewer(AppVersion("0.2.6", 99), AppVersion("0.2.7", 9)))
+        // versionCode decides, not the name: after the 0.2.98 -> 0.0.98 renumbering,
+        // 0.2.97 (code 100) must never be offered over 0.0.98 (code 102).
+        assertFalse(VersionCompare.isNewer(AppVersion("0.2.97", 100), AppVersion("0.0.98", 102)))
+        assertTrue(VersionCompare.isNewer(AppVersion("0.0.99", 103), AppVersion("0.0.98", 102)))
         assertTrue(VersionCompare.isNewer(AppVersion("0.2.7", 0), AppVersion("0.2.6", 8)))
     }
 
@@ -141,6 +144,24 @@ class UpdateLogicTest {
         assertTrue(ReleaseJson.parse("[]").isEmpty())
         assertTrue("garbage must not crash the app", ReleaseJson.parse("not json").isEmpty())
         assertTrue(ReleaseJson.parse("""{"message":"Not Found"}""").isEmpty())
+    }
+
+    @Test
+    fun theHighestVersionCodeWinsAfterRenumbering() {
+        fun rel(name: String, code: Long, published: String) = ReleaseInfo(
+            tagName = "v$name", versionName = name, notes = "Jarves $name (versionCode $code)",
+            apkUrl = "https://example/jarves-$name.apk", apkName = "jarves-$name.apk",
+            checksumUrl = "https://example/jarves-$name.apk.sha256", apkSize = 1L,
+            publishedAt = published, versionCode = code
+        )
+        val list = listOf(
+            rel("0.2.97", 100, "2026-12-24T08:44:48Z"),
+            rel("0.0.99", 103, "2026-12-24T19:57:18Z"),
+            rel("0.0.98", 102, "2026-12-24T19:18:52Z")
+        )
+        assertEquals("0.0.99", ReleaseJson.latest(list)?.versionName)
+        assertEquals(103L, ReleaseJson.versionCodeFromNotes("Jarves 0.0.99 (versionCode 103)."))
+        assertEquals(0L, ReleaseJson.versionCodeFromNotes("no code here"))
     }
 
     @Test

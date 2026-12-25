@@ -46,7 +46,7 @@ class UpdateManager(
             onSuccess = { releases ->
                 val latest = ReleaseJson.latest(releases)
                     ?: return@withContext UpdateCheck.Failed(UpdateFailure.NO_RELEASE)
-                val remote = AppVersion(latest.versionName, 0L)
+                val remote = AppVersion(latest.versionName, latest.versionCode)
                 if (VersionCompare.isNewer(remote, current)) {
                     UpdateCheck.Available(current, latest)
                 } else {
