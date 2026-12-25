@@ -66,6 +66,8 @@ object PrefKeys {
 
     /** Locally persisted Noor inbox items not yet committed to a Jarves conversation. */
     val NOOR_PENDING_INBOX_JSON = stringPreferencesKey("noor_pending_inbox_json")
+    /** Pending Noor acknowledgements/replies, retried until the worker accepts them. */
+    val NOOR_PENDING_REPORTS_JSON = stringPreferencesKey("noor_pending_reports_json")
 
     // ---- 0.2.57: chat-mic speech language. BCP-47 tag, e.g. "bn-BD". ----
 
