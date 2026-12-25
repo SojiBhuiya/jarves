@@ -50,7 +50,13 @@ internal fun NoorLinkCard() {
     LaunchedEffect(Unit) {
         token = client.savedToken()
         tokenLoaded = true
-        if (token != null) status = "Checking Noor connection…" else status = "Not connected"
+        if (token != null) {
+            status = if (connection.online) "Online · v0.0.101" else "Checking Noor connection…"
+            if (connection.lastSuccessMillis != null) {
+                lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
+                    .format(Date(connection.lastSuccessMillis))
+            }
+        } else status = "Not connected"
     }
 
     LaunchedEffect(token) {
