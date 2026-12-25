@@ -1030,6 +1030,7 @@ internal class GeminiLiveVoice(
                             // Rule 5: the turn really ended — this is the one place the answer is
                             // handed to the chat.
                             flushAssistantTurn()
+                            runCatching { onTurnComplete() }
                             liveStatus("শুনছি… আপনি কথা বলতে পারেন")
                             searchTimeline.mark("turn boundary (turnComplete)")
                             modelGenerating = false
