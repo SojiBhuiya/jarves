@@ -599,8 +599,7 @@ private fun AgiApp() {
     var activeConversationId by remember { mutableStateOf<String?>(null) }
     var conversationsReady by remember { mutableStateOf(false) }
     val noorPendingMessages = remember { mutableStateListOf<NoorMessage>() }
-    val noorPendingAcks = remember { mutableStateListOf<NoorMessage>() }
-    val noorPendingReplies = remember { mutableStateListOf<Pair<String, String>>() }
+    val noorPendingReports = remember { mutableStateListOf<org.json.JSONObject>() }
     val noorHandledIds = remember { mutableSetOf<String>() }
     var selectedConversationId by remember { mutableStateOf<String?>(null) }
 
@@ -1225,10 +1224,14 @@ private fun AgiApp() {
                         val reply = noorAssistantBuffer.toString().trim()
                         noorAssistantBuffer.setLength(0)
                         if (messageId != null) {
-                            noorPendingReplies.removeAll { it.first == messageId }
-                            noorPendingReplies.add(messageId to reply.ifBlank {
-                                "Jarves received the message, but the live session ended before a text reply was available."
-                            })
+                            noorPendingReports.add(
+                                org.json.JSONObject().put("kind", "reply")
+                                    .put("message_id", messageId).put("text", reply.ifBlank {
+                                        "Jarves received the message, but the live session ended before a text reply was available."
+                                    })
+                            )
+                            val noor = NoorLinkClient(context.applicationContext)
+                            noor.savePendingReports(noorPendingReports.toList())
                         }
                         activeNoorMessageId = null
                     }
@@ -1388,6 +1391,7 @@ private fun AgiApp() {
     LaunchedEffect(Unit) {
         val noor = NoorLinkClient(context.applicationContext)
         noorPendingMessages.addAll(noor.loadPendingInbox())
+        noorPendingReports.addAll(noor.loadPendingReports())
         while (true) {
             if (!conversationsReady) {
                 delay(500)
@@ -1415,26 +1419,14 @@ private fun AgiApp() {
                     }
                 }
 
-                // Acknowledgements and replies never block local message persistence.
-                val ackIterator = noorPendingAcks.toList()
-                for (message in ackIterator) {
-                    val sent = runCatching {
-                        noor.report(token, listOf(
-                            org.json.JSONObject().put("kind", "ack")
-                                .put("message_id", message.id).put("status", "received")
-                        ))
-                    }.isSuccess
-                    if (sent) noorPendingAcks.removeAll { it.id == message.id }
-                }
-                val replyIterator = noorPendingReplies.toList()
-                for ((messageId, replyText) in replyIterator) {
-                    val sent = runCatching {
-                        noor.report(token, listOf(
-                            org.json.JSONObject().put("kind", "reply")
-                                .put("message_id", messageId).put("text", replyText)
-                        ))
-                    }.isSuccess
-                    if (sent) noorPendingReplies.removeAll { it.first == messageId }
+                // Reports are persisted before network delivery and retried after restart.
+                val reportBatch = noorPendingReports.toList()
+                for (event in reportBatch) {
+                    val sent = runCatching { noor.report(token, listOf(event)) }.isSuccess
+                    if (sent) {
+                        noorPendingReports.remove(event)
+                        noor.savePendingReports(noorPendingReports.toList())
+                    }
                 }
 
                 if (activeNoorMessageId == null && noorPendingMessages.isNotEmpty()) {
@@ -1469,7 +1461,11 @@ private fun AgiApp() {
                             noorPendingMessages.removeAll { it.id == message.id }
                             noor.savePendingInbox(noorPendingMessages.toList())
                             noorHandledIds.add(message.id)
-                            noorPendingAcks.add(message)
+                            noorPendingReports.add(
+                                org.json.JSONObject().put("kind", "ack")
+                                    .put("message_id", message.id).put("status", "received")
+                            )
+                            noor.savePendingReports(noorPendingReports.toList())
                             val live = engine
                             if (live != null && connected) {
                                 activeNoorMessageId = message.id
@@ -1485,8 +1481,12 @@ private fun AgiApp() {
                                     is CredentialResult.Failure -> legacyFallbackKey()
                                 }
                                 if (apiKey.isNullOrBlank()) {
-                                    noorPendingReplies.add(message.id to
-                                        "I received your message, but Jarves has no available Gemini API key.")
+                                    noorPendingReports.add(
+                                        org.json.JSONObject().put("kind", "reply")
+                                            .put("message_id", message.id)
+                                            .put("text", "I received your message, but Jarves has no available Gemini API key.")
+                                    )
+                                    noor.savePendingReports(noorPendingReports.toList())
                                 } else {
                                     val chatContext = updated.firstOrNull { it.id == chatId }
                                         ?.messages?.dropLast(1)?.takeLast(12)
@@ -1499,10 +1499,18 @@ private fun AgiApp() {
                                         )
                                         conversationRepository.appendMessage(chatId, answer, fromUser = false)
                                             ?.let { conversations = it }
-                                        noorPendingReplies.add(message.id to answer)
+                                        noorPendingReports.add(
+                                            org.json.JSONObject().put("kind", "reply")
+                                                .put("message_id", message.id).put("text", answer)
+                                        )
+                                        noor.savePendingReports(noorPendingReports.toList())
                                     } catch (replyError: Exception) {
-                                        noorPendingReplies.add(message.id to
-                                            "Jarves could not generate a reply: ${(replyError.message ?: "Unknown error").take(140)}")
+                                        noorPendingReports.add(
+                                            org.json.JSONObject().put("kind", "reply")
+                                                .put("message_id", message.id)
+                                                .put("text", "Jarves could not generate a reply: ${(replyError.message ?: "Unknown error").take(140)}")
+                                        )
+                                        noor.savePendingReports(noorPendingReports.toList())
                                     }
                                 }
                             }
