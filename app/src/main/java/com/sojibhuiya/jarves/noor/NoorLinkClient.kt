@@ -257,9 +257,27 @@ class NoorLinkClient(private val context: Context) {
         return "noor-" + digest.take(12).joinToString("") { "%02x".format(it) }
     }
 
+    /**
+     * Worker contract: one report per request, with top-level { message, kind } fields.
+     * The previous { events: [...] } envelope was accepted by HTTP but was not queued for Noor.
+     */
     suspend fun report(token: String, events: List<JSONObject>) = withContext(Dispatchers.IO) {
-        if (events.isEmpty()) return@withContext
-        request("/app/report", token, JSONObject().put("events", JSONArray(events)).toString())
+        for (event in events) {
+            val kind = event.optString("kind").ifBlank { "reply" }
+            val message = event.optString("message")
+                .ifBlank { event.optString("text") }
+                .ifBlank {
+                    when (kind) {
+                        "ack" -> "Jarves received your message."
+                        else -> "Jarves reported an event."
+                    }
+                }
+            val payload = JSONObject().put("message", message).put("kind", kind)
+            event.optString("message_id").takeIf { it.isNotBlank() }?.let {
+                payload.put("message_id", it)
+            }
+            request("/app/report", token, payload.toString())
+        }
     }
 
     /** Text-only turn used when Noor sends a message and no live voice session is active. */
@@ -277,7 +295,7 @@ class NoorLinkClient(private val context: Context) {
             append("Treat Noor's message as a normal user message. Do not claim to be Noor. ")
             append("Answer in the language and style appropriate to the message. ")
             if (conversationContext.isNotBlank()) {
-                append("\\nConversation context:\\n").append(conversationContext)
+                append("\nConversation context:\n").append(conversationContext)
             }
         }
         val payload = JSONObject()
@@ -286,25 +304,88 @@ class NoorLinkClient(private val context: Context) {
                 JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
             ))
             .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
-        val request = Request.Builder().url(url)
+
+        // List models with this exact saved key. Metadata alone does not guarantee inference access,
+        // so try the preferred listed models in order until generateContent succeeds.
+        val available = listAvailableTextModels(apiKey)
+        val preferred = listOf(
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-latest",
+            "gemini-2.5-flash"
+        )
+        val candidates = preferred.filter { it in available }
+        if (candidates.isEmpty()) {
+            throw NoorLinkException(
+                "This API key returned no supported text models from Gemini Models.list. Check the saved key and its Gemini API access."
+            )
+        }
+
+        val failures = mutableListOf<String>()
+        for (model in candidates) {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+            val request = Request.Builder().url(url)
+                .header("x-goog-api-key", apiKey)
+                .post(payload.toString().toRequestBody(jsonType)).build()
+            try {
+                http.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val root = JSONObject(raw)
+                        val parts = root.optJSONArray("candidates")
+                            ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                        val answer = buildString {
+                            if (parts != null) for (i in 0 until parts.length()) {
+                                append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                            }
+                        }.trim()
+                        if (answer.isNotBlank()) return@withContext answer
+                        failures += "$model: empty response"
+                    } else {
+                        failures += "$model: HTTP ${response.code}"
+                        if (response.code !in listOf(400, 404, 410)) {
+                            throw NoorLinkException(
+                                "Gemini $model returned HTTP ${response.code}. " +
+                                    failures.joinToString("; ")
+                            )
+                        }
+                    }
+                }
+            } catch (error: NoorLinkException) {
+                throw error
+            } catch (error: Exception) {
+                failures += "$model: ${error.javaClass.simpleName}"
+            }
+        }
+        throw NoorLinkException(
+            "No available Gemini text model completed a reply. Tried ${candidates.joinToString()} (${failures.joinToString("; ")})."
+        )
+    }
+
+    private fun listAvailableTextModels(apiKey: String): Set<String> {
+        val request = Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
             .header("x-goog-api-key", apiKey)
-            .post(payload.toString().toRequestBody(jsonType)).build()
+            .get()
+            .build()
         http.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw NoorLinkException("Jarves text response failed (Gemini HTTP ${response.code}).")
+                throw NoorLinkException("Gemini Models.list failed (HTTP ${response.code}).")
             }
-            val root = JSONObject(raw)
-            val candidates = root.optJSONArray("candidates")
-            val parts = candidates?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-            val answer = buildString {
-                if (parts != null) for (i in 0 until parts.length()) {
-                    append(parts.optJSONObject(i)?.optString("text").orEmpty())
+            val models = JSONObject(raw).optJSONArray("models") ?: JSONArray()
+            return buildSet {
+                for (i in 0 until models.length()) {
+                    val model = models.optJSONObject(i) ?: continue
+                    val id = model.optString("name").removePrefix("models/")
+                    val methods = model.optJSONArray("supportedGenerationMethods") ?: JSONArray()
+                    val supportsText = (0 until methods.length()).any {
+                        methods.optString(it) == "generateContent"
+                    }
+                    if (supportsText && id.isNotBlank()) add(id)
                 }
-            }.trim()
-            if (answer.isBlank()) throw NoorLinkException("Gemini returned an empty reply.")
-            answer
+            }
         }
     }
 
