@@ -155,21 +155,28 @@ class NoorLinkClient(private val context: Context) {
     }
 
     suspend fun inbox(token: String): List<NoorMessage> = withContext(Dispatchers.IO) {
-        val response = request("/app/inbox", token, "{}")
-        val array = findMessageArray(response) ?: run {
-            val singleText = extractMessageText(response)
-            if (singleText != null) JSONArray().put(response)
-            else if (response.length() == 0 || response.optBoolean("ok") || response.optBoolean("success")) JSONArray()
-            else throw NoorLinkException("Noor inbox response did not contain a recognized message list.")
-        }
-        buildList {
-            for (i in 0 until array.length()) {
-                val item = array.opt(i)
-                val text = extractMessageText(item) ?: continue
-                val raw = item.toString()
-                val id = extractMessageId(item).ifBlank { stableMessageId(raw) }
-                add(NoorMessage(id, text))
+        try {
+            val response = request("/app/inbox", token, "{}")
+            val array = findMessageArray(response) ?: run {
+                val singleText = extractMessageText(response)
+                if (singleText != null) JSONArray().put(response)
+                else if (response.length() == 0 || response.optBoolean("ok") || response.optBoolean("success")) JSONArray()
+                else throw NoorLinkException("Noor inbox response did not contain a recognized message list.")
             }
+            val messages = buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.opt(i)
+                    val text = extractMessageText(item) ?: continue
+                    val raw = item.toString()
+                    val id = extractMessageId(item).ifBlank { stableMessageId(raw) }
+                    add(NoorMessage(id, text))
+                }
+            }
+            NoorLinkConnection.onInboxSuccess()
+            messages
+        } catch (error: Exception) {
+            NoorLinkConnection.onInboxFailure(error.message ?: "Inbox sync failed.")
+            throw error
         }
     }
 
