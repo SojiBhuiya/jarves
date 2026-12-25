@@ -139,9 +139,9 @@ class NoorLinkClient(private val context: Context) {
     private fun findMessageArray(value: Any?): JSONArray? {
         if (value is JSONArray) return value
         if (value !is JSONObject) return null
-        val arrayKeys = listOf("messages", "items", "inbox", "queue", "pending", "results")
+        val arrayKeys = listOf("messages", "items", "inbox", "queue", "pending", "results", "tasks", "requests", "updates")
         for (key in arrayKeys) value.optJSONArray(key)?.let { return it }
-        val nestedKeys = listOf("data", "result", "payload", "response", "inbox")
+        val nestedKeys = listOf("data", "result", "payload", "response", "inbox", "task", "request")
         for (key in nestedKeys) {
             val nested = value.opt(key)
             if (nested is JSONArray) return nested
@@ -174,7 +174,7 @@ class NoorLinkClient(private val context: Context) {
                 return parts.joinToString("\\n").takeIf { it.isNotBlank() }
             }
             is JSONObject -> {
-                for (key in listOf("text", "message", "content", "prompt", "input", "body", "query", "user_message", "userMessage")) {
+                for (key in listOf("text", "message_text", "messageText", "message", "content", "prompt", "input", "body", "query", "instruction", "task", "user_message", "userMessage")) {
                     val candidate = value.opt(key)
                     val text = when (candidate) {
                         is String -> candidate.trim()
