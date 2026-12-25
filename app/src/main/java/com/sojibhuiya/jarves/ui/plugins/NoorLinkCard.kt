@@ -70,7 +70,8 @@ internal fun NoorLinkCard() {
     LaunchedEffect(token, connection) {
         status = when {
             token == null -> "Not connected"
-            connection.online -> "Online · v0.0.101"
+            connection.online && connection.lastInboxMillis != null -> "Online · v0.0.101"
+            connection.online -> "Online · waiting for inbox sync"
             connection.lastSuccessMillis != null -> "Recently online · checking"
             else -> "Checking Noor connection…"
         }
@@ -78,6 +79,10 @@ internal fun NoorLinkCard() {
         if (connection.lastSuccessMillis != null) {
             lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
                 .format(Date(connection.lastSuccessMillis))
+        }
+        if (connection.lastInboxMillis != null) {
+            lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
+                .format(Date(connection.lastInboxMillis))
         }
     }
 
