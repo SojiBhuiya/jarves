@@ -1561,6 +1561,11 @@ internal class GeminiLiveVoice(
             onPlayFailure = { issue ->
                 lastVideoFailure = issue.diagnostic
                 onYouTubePlayFailure?.invoke(issue)
+            },
+            // Link Audio stage 2: read captions and, when absent, transcribe published media audio
+            // with this live session's saved Gemini key.
+            onReadLink = { url ->
+                com.sojibhuiya.jarves.intelligence.LinkReader.readWithAudio(url, apiKey)
             }
         )
     }
