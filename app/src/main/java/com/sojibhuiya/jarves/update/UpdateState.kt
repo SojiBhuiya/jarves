@@ -40,7 +40,7 @@ fun UpdateUiState.statusText(currentVersionName: String): String = when (this) {
         "Downloading ${release.versionName}: ${(progress * 100).toInt()}%"
     is UpdateUiState.ReadyToInstall ->
         "${release.versionName} downloaded and verified (SHA-256 + certificate). Ready to install."
-    is UpdateUiState.Failed -> "Update failed: " + detail.ifBlank { failure.name } + if (detail.isBlank()) "" else "\n($detail)"
+    is UpdateUiState.Failed -> "Update failed: " + detail.ifBlank { failure.message }
     is UpdateUiState.Message -> text
 }
 
