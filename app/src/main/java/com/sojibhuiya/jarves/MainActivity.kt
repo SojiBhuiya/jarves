@@ -1224,9 +1224,11 @@ private fun AgiApp() {
                         val messageId = activeNoorMessageId
                         val reply = noorAssistantBuffer.toString().trim()
                         noorAssistantBuffer.setLength(0)
-                        if (messageId != null && reply.isNotBlank()) {
+                        if (messageId != null) {
                             noorPendingReplies.removeAll { it.first == messageId }
-                            noorPendingReplies.add(messageId to reply)
+                            noorPendingReplies.add(messageId to reply.ifBlank {
+                                "Jarves received the message, but the live session ended before a text reply was available."
+                            })
                         }
                         activeNoorMessageId = null
                     }
