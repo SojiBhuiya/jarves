@@ -113,6 +113,25 @@ class NoorLinkClient(private val context: Context) {
         context.jarvesDataStore.edit { it[PrefKeys.NOOR_PENDING_INBOX_JSON] = array.toString() }
     }
 
+    suspend fun loadPendingReports(): List<JSONObject> = withContext(Dispatchers.IO) {
+        val raw = context.jarvesDataStore.data.first()[PrefKeys.NOOR_PENDING_REPORTS_JSON]
+            ?: return@withContext emptyList()
+        runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    array.optJSONObject(i)?.let { add(it) }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun savePendingReports(events: List<JSONObject>) = withContext(Dispatchers.IO) {
+        val array = JSONArray()
+        events.forEach { array.put(it) }
+        context.jarvesDataStore.edit { it[PrefKeys.NOOR_PENDING_REPORTS_JSON] = array.toString() }
+    }
+
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
         request("/heartbeat", token, JSONObject().put("version", "0.0.101").toString())
     }
