@@ -40,7 +40,7 @@ open class GitHubUpdateClient(
                 when {
                     response.code == 404 -> Result.failure(UpdateException(UpdateFailure.NO_RELEASE, "HTTP 404"))
                     !response.isSuccessful ->
-                        Result.failure(UpdateException(UpdateFailure.NETWORK, "HTTP ${response.code}"))
+                        Result.failure(UpdateException(UpdateFailure.NETWORK, "GitHub Releases HTTP ${response.code}: ${response.message}"))
                     else -> {
                         val body = response.body?.string().orEmpty()
                         val releases = ReleaseJson.parse(body)
@@ -55,7 +55,9 @@ open class GitHubUpdateClient(
         } catch (e: InterruptedIOException) {
             Result.failure(UpdateException(UpdateFailure.NETWORK, "timeout"))
         } catch (e: IOException) {
-            Result.failure(UpdateException(UpdateFailure.NO_INTERNET, e.javaClass.simpleName))
+            Result.failure(UpdateException(UpdateFailure.NO_INTERNET, e.message ?: e.javaClass.simpleName))
+        } catch (e: Exception) {
+            Result.failure(UpdateException(UpdateFailure.BAD_JSON, e.message ?: e.javaClass.simpleName))
         }
     }
 
@@ -114,7 +116,7 @@ open class GitHubUpdateClient(
                 Result.success(response.body?.string().orEmpty())
             }
         } catch (e: IOException) {
-            Result.failure(UpdateException(UpdateFailure.NO_INTERNET, e.javaClass.simpleName))
+            Result.failure(UpdateException(UpdateFailure.NO_INTERNET, e.message ?: e.javaClass.simpleName))
         }
     }
 
