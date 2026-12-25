@@ -315,7 +315,11 @@ class NoorLinkClient(private val context: Context) {
             "gemini-flash-latest",
             "gemini-2.5-flash"
         )
-        val candidates = preferred.filter { it in available }
+        val candidates = available.sortedWith(
+            compareBy<String> { model ->
+                preferred.indexOf(model).let { if (it < 0) Int.MAX_VALUE else it }
+            }.thenBy { it }
+        )
         if (candidates.isEmpty()) {
             throw NoorLinkException(
                 "This API key returned no supported text models from Gemini Models.list. Check the saved key and its Gemini API access."
