@@ -59,29 +59,87 @@ class NoorLinkClient(private val context: Context) {
     }
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
-        request("/heartbeat", token, JSONObject().put("version", "0.0.99").toString())
+        request("/heartbeat", token, JSONObject().put("version", "0.0.101").toString())
     }
 
     suspend fun inbox(token: String): List<NoorMessage> = withContext(Dispatchers.IO) {
         val response = request("/app/inbox", token, "{}")
-        val array = response.optJSONArray("messages")
-            ?: response.optJSONObject("data")?.optJSONArray("messages")
-            ?: response.optJSONArray("items")
-            ?: JSONArray()
+        val array = findMessageArray(response) ?: run {
+            val singleText = extractMessageText(response)
+            if (singleText != null) JSONArray().put(response)
+            else if (response.length() == 0 || response.optBoolean("ok") || response.optBoolean("success")) JSONArray()
+            else throw NoorLinkException("Noor inbox response did not contain a recognized message list.")
+        }
         buildList {
             for (i in 0 until array.length()) {
                 val item = array.opt(i)
-                if (item is JSONObject) {
-                    val id = item.optString("id").ifBlank { item.optString("message_id") }
-                    val text = item.optString("text")
-                        .ifBlank { item.optString("message") }
-                        .ifBlank { item.optString("content") }
-                    if (text.isNotBlank()) add(NoorMessage(id, text))
-                } else if (item is String && item.isNotBlank()) {
-                    add(NoorMessage("message-$i", item))
+                val text = extractMessageText(item) ?: continue
+                val raw = item.toString()
+                val id = extractMessageId(item).ifBlank { stableMessageId(raw) }
+                add(NoorMessage(id, text))
+            }
+        }
+    }
+
+    private fun findMessageArray(value: Any?): JSONArray? {
+        if (value is JSONArray) return value
+        if (value !is JSONObject) return null
+        val arrayKeys = listOf("messages", "items", "inbox", "queue", "pending", "results")
+        for (key in arrayKeys) value.optJSONArray(key)?.let { return it }
+        val nestedKeys = listOf("data", "result", "payload", "response", "inbox")
+        for (key in nestedKeys) {
+            val nested = value.opt(key)
+            if (nested is JSONArray) return nested
+            if (nested is JSONObject) findMessageArray(nested)?.let { return it }
+        }
+        return null
+    }
+
+    private fun extractMessageId(value: Any?): String {
+        if (value !is JSONObject) return ""
+        val keys = listOf("id", "message_id", "messageId", "task_id", "taskId", "request_id", "requestId", "event_id", "uuid")
+        for (key in keys) {
+            val candidate = value.opt(key)
+            if (candidate is String && candidate.isNotBlank()) return candidate.trim()
+            if (candidate is Number) return candidate.toString()
+        }
+        for (key in listOf("data", "payload", "message", "request")) {
+            val nested = value.optJSONObject(key)
+            val id = extractMessageId(nested)
+            if (id.isNotBlank()) return id
+        }
+        return ""
+    }
+
+    private fun extractMessageText(value: Any?): String? {
+        when (value) {
+            is String -> return value.trim().takeIf { it.isNotBlank() }
+            is JSONArray -> {
+                val parts = (0 until value.length()).mapNotNull { extractMessageText(value.opt(it)) }
+                return parts.joinToString("\\n").takeIf { it.isNotBlank() }
+            }
+            is JSONObject -> {
+                for (key in listOf("text", "message", "content", "prompt", "input", "body", "query", "user_message", "userMessage")) {
+                    val candidate = value.opt(key)
+                    val text = when (candidate) {
+                        is String -> candidate.trim()
+                        is JSONObject, is JSONArray -> extractMessageText(candidate).orEmpty()
+                        else -> ""
+                    }
+                    if (text.isNotBlank()) return text
+                }
+                for (key in listOf("payload", "data", "request", "parts")) {
+                    extractMessageText(value.opt(key))?.let { return it }
                 }
             }
         }
+        return null
+    }
+
+    private fun stableMessageId(raw: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        return "noor-" + digest.take(12).joinToString("") { "%02x".format(it) }
     }
 
     suspend fun report(token: String, events: List<JSONObject>) = withContext(Dispatchers.IO) {
@@ -149,7 +207,13 @@ class NoorLinkClient(private val context: Context) {
                 }
                 throw NoorLinkException(message)
             }
-            return if (raw.isBlank()) JSONObject() else JSONObject(raw)
+            val trimmed = raw.trim()
+            return when {
+                trimmed.isBlank() -> JSONObject()
+                trimmed.startsWith("[") -> JSONObject().put("messages", JSONArray(trimmed))
+                trimmed.startsWith("{") -> JSONObject(trimmed)
+                else -> JSONObject().put("_response", trimmed)
+            }
         }
     }
 
