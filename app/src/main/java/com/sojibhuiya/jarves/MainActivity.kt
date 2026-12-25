@@ -1225,14 +1225,8 @@ private fun AgiApp() {
                         val reply = noorAssistantBuffer.toString().trim()
                         noorAssistantBuffer.setLength(0)
                         if (messageId != null && reply.isNotBlank()) {
-                            val noor = NoorLinkClient(context.applicationContext)
-                            val token = noor.savedToken()
-                            if (token != null) runCatching {
-                                noor.report(token, listOf(
-                                    org.json.JSONObject().put("kind", "reply")
-                                        .put("message_id", messageId).put("text", reply)
-                                ))
-                            }
+                            noorPendingReplies.removeAll { it.first == messageId }
+                            noorPendingReplies.add(messageId to reply)
                         }
                         activeNoorMessageId = null
                     }
@@ -1391,6 +1385,7 @@ private fun AgiApp() {
     // a message that has already been consumed by the server.
     LaunchedEffect(Unit) {
         val noor = NoorLinkClient(context.applicationContext)
+        noorPendingMessages.addAll(noor.loadPendingInbox())
         while (true) {
             if (!conversationsReady) {
                 delay(500)
@@ -1407,6 +1402,7 @@ private fun AgiApp() {
                             message.id !in noorHandledIds
                         ) noorPendingMessages.add(message)
                     }
+                    noor.savePendingInbox(noorPendingMessages.toList())
                 } catch (syncError: Exception) {
                     runCatching {
                         noor.report(token, listOf(
@@ -1469,6 +1465,7 @@ private fun AgiApp() {
                             screen = JarvesNavigation.HOME
                             homePopup = HomePopup.CHAT
                             noorPendingMessages.removeAll { it.id == message.id }
+                            noor.savePendingInbox(noorPendingMessages.toList())
                             noorHandledIds.add(message.id)
                             noorPendingAcks.add(message)
                             val live = engine
