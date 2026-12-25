@@ -137,10 +137,17 @@ class InstallResultReceiver : BroadcastReceiver() {
                 }
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { context.startActivity(confirm) }
-                    InstallResultBus.publish(InstallOutcome.Started)
+                    val launched = runCatching { context.startActivity(confirm) }
+                    if (launched.isSuccess) {
+                        InstallResultBus.publish(InstallOutcome.Started)
+                    } else {
+                        InstallResultBus.publish(
+                            InstallOutcome.Failed("Could not open Android install confirmation: " +
+                                (launched.exceptionOrNull()?.message ?: "unknown activity error").take(140))
+                        )
+                    }
                 } else {
-                    InstallResultBus.publish(InstallOutcome.Failed("installer dialog unavailable"))
+                    InstallResultBus.publish(InstallOutcome.Failed("Android did not provide an installer confirmation intent"))
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> InstallResultBus.publish(InstallOutcome.Success)
