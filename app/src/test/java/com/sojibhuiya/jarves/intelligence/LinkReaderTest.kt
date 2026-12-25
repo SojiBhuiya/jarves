@@ -37,4 +37,33 @@ class LinkReaderTest {
         assertTrue(text.contains("login wall"))
         assertTrue(text.contains("Do not invent"))
     }
+
+    @Test
+    fun findsOgVideoMediaUrl() {
+        val html = """<meta property="og:video" content="https://video.example/reel.mp4?a=1&amp;b=2">"""
+        assertEquals("https://video.example/reel.mp4?a=1&b=2", LinkAudio.mediaUrl(html))
+    }
+
+    @Test
+    fun findsFacebookPlayableUrl() {
+        val html = """{"playable_url":"https:\/\/video.example\/x.mp4\u0026sig=1"}"""
+        assertEquals("https://video.example/x.mp4&sig=1", LinkAudio.mediaUrl(html))
+    }
+
+    @Test
+    fun noMediaUrlIsEmpty() {
+        assertEquals("", LinkAudio.mediaUrl("<html><body>text only</body></html>"))
+    }
+
+    @Test
+    fun heardTranscriptIsIncludedInFormat() {
+        val fetched = LinkReader.Fetched("https://www.facebook.com/reel/1", 200, "<html></html>")
+        val text = LinkReader.format(
+            "https://www.facebook.com/reel/1", fetched,
+            LinkReader.Extracted("Reel", "", ""), "",
+            "TRANSCRIPT: হ্যালো\nMUSIC: no music\nSOUNDS: none"
+        )
+        assertTrue(text.contains("Heard from the video audio"))
+        assertTrue(text.contains("হ্যালো"))
+    }
 }
