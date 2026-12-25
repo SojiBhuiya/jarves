@@ -382,7 +382,7 @@ class YouTubeToolRunner(
                     )
                 } else {
                     onEvent("লিংক পড়া হচ্ছে…")
-                    val text = withTimeoutOrNull(timeoutMillis) { runCatching { onReadLink(url) }.getOrNull() }
+                    val text = withTimeoutOrNull(150_000L) { runCatching { onReadLink(url) }.getOrNull() }
                     deliver(
                         call.callId, LiveSessionConfig.FUNCTION_BROWSE,
                         text ?: "LINK READ FAILED: timed out reading $url. Tell the user plainly; do not invent its content."
