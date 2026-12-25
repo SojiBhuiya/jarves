@@ -10,6 +10,9 @@ import com.sojibhuiya.jarves.storage.jarvesDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,6 +23,36 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class NoorMessage(val id: String, val text: String)
+
+data class NoorConnectionStatus(
+    val online: Boolean = false,
+    val lastSuccessMillis: Long? = null,
+    val error: String? = null
+)
+
+/** Process-wide status shared by the Plugins card and the background inbox poller. */
+object NoorLinkConnection {
+    private val mutableStatus = MutableStateFlow(NoorConnectionStatus())
+    val status: StateFlow<NoorConnectionStatus> = mutableStatus.asStateFlow()
+
+    fun onHeartbeatSuccess() {
+        mutableStatus.value = NoorConnectionStatus(
+            online = true,
+            lastSuccessMillis = System.currentTimeMillis()
+        )
+    }
+
+    fun onHeartbeatFailure(message: String) {
+        val previous = mutableStatus.value
+        val stillFresh = previous.lastSuccessMillis?.let {
+            System.currentTimeMillis() - it < 90_000L
+        } ?: false
+        mutableStatus.value = previous.copy(
+            online = stillFresh,
+            error = message.take(180)
+        )
+    }
+}
 
 class NoorLinkException(message: String) : IOException(message)
 
