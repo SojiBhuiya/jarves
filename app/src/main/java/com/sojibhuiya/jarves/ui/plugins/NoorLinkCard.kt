@@ -51,7 +51,7 @@ internal fun NoorLinkCard() {
         token = client.savedToken()
         tokenLoaded = true
         if (token != null) {
-            status = if (connection.online) "Online · v0.0.101" else "Checking Noor connection…"
+            status = if (connection.online) "Online · v0.0.102" else "Checking Noor connection…"
             val lastSuccessMillis = connection.lastSuccessMillis
             if (lastSuccessMillis != null) {
                 lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
@@ -71,7 +71,7 @@ internal fun NoorLinkCard() {
     LaunchedEffect(token, connection) {
         status = when {
             token == null -> "Not connected"
-            connection.online && connection.lastInboxMillis != null -> "Online · v0.0.101"
+            connection.online && connection.lastInboxMillis != null -> "Online · v0.0.102"
             connection.online -> "Online · waiting for inbox sync"
             connection.lastSuccessMillis != null -> "Recently online · checking"
             else -> "Checking Noor connection…"
