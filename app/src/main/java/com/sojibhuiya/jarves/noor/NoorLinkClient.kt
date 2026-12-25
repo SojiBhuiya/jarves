@@ -269,6 +269,7 @@ class NoorLinkClient(private val context: Context) {
                 .ifBlank {
                     when (kind) {
                         "ack" -> "Jarves received your message."
+                        "diagnostics" -> event.toString()
                         else -> "Jarves reported an event."
                     }
                 }
