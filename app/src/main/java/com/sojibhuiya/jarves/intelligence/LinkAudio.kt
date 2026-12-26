@@ -231,8 +231,8 @@ object LinkAudio {
     /** Canonical FB variants from reel/watch/video ids; pure, tested. */
     fun facebookCanonicalVariants(finalUrl: String): List<String> {
         if (!finalUrl.contains("facebook.com")) return emptyList()
-        val id = Regex("/(?:reel|videos)/(\d+)").find(finalUrl)?.groupValues?.getOrNull(1)
-            ?: Regex("[?&]v=(\d+)").find(finalUrl)?.groupValues?.getOrNull(1) ?: return emptyList()
+        val id = Regex("/(?:reel|videos)/(\\d+)").find(finalUrl)?.groupValues?.getOrNull(1)
+            ?: Regex("[?&]v=(\\d+)").find(finalUrl)?.groupValues?.getOrNull(1) ?: return emptyList()
         return listOf(
             "https://www.facebook.com/watch/?v=$id",
             "https://www.facebook.com/reel/$id",
