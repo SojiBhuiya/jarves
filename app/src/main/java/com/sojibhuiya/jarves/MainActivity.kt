@@ -342,6 +342,7 @@ private fun AgiApp() {
     val installer = remember { UpdateInstaller(context.applicationContext) }
     val appVersionName = remember { appReader.installedVersion().name }
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+    var status by remember { mutableStateOf("মাঝের বাটনে চাপ দিয়ে Live Voice চালু করুন") }
     // The system's verdict arrives here; success is never assumed before it does.
     val installOutcome by InstallResultBus.outcome.collectAsState()
     LaunchedEffect(installOutcome) {
@@ -431,7 +432,6 @@ private fun AgiApp() {
     // 0.2.57: the chat mic's speech language — Bengali by default, picked
     // in the chat popup and stored like the assistant name above.
     var chatMicLanguage by remember(prefs) { mutableStateOf(ChatMicLanguage.fromTag(prefs?.get(PrefKeys.CHAT_MIC_LANGUAGE))) }
-    var status by remember { mutableStateOf("মাঝের বাটনে চাপ দিয়ে Live Voice চালু করুন") }
     // 0.2.86: the volume trail, rendered ABOVE everything else on Home for
     // every volume command. 0.2.85 built this text but Home never drew it
     // (JarvesHomeScreen ignored its `status` argument), so a failed change and
