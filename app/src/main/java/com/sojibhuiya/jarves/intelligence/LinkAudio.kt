@@ -38,6 +38,9 @@ object LinkAudio {
         "playable_url",
         "browser_native_hd_url",
         "browser_native_sd_url",
+        "sd_url",
+        "hd_url",
+        "video_url",
         "contentUrl",
         "content_url"
     )
@@ -197,5 +200,70 @@ object LinkAudio {
         if (url.isBlank()) return ""
         val media = runCatching { download(url) }.getOrNull() ?: return ""
         return transcribe(apiKey, media)
+    }
+
+    /** App context for the WebView fallback; set once from MainActivity. */
+    @Volatile var appContext: android.content.Context? = null
+
+    /**
+     * Try each fetched page variant, then an in-app WebView that lets the
+     * page's own player resolve <video> src. Returns heard text + an honest
+     * route note naming what failed.
+     */
+    fun hearFromPages(apiKey: String, pages: List<Pair<String, String>>, pageUrl: String): Pair<String, String> {
+        val tried = mutableListOf<String>()
+        for ((label, html) in pages) {
+            val url = mediaUrl(html)
+            if (url.isBlank()) { tried += "$label: no media URL in page"; continue }
+            val media = runCatching { download(url) }.getOrNull()
+            if (media == null) { tried += "$label: media download failed/too large"; continue }
+            val heard = transcribe(apiKey, media)
+            if (heard.isNotBlank()) return heard to "heard via $label page."
+            tried += "$label: transcription failed"
+        }
+        val webUrl = runCatching { webViewMediaUrl(pageUrl) }.getOrDefault("")
+        if (webUrl.isNotBlank()) {
+            val media = runCatching { download(webUrl) }.getOrNull()
+            if (media != null) {
+                val heard = transcribe(apiKey, media)
+                if (heard.isNotBlank()) return heard to "heard via in-app browser video."
+                tried += "webview: transcription failed"
+            } else tried += "webview: media download failed/too large"
+        } else tried += "webview: no video src found"
+        return "" to "could not retrieve video audio (${tried.joinToString("; ")})."
+    }
+
+    /** Load [pageUrl] in a hidden WebView; return first <video> src/currentSrc. */
+    fun webViewMediaUrl(pageUrl: String): String {
+        val ctx = appContext ?: return ""
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val result = java.util.concurrent.atomic.AtomicReference("")
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching {
+                val web = android.webkit.WebView(ctx)
+                web.settings.javaScriptEnabled = true
+                web.settings.domStorageEnabled = true
+                web.settings.mediaPlaybackRequiresUserGesture = false
+                web.settings.userAgentString =
+                    "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+                web.webViewClient = object : android.webkit.WebViewClient() {
+                    override fun onPageFinished(view: android.webkit.WebView, url: String) {
+                        view.postDelayed({
+                            view.evaluateJavascript(
+                                "(function(){var v=document.querySelector('video');return v?(v.currentSrc||v.src||''):'';})()"
+                            ) { value ->
+                                val clean = value?.trim()?.trim('"')?.replace("\\u0026", "&").orEmpty()
+                                if (clean.startsWith("http")) result.set(clean)
+                                latch.countDown()
+                                view.destroy()
+                            }
+                        }, 3500)
+                    }
+                }
+                web.loadUrl(pageUrl)
+            }.onFailure { latch.countDown() }
+        }
+        latch.await(25, java.util.concurrent.TimeUnit.SECONDS)
+        return result.get()
     }
 }

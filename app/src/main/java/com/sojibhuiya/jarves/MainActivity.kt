@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
         // why the app closed — the 0.2.33 phone test played 12 s then the
         // app closed, and nothing recorded why.
         installCrashHandler(applicationContext)
+        com.sojibhuiya.jarves.intelligence.LinkAudio.appContext = applicationContext
         setContent { AgiApp() }
     }
 }

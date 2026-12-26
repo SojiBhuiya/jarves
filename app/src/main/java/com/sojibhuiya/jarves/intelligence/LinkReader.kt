@@ -17,12 +17,16 @@ import java.net.URL
 object LinkReader {
 
     private const val MAX_CHARS = 6_000
-    private const val MAX_BYTES = 1_500_000
+    private const val MAX_BYTES = 4_000_000
 
     data class Fetched(val finalUrl: String, val status: Int, val html: String)
 
-    /** Network fetch with redirect following; injectable in tests via [read] parser. */
-    fun fetch(url: String): Fetched? {
+    val CRAWLER_UA = "Mozilla/5.0 (compatible; JarvesLinkReader/1.0; +https://github.com/SojiBhuiya/jarves) facebookexternalhit/1.1"
+    val MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+    val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+
+    /** Network fetch with redirect following. */
+    fun fetch(url: String, userAgent: String = CRAWLER_UA): Fetched? {
         var current = url
         repeat(6) {
             val conn = (URL(current).openConnection() as? HttpURLConnection) ?: return null
@@ -31,11 +35,7 @@ object LinkReader {
             conn.readTimeout = 15_000
             // Link-preview crawler UA: Facebook/Instagram serve og: caption
             // tags to preview crawlers even when the page needs login.
-            conn.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (compatible; JarvesLinkReader/1.0; +https://github.com/SojiBhuiya/jarves) " +
-                    "facebookexternalhit/1.1"
-            )
+            conn.setRequestProperty("User-Agent", userAgent)
             conn.setRequestProperty("Accept-Language", "bn,en;q=0.8")
             val status = runCatching { conn.responseCode }.getOrDefault(-1)
             if (status in 300..399) {
@@ -102,15 +102,45 @@ object LinkReader {
      * Instagram reels are the main case. Any audio failure degrades to the
      * stage-1 text with an honest note; speech is never invented.
      */
+    /** m.facebook / mbasic variants of a canonical Facebook URL; pure, tested. */
+    fun facebookVariants(finalUrl: String): List<String> {
+        if (!finalUrl.contains("facebook.com")) return emptyList()
+        val path = runCatching { java.net.URL(finalUrl).let { it.path + (it.query?.let { q -> "?$q" } ?: "") } }.getOrDefault("")
+        if (path.isBlank()) return emptyList()
+        return listOf("https://m.facebook.com$path", "https://mbasic.facebook.com$path")
+            .filter { it != finalUrl }
+    }
+
     fun readWithAudio(url: String, apiKey: String): String {
         val fetched = runCatching { fetch(url) }.getOrNull()
             ?: return "LINK READ FAILED: could not reach $url. Tell the user plainly the link did not load; do not invent its content."
         val extracted = extract(fetched.finalUrl, fetched.html)
         val captions = youtubeCaptions(fetched.finalUrl, fetched.html)
-        val heard = if (captions.isBlank() && apiKey.isNotBlank()) {
-            runCatching { LinkAudio.hearPage(apiKey, fetched.html) }.getOrDefault("")
-        } else ""
-        return format(url, fetched, extracted, captions, heard)
+        var heard = ""
+        var audioNote = ""
+        if (captions.isBlank() && apiKey.isNotBlank()) {
+            // Crawler UA gets og: caption only; mobile/desktop pages carry
+            // playable_url JSON. Try each route and say which failed.
+            val attempts = mutableListOf<Pair<String, String>>("crawler" to fetched.html)
+            if (LinkAudio.mediaUrl(fetched.html).isBlank()) {
+                for ((label, ua) in listOf("mobile" to MOBILE_UA, "desktop" to DESKTOP_UA)) {
+                    val page = runCatching { fetch(fetched.finalUrl, ua) }.getOrNull()
+                    if (page != null && page.html.isNotBlank()) attempts += label to page.html
+                    if (attempts.any { LinkAudio.mediaUrl(it.second).isNotBlank() }) break
+                }
+            }
+            if (attempts.none { LinkAudio.mediaUrl(it.second).isNotBlank() }) {
+                for (variant in facebookVariants(fetched.finalUrl)) {
+                    val page = runCatching { fetch(variant, MOBILE_UA) }.getOrNull()
+                    if (page != null && page.html.isNotBlank()) attempts += "m.facebook" to page.html
+                    if (attempts.any { LinkAudio.mediaUrl(it.second).isNotBlank() }) break
+                }
+            }
+            val result = LinkAudio.hearFromPages(apiKey, attempts, fetched.finalUrl)
+            heard = result.first
+            audioNote = result.second
+        }
+        return format(url, fetched, extracted, captions, heard, audioNote)
     }
 
     data class Extracted(val title: String, val description: String, val text: String)
@@ -181,7 +211,7 @@ object LinkReader {
             .replace(Regex("""\s+"""), " ")
             .trim()
 
-    fun format(originalUrl: String, fetched: Fetched, extracted: Extracted, captions: String, heard: String = ""): String {
+    fun format(originalUrl: String, fetched: Fetched, extracted: Extracted, captions: String, heard: String = "", audioNote: String = ""): String {
         val loginWall = fetched.html.contains("login", ignoreCase = true) &&
             extracted.description.isBlank() && captions.isBlank() &&
             (fetched.finalUrl.contains("facebook.com") || fetched.finalUrl.contains("instagram.com"))
@@ -192,6 +222,7 @@ object LinkReader {
         if (extracted.description.isNotBlank()) parts += "Caption/description: ${extracted.description}"
         if (captions.isNotBlank()) parts += "Spoken words (captions): ${captions.take(MAX_CHARS)}"
         if (heard.isNotBlank()) parts += "Heard from the video audio (transcribed):\n${heard.take(MAX_CHARS)}"
+        if (heard.isBlank() && audioNote.isNotBlank()) parts += "Audio route: $audioNote Tell the user honestly the caption was readable but the video sound could not be retrieved; do not invent speech or song."
         val usefulText = extracted.text
             .takeIf { it.length > 80 && !it.contains("Log in", ignoreCase = true).and(it.length < 400) }
         if (captions.isBlank() && heard.isBlank() && usefulText != null) {
