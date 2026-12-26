@@ -151,7 +151,7 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 
 
 
-// 0.0.112: exact launcher icon. Sojeeb chose the generated arc-ring image and
+// Exact launcher icon: Sojeeb chose the golden arc-ring image (logo 3) and
 // wants it exactly, not a vector redraw. The push route is UTF-8 only, so the
 // image travels as base64 text and is decoded here at build time into the
 // generated mipmap resources; the SHA-256 must match the chosen image.
@@ -165,7 +165,7 @@ val decodeJarvesIcon by tasks.registering {
             .decode(source.asFile.readText())
         val sha = MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
-        check(sha == "00fb562a4759e858d7a69201814133a7a1c2e53b7cd68d405d93d131ad3dfd43") {
+        check(sha == "e3f7401c758800529e58f6160f213c8904ab377301d786ea26196476b3b843fc") {
             "Jarves icon bytes changed: $sha"
         }
         val dir = outDir.get().asFile
