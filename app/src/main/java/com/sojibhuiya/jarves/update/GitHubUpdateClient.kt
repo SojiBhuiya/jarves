@@ -23,11 +23,29 @@ import java.util.concurrent.TimeUnit
 open class GitHubUpdateClient(
     private val client: OkHttpClient = defaultClient(),
     private val releasesUrl: String = UpdateConfig.RELEASES_URL,
+    private val atomUrl: String = UpdateConfig.RELEASES_ATOM_URL,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
-    /** Fetches the release list. Returns the parsed releases, or an [UpdateException] on error. */
+    /**
+     * Fetches the release list: REST API first (retry once on 403/429/5xx or a
+     * transport error), then the github.com Atom feed, which has no anonymous
+     * API rate limit. Atom results are only trusted after a HEAD/Range probe of
+     * the newest APK asset succeeds.
+     */
     open suspend fun fetchReleases(): Result<List<ReleaseInfo>> = withContext(dispatcher) {
+        var lastFailure: Result<List<ReleaseInfo>>? = null
+        repeat(2) { attempt ->
+            val result = fetchFromApi()
+            if (result.isSuccess) return@withContext result
+            lastFailure = result
+            if (attempt == 0) Thread.sleep(800)
+        }
+        val atom = fetchFromAtom()
+        if (atom.isSuccess) atom else lastFailure ?: atom
+    }
+
+    private fun fetchFromApi(): Result<List<ReleaseInfo>> {
         val request = Request.Builder()
             .url(releasesUrl)
             .header("Accept", "application/vnd.github+json")
@@ -35,7 +53,7 @@ open class GitHubUpdateClient(
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        try {
+        return try {
             client.newCall(request).execute().use { response ->
                 when {
                     response.code == 404 -> Result.failure(UpdateException(UpdateFailure.NO_RELEASE, "HTTP 404"))
@@ -59,6 +77,47 @@ open class GitHubUpdateClient(
         } catch (e: Exception) {
             Result.failure(UpdateException(UpdateFailure.BAD_JSON, e.message ?: e.javaClass.simpleName))
         }
+    }
+
+    private fun fetchFromAtom(): Result<List<ReleaseInfo>> {
+        val request = Request.Builder()
+            .url(atomUrl)
+            .header("Accept", "application/atom+xml")
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return Result.failure(
+                        UpdateException(UpdateFailure.NETWORK, "GitHub Atom HTTP ${response.code}")
+                    )
+                }
+                val releases = ReleaseAtom.parse(response.body?.string().orEmpty())
+                val latest = ReleaseJson.latest(releases)
+                    ?: return Result.failure(UpdateException(UpdateFailure.NO_RELEASE, "atom empty"))
+                if (!assetExists(latest.apkUrl)) {
+                    return Result.failure(
+                        UpdateException(UpdateFailure.NO_APK, "atom asset probe failed: ${latest.apkName}")
+                    )
+                }
+                Result.success(releases)
+            }
+        } catch (e: IOException) {
+            Result.failure(UpdateException(UpdateFailure.NO_INTERNET, e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    /** HEAD probe; some CDNs refuse HEAD, so fall back to a 1-byte Range GET. */
+    private fun assetExists(url: String): Boolean {
+        fun probe(head: Boolean): Boolean = try {
+            val builder = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+            if (head) builder.head() else builder.header("Range", "bytes=0-0").get()
+            client.newCall(builder.build()).execute().use { it.isSuccessful || it.code == 206 }
+        } catch (e: IOException) {
+            false
+        }
+        return probe(head = true) || probe(head = false)
     }
 
     /** Downloads one asset into [destination], reporting 0..1 progress. */
@@ -121,7 +180,7 @@ open class GitHubUpdateClient(
     }
 
     companion object {
-        const val USER_AGENT = "Jarves-Updater"
+        const val USER_AGENT = "Jarves-Updater/0.0.113 (Android; +https://github.com/SojiBhuiya/jarves)"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

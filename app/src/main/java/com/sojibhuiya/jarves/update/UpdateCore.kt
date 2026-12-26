@@ -17,6 +17,13 @@ object UpdateConfig {
     /** Unauthenticated GitHub REST endpoint: no token, no secret in the APK. */
     const val RELEASES_URL = "https://api.github.com/repos/$OWNER/$REPO/releases?per_page=10"
 
+    /** Atom feed on github.com (not the API): no anonymous API rate limit. Fallback when the
+     *  API answers 403/429 (shared mobile IPs exhaust the 60/hour anonymous quota fast). */
+    const val RELEASES_ATOM_URL = "https://github.com/$OWNER/$REPO/releases.atom"
+
+    /** Direct asset download pattern: .../releases/download/<tag>/jarves-<version>.apk */
+    const val DOWNLOAD_BASE = "https://github.com/$OWNER/$REPO/releases/download"
+
     /** Asset name pattern published by the workflow: `jarves-<versionName>.apk`. */
     const val APK_PREFIX = "jarves-"
     const val APK_SUFFIX = ".apk"
@@ -257,7 +264,10 @@ object ReleaseJson {
 
     /** "Jarves 0.0.99 (versionCode 103)" in the release notes -> 103; absent -> 0. */
     fun versionCodeFromNotes(notes: String): Long =
-        Regex("versionCode\\s*[:=]?\\s*(\\d+)").find(notes)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        // Notes can carry a stale bullet ("Release versionCode: 110") under the real header
+        // ("Jarves 0.0.112 (versionCode 116)"); the real code is the largest one stated.
+        Regex("versionCode\\s*[:=]?\\s*(\\d+)").findAll(notes)
+            .mapNotNull { it.groupValues[1].toLongOrNull() }.maxOrNull() ?: 0L
 
     /**
      * The newest usable release: highest versionCode first (the only ordering
@@ -270,4 +280,55 @@ object ReleaseJson {
                 .thenBy { it.publishedAt }
                 .thenComparator { a, b -> VersionCompare.compare(a.versionName, b.versionName) }
         )
+}
+
+
+/**
+ * Parses https://github.com/<owner>/<repo>/releases.atom — the fallback when the
+ * unauthenticated REST API is rate-limited (HTTP 403 on shared mobile IPs).
+ * The feed carries tag, title, date and the notes HTML, which states the
+ * versionCode; asset URLs follow the fixed download pattern. The SHA-256 and
+ * certificate gates in [UpdateManager.verify] still apply unchanged.
+ */
+object ReleaseAtom {
+
+    fun parse(body: String): List<ReleaseInfo> =
+        Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL).findAll(body)
+            .mapNotNull { fromEntry(it.groupValues[1]) }.toList()
+
+    private fun fromEntry(entry: String): ReleaseInfo? {
+        val link = Regex("""<link[^>]*rel="alternate"[^>]*href="([^"]+)"""").find(entry)
+            ?.groupValues?.get(1)
+            ?: Regex("""<link[^>]*href="([^"]+/releases/tag/[^"]+)"""").find(entry)
+                ?.groupValues?.get(1)
+            ?: return null
+        val tag = link.substringAfter("/releases/tag/").substringBefore('?')
+            .takeIf { it.isNotBlank() } ?: return null
+        val title = unescape(tagText(entry, "title"))
+        val version = Regex("""(\d+\.\d+\.\d+)""").find(title)?.groupValues?.get(1)
+            ?: tag.removePrefix("v").removePrefix("V").takeIf { it.isNotBlank() }
+            ?: return null
+        val notes = unescape(tagText(entry, "content"))
+            .replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()
+        val apkName = "${UpdateConfig.APK_PREFIX}$version${UpdateConfig.APK_SUFFIX}"
+        return ReleaseInfo(
+            tagName = tag,
+            versionName = version,
+            notes = notes,
+            apkUrl = "${UpdateConfig.DOWNLOAD_BASE}/$tag/$apkName",
+            apkName = apkName,
+            checksumUrl = "${UpdateConfig.DOWNLOAD_BASE}/$tag/$apkName${UpdateConfig.SHA_SUFFIX}",
+            apkSize = 0L,
+            publishedAt = tagText(entry, "updated"),
+            versionCode = ReleaseJson.versionCodeFromNotes(notes)
+        )
+    }
+
+    private fun tagText(entry: String, tag: String): String =
+        Regex("<$tag[^>]*>(.*?)</$tag>", RegexOption.DOT_MATCHES_ALL).find(entry)
+            ?.groupValues?.get(1)?.trim().orEmpty()
+
+    fun unescape(text: String): String = text
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&")
 }
