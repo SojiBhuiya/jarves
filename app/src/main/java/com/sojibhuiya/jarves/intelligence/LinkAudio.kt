@@ -282,9 +282,15 @@ object LinkAudio {
         }.getOrDefault("")
     }
     /** Strip DASH byte-range params so the full file downloads. Pure; tested. */
-    fun stripByteRange(url: String): String =
-        url.replace(Regex("[?&](bytestart|byteend)=[^&]*"), "")
-            .replace("?&", "?").trimEnd('?', '&')
+    fun stripByteRange(url: String): String {
+        val q = url.indexOf('?')
+        if (q < 0) return url
+        val base = url.substring(0, q)
+        val kept = url.substring(q + 1).split('&').filter {
+            it.isNotEmpty() && !it.startsWith("bytestart=") && !it.startsWith("byteend=")
+        }
+        return if (kept.isEmpty()) base else base + "?" + kept.joinToString("&")
+    }
     /** True when downloaded media has an audio track (MediaExtractor). */
     fun hasAudioTrack(media: Media): Boolean = runCatching {
         val f = java.io.File.createTempFile("jarves-media", ".mp4")
