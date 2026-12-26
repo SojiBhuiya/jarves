@@ -111,6 +111,7 @@ import com.sojibhuiya.jarves.intelligence.VoiceSearchModeSettings
 import com.sojibhuiya.jarves.intelligence.CloseInitiator
 import com.sojibhuiya.jarves.intelligence.MicSensitivity
 import com.sojibhuiya.jarves.intelligence.MicSensitivitySettings
+import com.sojibhuiya.jarves.intelligence.LinkReader
 import com.sojibhuiya.jarves.intelligence.VoiceSearchMode
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.chat.Project
@@ -1290,17 +1291,33 @@ private fun AgiApp() {
         scope.launch {
             conversationRepository.appendMessage(conversationId, text, fromUser = true)
                 ?.let { conversations = it }
-        }
-        val live = engine
-        if (live != null) {
-            if (!live.sendUserText(text)) pendingChatText = text
-            return
-        }
-        pendingChatText = text
-        if (micPermissionGranted) {
-            startLive()
-        } else {
-            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+
+            // Read links before sending the turn to Gemini Live. This keeps the visible
+            // user message unchanged while giving the model page/audio evidence to answer from.
+            val urls = LinkReader.extractUrls(text)
+            val modelText = if (urls.isEmpty()) {
+                text
+            } else {
+                val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
+                    is CredentialResult.Success -> credential.apiKey
+                    is CredentialResult.Failure -> legacyFallbackKey()
+                }.orEmpty()
+                withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    LinkReader.readMessageWithAudio(text, apiKey)
+                }
+            }
+
+            val live = engine
+            if (live != null) {
+                if (!live.sendUserText(modelText)) pendingChatText = modelText
+                return@launch
+            }
+            pendingChatText = modelText
+            if (micPermissionGranted) {
+                startLive()
+            } else {
+                micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 

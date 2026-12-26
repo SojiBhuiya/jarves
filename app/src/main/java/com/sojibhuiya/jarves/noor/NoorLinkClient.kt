@@ -6,6 +6,7 @@ import com.sojibhuiya.jarves.apiproviders.AesGcmCredentialCipher
 import com.sojibhuiya.jarves.storage.AndroidKeystoreKeyProvider
 import com.sojibhuiya.jarves.storage.KeystoreAliases
 import com.sojibhuiya.jarves.storage.PrefKeys
+import com.sojibhuiya.jarves.intelligence.LinkReader
 import com.sojibhuiya.jarves.storage.jarvesDataStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -289,12 +290,20 @@ class NoorLinkClient(private val context: Context) {
         userMessage: String
     ): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw NoorLinkException("Gemini API key is unavailable.")
+        val urls = LinkReader.extractUrls(userMessage)
+        val modelMessage = LinkReader.readMessageWithAudio(userMessage, apiKey)
         val instruction = buildString {
             append("You are ").append(assistantName.ifBlank { "Jarves" })
             append(", the user's normal AI assistant. Reply naturally and helpfully. ")
             append("This message arrived from Noor through a trusted app-to-app chat bridge. ")
             append("Treat Noor's message as a normal user message. Do not claim to be Noor. ")
             append("Answer in the language and style appropriate to the message. ")
+            if (urls.isNotEmpty()) {
+                append("Jarves has already extracted link page content, audio transcript, and music/sound clues below. ")
+                append("Use that evidence; never refuse or say you cannot open a Facebook/Instagram/YouTube link without considering it. ")
+                append("Report what was actually heard and any music clue. Do not invent lyrics or identify a song without evidence. ")
+                append("When a music clue is present, use Google Search grounding to verify the likely original track and distinguish uncertainty. ")
+            }
             if (conversationContext.isNotBlank()) {
                 append("\nConversation context:\n").append(conversationContext)
             }
@@ -302,9 +311,12 @@ class NoorLinkClient(private val context: Context) {
         val payload = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("contents", JSONArray().put(
-                JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
+                JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", modelMessage)))
             ))
             .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
+            .apply {
+                if (urls.isNotEmpty()) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+            }
 
         // Models.list is authoritative for this API key: only use models that explicitly
         // advertise generateContent. Prefer stable Flash models, then keep every other

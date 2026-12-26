@@ -20,6 +20,19 @@ class LinkReaderTest {
     }
 
     @Test
+    fun extractsMultipleUrlsAndStripsTrailingPunctuation() {
+        assertEquals(
+            listOf("https://facebook.com/reel/123", "https://youtu.be/abc"),
+            LinkReader.extractUrls("Check this https://facebook.com/reel/123, and https://youtu.be/abc.")
+        )
+    }
+
+    @Test
+    fun leavesMessagesWithoutUrlsUnchanged() {
+        assertEquals("hello there", LinkReader.readMessageWithAudio("hello there", ""))
+    }
+
+    @Test
     fun parsesTimedTextCaptions() {
         val xml = """<transcript><text start="0">হ্যালো &amp; স্বাগতম</text><text start="2">আজকের ভিডিও</text></transcript>"""
         assertEquals("হ্যালো & স্বাগতম আজকের ভিডিও", LinkReader.parseTimedText(xml))

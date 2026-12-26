@@ -64,6 +64,34 @@ object LinkReader {
         return Fetched(current, -1, "")
     }
 
+    /** Extract ordinary URLs from a user message, excluding trailing sentence punctuation. */
+    fun extractUrls(message: String): List<String> {
+        val trailing = ".,!?;:)]}»"
+        return Regex("""https?://[^\\s<>"']+""", RegexOption.IGNORE_CASE)
+            .findAll(message)
+            .map { match -> match.value.trimEnd { it in trailing } }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(3)
+            .toList()
+    }
+
+    /** Add fetched page/audio evidence to a user message before it reaches Gemini. */
+    fun readMessageWithAudio(message: String, apiKey: String): String {
+        val urls = extractUrls(message)
+        if (urls.isEmpty()) return message
+        val evidence = urls.joinToString("\\n\\n") { url -> readWithAudio(url, apiKey) }
+        return buildString {
+            append(message)
+            append("\\n\\n--- LINK CONTENT READ BY JARVES (evidence for this question) ---\\n")
+            append(evidence)
+            append("\\n--- END LINK CONTENT ---\\n")
+            append("Use the extracted caption, transcript, and music/sound clues to answer. ")
+            append("Do not claim you cannot open a platform link without using this evidence. ")
+            append("If the platform blocks access, state exactly what could and could not be retrieved; never invent speech or song identity.")
+        }
+    }
+
     /** Full read: resolve + extract. Returns model-facing text. */
     fun read(url: String): String = readWithAudio(url, "")
 
