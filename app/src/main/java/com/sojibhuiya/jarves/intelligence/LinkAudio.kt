@@ -312,7 +312,7 @@ object LinkAudio {
      * Full stage-2 pass for a fetched page: find media, download, transcribe.
      * Returns "" when there is nothing to hear or hearing failed.
      */
-    fun hearPage(apiKey: String, html: String): String {
+    fun hearPage(apiKey: String, html: String, pageUrl: String = ""): String {
         val url = mediaUrl(html)
         if (url.isBlank()) return ""
         val media = runCatching { download(url, pageUrl) }.getOrNull() ?: return ""
