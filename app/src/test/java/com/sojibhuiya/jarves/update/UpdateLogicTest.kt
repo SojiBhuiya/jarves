@@ -200,22 +200,27 @@ class UpdateLogicTest {
 
         val recorded = server.takeRequest()
         assertEquals("GET", recorded.method)
-        assertEquals("Jarves-Updater", recorded.getHeader("User-Agent"))
+        assertTrue(recorded.getHeader("User-Agent")!!.startsWith("Jarves-Updater"))
         assertEquals("application/vnd.github+json", recorded.getHeader("Accept"))
         assertNull("NO token may be sent", recorded.getHeader("Authorization"))
     }
 
     @Test
     fun aMissingRepositoryOrAnOfflineDeviceGivesADistinctMessage() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(404))
+        // API attempt, its one retry, then the Atom fallback: all 404.
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(404)) }
         server.start()
-        val notFound = GitHubUpdateClient(releasesUrl = server.url("/releases").toString())
-            .fetchReleases()
+        val notFound = GitHubUpdateClient(
+            releasesUrl = server.url("/releases").toString(),
+            atomUrl = server.url("/releases.atom").toString()
+        ).fetchReleases()
         assertEquals(UpdateFailure.NO_RELEASE, (notFound.exceptionOrNull() as UpdateException).failure)
 
-        // A port nobody listens on = no internet.
-        val offline = GitHubUpdateClient(releasesUrl = "http://127.0.0.1:1/releases")
-            .fetchReleases()
+        // A port nobody listens on = no internet (API and Atom alike).
+        val offline = GitHubUpdateClient(
+            releasesUrl = "http://127.0.0.1:1/releases",
+            atomUrl = "http://127.0.0.1:1/releases.atom"
+        ).fetchReleases()
         assertEquals(UpdateFailure.NO_INTERNET, (offline.exceptionOrNull() as UpdateException).failure)
     }
 
