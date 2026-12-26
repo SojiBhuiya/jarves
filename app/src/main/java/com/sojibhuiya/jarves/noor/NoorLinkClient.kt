@@ -147,7 +147,7 @@ class NoorLinkClient(private val context: Context) {
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
         try {
-            request("/heartbeat", token, JSONObject().put("version", "0.0.105").toString())
+            request("/heartbeat", token, JSONObject().put("version", "0.0.107").toString())
             NoorLinkConnection.onHeartbeatSuccess()
         } catch (error: Exception) {
             NoorLinkConnection.onHeartbeatFailure(error.message ?: "Heartbeat failed.")
@@ -308,14 +308,16 @@ class NoorLinkClient(private val context: Context) {
                 append("\nConversation context:\n").append(conversationContext)
             }
         }
-        val payload = JSONObject()
+        fun buildPayload(withGrounding: Boolean) = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instruction))))
             .put("contents", JSONArray().put(
                 JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", modelMessage)))
             ))
             .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
             .apply {
-                if (urls.isNotEmpty()) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                if (withGrounding && urls.isNotEmpty()) {
+                    put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                }
             }
 
         // Models.list is authoritative for this API key: only use models that explicitly
@@ -331,12 +333,18 @@ class NoorLinkClient(private val context: Context) {
         val failures = mutableListOf<String>()
         for (model in candidates) {
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+            var grounding = urls.isNotEmpty()
+            var attempt = 0
             var completed = false
-            // A transient model-side failure gets one retry; then move to the next listed model.
-            for (attempt in 0..1) {
+            // Retry only transient failures (429/5xx) once. A 404/410 model is
+            // not served for this key, so retrying it only wastes time: move on.
+            // A 400 with Google Search grounding retries once without grounding
+            // (audio transcription already ran separately, without grounding),
+            // then moves to the next model instead of aborting the whole reply.
+            while (!completed) {
                 val request = Request.Builder().url(url)
                     .header("x-goog-api-key", apiKey)
-                    .post(payload.toString().toRequestBody(jsonType)).build()
+                    .post(buildPayload(grounding).toString().toRequestBody(jsonType)).build()
                 try {
                     http.newCall(request).execute().use { response ->
                         val raw = response.body?.string().orEmpty()
@@ -353,28 +361,38 @@ class NoorLinkClient(private val context: Context) {
                             failures += "$model: empty response"
                             completed = true
                         } else {
-                            failures += "$model: HTTP ${response.code}${if (attempt == 1) " (after retry)" else ""}"
-                            // Bad model IDs/unsupported models should fall through immediately.
-                            // Retry transient server/rate-limit failures once, then try another model.
-                            if (response.code in listOf(404, 410, 429, 500, 502, 503, 504) && attempt == 0) {
-                                Thread.sleep(900L)
-                            } else {
-                                completed = true
-                            }
-                            if (response.code in listOf(400, 401, 403)) {
-                                throw NoorLinkException(
-                                    "Gemini rejected the request (HTTP ${response.code}). ${failures.joinToString("; ")}"
+                            val detail = runCatching {
+                                JSONObject(raw).optJSONObject("error")?.optString("message").orEmpty()
+                            }.getOrDefault("").replace(Regex("\\s+"), " ").take(300)
+                            failures += "$model: HTTP ${response.code}" +
+                                (if (detail.isNotBlank()) " ($detail)" else "") +
+                                (if (attempt > 0) " (after retry)" else "")
+                            when {
+                                response.code in listOf(401, 403) -> throw NoorLinkException(
+                                    "Gemini rejected the request (HTTP ${response.code}). " +
+                                        failures.joinToString("; ")
                                 )
+                                response.code == 400 && grounding -> {
+                                    grounding = false
+                                    attempt++
+                                }
+                                response.code in listOf(429, 500, 502, 503, 504) && attempt == 0 -> {
+                                    attempt++
+                                    Thread.sleep(900L)
+                                }
+                                else -> completed = true
                             }
                         }
                     }
                 } catch (error: NoorLinkException) {
                     throw error
                 } catch (error: Exception) {
-                    failures += "$model: ${error.javaClass.simpleName}${if (attempt == 1) " (after retry)" else ""}"
-                    if (attempt == 0) Thread.sleep(900L) else completed = true
+                    failures += "$model: ${error.javaClass.simpleName}: ${error.message.orEmpty().take(200)}"
+                    if (attempt == 0) {
+                        attempt++
+                        Thread.sleep(900L)
+                    } else completed = true
                 }
-                if (completed) break
             }
         }
         throw NoorLinkException(
@@ -402,19 +420,19 @@ class NoorLinkClient(private val context: Context) {
                     val supportsText = (0 until methods.length()).any {
                         methods.optString(it) == "generateContent"
                     }
-                    if (supportsText && id.isNotBlank()) add(id)
+                    if (supportsText && isUsableTextModel(id)) add(id)
                 }
             }
             // Stable Flash first: avoid preview/experimental entries, prefer the well-established
             // 2.5 Flash endpoint when the current key still lists it, then other stable Flash IDs.
-            return supported.distinct().sortedWith(
+            return supported.distinct().take(24).sortedWith(
                 compareBy<String> { model ->
                     when {
                         !model.contains("flash", ignoreCase = true) -> 2
                         model.contains("preview", ignoreCase = true) ||
                             model.contains("experimental", ignoreCase = true) ||
                             model.contains("exp", ignoreCase = true) -> 1
-                        model == "gemini-2.5-flash" -> 0
+                        model == "gemini-2.5-flash" -> 2
                         model == "gemini-2.5-flash-lite" -> 1
                         else -> 0
                     }
@@ -454,4 +472,19 @@ class NoorLinkClient(private val context: Context) {
                 .put("after_percent", after).put("success", success)
                 .apply { if (!failure.isNullOrBlank()) put("failure", failure.take(160)) }
     }
+}
+
+/**
+ * Models.list advertises generateContent for image/TTS/embedding/live-only
+ * models too; those cannot write a text reply and only burn fallback time
+ * (2026-12-26 phone test: gemini-2.5-flash-image 429 in the reply path).
+ */
+internal fun isUsableTextModel(id: String): Boolean {
+    if (id.isBlank()) return false
+    val lower = id.lowercase()
+    val excluded = listOf(
+        "image", "tts", "embedding", "live", "audio", "robotics",
+        "computer-use", "deep-research", "veo", "imagen", "aqa"
+    )
+    return excluded.none { lower.contains(it) }
 }
