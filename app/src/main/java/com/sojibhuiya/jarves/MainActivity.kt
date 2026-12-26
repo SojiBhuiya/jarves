@@ -128,7 +128,6 @@ import com.sojibhuiya.jarves.youtube.YouTubeVersionPicker
 import com.sojibhuiya.jarves.youtube.YouTubeVideo
 import com.sojibhuiya.jarves.youtube.officialYouTubeWatchUrl
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import com.sojibhuiya.jarves.ui.chats.ChatsScreen
 import com.sojibhuiya.jarves.storage.AndroidMicSensitivityStore
 import com.sojibhuiya.jarves.storage.AndroidLivePingStore
@@ -1490,38 +1489,31 @@ private fun AgiApp() {
                                 noorPendingReports.remove(ackEvent)
                                 noor.savePendingReports(noorPendingReports.toList())
                             }
-                            // Resolve and read URLs before either delivery path. Noor's message
-                            // gets the same LinkReader treatment whether answered by live voice or REST text.
-                            val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
-                                is CredentialResult.Success -> credential.apiKey
-                                is CredentialResult.Failure -> legacyFallbackKey()
-                            }.orEmpty()
-                            val modelMessage = if (LinkReader.extractUrls(message.text).isEmpty()) {
-                                message.text
-                            } else {
-                                withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                    LinkReader.readMessageWithAudio(message.text, apiKey)
-                                }
-                            }
+                            // Use voice only when a live transport is already ready. A missing or
+                            // still-connecting session must never leave Noor waiting for a manual Send.
                             activeNoorMessageId = null
                             noorAssistantBuffer.setLength(0)
                             val live = engine
                             val sentToLive = live != null && connected &&
-                                live.sendUserText(modelMessage)
+                                live.sendUserText(message.text)
                             if (sentToLive) {
                                 activeNoorMessageId = message.id
                             } else {
                                 activeNoorMessageId = null
+                                val apiKey = when (val credential = repository.resolveGeminiLiveCredential()) {
+                                    is CredentialResult.Success -> credential.apiKey
+                                    is CredentialResult.Failure -> legacyFallbackKey()
+                                }
                                 val chatContext = updated.firstOrNull { it.id == chatId }
                                     ?.messages?.dropLast(1)?.takeLast(12)
                                     ?.joinToString("\n") {
                                         if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}"
                                     }.orEmpty()
                                 val answer = try {
-                                    if (apiKey.isBlank()) {
+                                    if (apiKey.isNullOrBlank()) {
                                         "I received your message, but Jarves has no available Gemini API key. Please configure Gemini in API Providers."
                                     } else {
-                                        noor.generateTextReply(apiKey, assistantName, chatContext, modelMessage, linkContentAlreadyRead = true)
+                                        noor.generateTextReply(apiKey, assistantName, chatContext, message.text)
                                     }
                                 } catch (replyError: Exception) {
                                     "I received your message, but could not generate a reply: ${(replyError.message ?: "Unknown error").take(180)}"

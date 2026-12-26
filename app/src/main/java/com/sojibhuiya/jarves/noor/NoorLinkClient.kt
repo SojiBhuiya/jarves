@@ -147,7 +147,7 @@ class NoorLinkClient(private val context: Context) {
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
         try {
-            request("/heartbeat", token, JSONObject().put("version", "0.0.106").toString())
+            request("/heartbeat", token, JSONObject().put("version", "0.0.105").toString())
             NoorLinkConnection.onHeartbeatSuccess()
         } catch (error: Exception) {
             NoorLinkConnection.onHeartbeatFailure(error.message ?: "Heartbeat failed.")
@@ -287,12 +287,11 @@ class NoorLinkClient(private val context: Context) {
         apiKey: String,
         assistantName: String,
         conversationContext: String,
-        userMessage: String,
-        linkContentAlreadyRead: Boolean = false
+        userMessage: String
     ): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw NoorLinkException("Gemini API key is unavailable.")
         val urls = LinkReader.extractUrls(userMessage)
-        val modelMessage = if (linkContentAlreadyRead) userMessage else LinkReader.readMessageWithAudio(userMessage, apiKey)
+        val modelMessage = LinkReader.readMessageWithAudio(userMessage, apiKey)
         val instruction = buildString {
             append("You are ").append(assistantName.ifBlank { "Jarves" })
             append(", the user's normal AI assistant. Reply naturally and helpfully. ")
