@@ -173,6 +173,7 @@ jobs:
             - **Search only:** 2.5 native audio with built-in Google Search (the previous behaviour).
             - **Fixed signing:** debug and release APKs share one keystore, so a new build installs
               over the old one.
+            - **Noor Link text replies:** Gemini Models.list is filtered to models advertising `generateContent`; stable Flash models are preferred, and HTTP 404/410/429/5xx or transport failures get one retry before the next compatible model is tried. Release versionCode: 109.
             - **In-app updater:** Settings → Update → "আপডেট আছে কি দেখুন". The APK is verified by
               SHA-256 and by signing-certificate fingerprint before the installer is opened.
 
