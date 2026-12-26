@@ -23,7 +23,7 @@ import kotlin.concurrent.thread
  * 0.0.118: consented playback-audio capture. The reel plays in Sojeeb's own
  * Facebook app (already logged in there; Jarves never logs in). With his
  * MediaProjection consent, Jarves records only the playback audio for up to
- * 45 seconds and hands the WAV bytes back for Gemini transcription.
+ * 22 seconds and hands the WAV bytes back for Gemini transcription.
  * Some apps opt out of playback capture; then the recording is silent and
  * the caller says so honestly and offers the share-the-video route.
  */
@@ -144,7 +144,7 @@ class ReelAudioCaptureService : Service() {
     companion object {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "data"
-        const val RECORD_MS = 45_000L
+        const val RECORD_MS = 22_000L
         @Volatile var onResult: ((ByteArray?) -> Unit)? = null
 
         fun start(context: Context, resultCode: Int, data: Intent, callback: (ByteArray?) -> Unit) {

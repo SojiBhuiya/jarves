@@ -337,6 +337,80 @@ object LinkAudio {
         return ""
     }
 
+
+    /** Pure prompt for the organised Bengali answer; unit-testable. */
+    fun explainPrompt(question: String, captionEvidence: String, heard: String): String = """
+        তুমি Jarves, সজীবের বন্ধুর মতো সহকারী। নিচের reel/video সম্পর্কে প্রমাণ দেওয়া আছে:
+        caption/পেজের তথ্য আর ভিডিওর শব্দ শুনে পাওয়া কথা/গানের সূত্র।
+        সজীবের প্রশ্ন: ${question.ifBlank { "এই reel-টা কী, ভেতরে কী বলছে বা কোন গান বাজছে?" }}
+
+        Caption evidence:
+        ${captionEvidence.take(2500)}
+
+        Heard from audio:
+        ${heard.take(2500)}
+
+        Google Search ব্যবহার করে যাচাই করো: এটা কোন নাটক/সিরিজ/সিনেমার দৃশ্য, কারা অভিনয় করেছে,
+        গান থাকলে original গানের নাম ও শিল্পী কী। Caption-এর hashtag/নামকে অন্ধভাবে সত্য ধরো না;
+        শোনা কথা, caption আর search ফল মিলিয়ে বিচার করো।
+
+        উত্তর দাও সুন্দর গোছানো বাংলায়, বন্ধুর মতো করে — কাঁচা TRANSCRIPT/MUSIC/SOUNDS তালিকা নয়।
+        সাজাও এভাবে: প্রথমে এক লাইনে এটা কী (নাটক/গান/দৃশ্য), তারপর ভেতরে কী শোনা গেল,
+        তারপর গান থাকলে original গান কোনটা। নিশ্চিত না হলে স্পষ্ট বলো "নিশ্চিত নই" এবং কেন।
+        প্রমাণে নেই এমন নাম/কথা বানিও না।
+    """.trimIndent()
+
+    /**
+     * 0.0.119: turn raw heard clues + caption into an organised Bengali
+     * answer, identifying drama/song via Google Search grounding (same
+     * tool NoorLink text replies use). Falls back to ungrounded, then to
+     * a plain Bengali wrapper — never returns the raw labelled list.
+     */
+    fun explainReel(apiKey: String, question: String, captionEvidence: String, heard: String): String {
+        if (heard.isBlank()) return ""
+        val fallback = "সজীব, reel-টা শুনলাম। ভেতরে যা শুনেছি: " +
+            heard.replace(Regex("(?im)^\s*\d?\)?\s*(TRANSCRIPT|MUSIC|SOUNDS)\s*:\s*"), "")
+                .replace("\n", " ").trim() +
+            " — তবে এটা কোন নাটক বা কোন original গান, সেটা নিশ্চিতভাবে বের করতে পারলাম না।"
+        if (apiKey.isBlank()) return fallback
+        val prompt = explainPrompt(question, captionEvidence, heard)
+        for (model in PREFERRED_MODELS) {
+            for (grounded in listOf(true, false)) {
+                val answer = runCatching {
+                    val payload = JSONObject()
+                        .put("contents", JSONArray().put(
+                            JSONObject().put("role", "user")
+                                .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                        ))
+                        .put("generationConfig", JSONObject().put("temperature", 0.4).put("maxOutputTokens", 1500))
+                        .apply { if (grounded) put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject()))) }
+                        .toString()
+                    val conn = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                        .openConnection() as HttpURLConnection
+                    conn.requestMethod = "POST"; conn.connectTimeout = 15_000; conn.readTimeout = 60_000
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("x-goog-api-key", apiKey)
+                    conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    val status = conn.responseCode
+                    val raw = (if (status in 200..299) conn.inputStream else conn.errorStream)
+                        ?.bufferedReader()?.readText().orEmpty()
+                    conn.disconnect()
+                    if (status !in 200..299) return@runCatching ""
+                    val parts = JSONObject(raw).optJSONArray("candidates")
+                        ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                    buildString {
+                        if (parts != null) for (i in 0 until parts.length()) {
+                            append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                        }
+                    }.trim()
+                }.getOrDefault("")
+                if (answer.isNotBlank()) return answer
+            }
+        }
+        return fallback
+    }
+
     /**
      * Full stage-2 pass for a fetched page: find media, download, transcribe.
      * Returns "" when there is nothing to hear or hearing failed.

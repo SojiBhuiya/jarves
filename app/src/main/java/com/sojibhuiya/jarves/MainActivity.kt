@@ -1431,7 +1431,7 @@ private fun AgiApp() {
 
     // ---- 0.0.118 safe reel hearing: his own Facebook app + consented
     // playback-audio capture. Jarves never logs into Facebook/Instagram.
-    var pendingCapture by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
+    var pendingCapture by remember { mutableStateOf<Triple<String, String, (String) -> Unit>?>(null) }
 
     suspend fun geminiKey(): String = when (val c = repository.resolveGeminiLiveCredential()) {
         is CredentialResult.Success -> c.apiKey
@@ -1462,29 +1462,43 @@ private fun AgiApp() {
         val pending = pendingCapture
         pendingCapture = null
         if (pending == null) return@rememberLauncherForActivityResult
-        val (url, onDone) = pending
+        val (url, question, onDone) = pending
         if (result.resultCode != Activity.RESULT_OK || result.data == null) {
             onDone("ঠিক আছে সজীব, অনুমতি দাওনি বলে শব্দ শুনতে পারলাম না। চাইলে video-টা Share করে Jarves-এ পাঠাও, তাহলেই শুনে বলবো।")
             return@rememberLauncherForActivityResult
         }
-        status = "Facebook app-এ reel-টা খুলছি, চলতে দাও — আমি শব্দ শুনছি।"
+        status = "সজীব, তোমার Facebook app-এ reel-টা খুলছি। মাত্র ~২২ সেকেন্ড চলতে দাও, আমি শব্দ শুনেই নিজে Jarves-এ ফিরে আসবো।"
         openInSocialApp(url)
         ReelAudioCaptureService.start(
             context.applicationContext, result.resultCode, result.data!!
         ) { wav ->
+            // 0.0.119: capture done -> come straight back to Jarves so he
+            // is not left sitting in Facebook. (Returning earlier would
+            // pause the reel, so FB stays in front only while listening.)
+            runCatching {
+                context.startActivity(
+                    Intent(context, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                )
+            }
             scope.launch {
                 if (wav == null) {
                     onDone("সজীব, reel-টা চললেও Facebook app শব্দটা আমাকে শুনতে দেয়নি। তাহলে video-টা Facebook থেকে Share করে Jarves-এ পাঠাও, আমি শুনে বলবো।")
                 } else {
-                    val heard = withContext(Dispatchers.IO) {
-                        com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(
-                            geminiKey(),
+                    status = "শুনে ফেলেছি সজীব, এখন খুঁজে দেখছি এটা কোন নাটক/গান…"
+                    val answer = withContext(Dispatchers.IO) {
+                        val key = geminiKey()
+                        val heard = com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(
+                            key,
                             com.sojibhuiya.jarves.intelligence.LinkAudio.Media(wav, "audio/wav")
                         )
+                        if (heard.isBlank()) "" else {
+                            val caption = runCatching { LinkReader.read(url) }.getOrDefault("")
+                            com.sojibhuiya.jarves.intelligence.LinkAudio.explainReel(key, question, caption, heard)
+                        }
                     }
                     onDone(
-                        if (heard.isBlank()) "শব্দটা পেয়েছি কিন্তু ঠিকমতো বুঝতে পারলাম না। video-টা Share করে Jarves-এ পাঠালে আবার শুনে বলবো।"
-                        else "reel-টা শুনলাম:\n$heard"
+                        answer.ifBlank { "শব্দটা পেয়েছি কিন্তু ঠিকমতো বুঝতে পারলাম না। video-টা Share করে Jarves-এ পাঠালে আবার শুনে বলবো।" }
                     )
                 }
             }
@@ -1492,12 +1506,12 @@ private fun AgiApp() {
     }
 
     /** Ask consent (Bengali first), then open reel in his FB app and listen. */
-    fun hearReelInSocialApp(url: String, onDone: (String) -> Unit) {
+    fun hearReelInSocialApp(url: String, question: String = "", onDone: (String) -> Unit) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
             onDone("এই ফোনে ওইভাবে শব্দ শোনা যাবে না। video-টা Share করে Jarves-এ পাঠাও, শুনে বলবো।")
             return
         }
-        pendingCapture = url to onDone
+        pendingCapture = Triple(url, question, onDone)
         status = "সজীব, reel-এর শব্দ শুনতে তোমার অনুমতি লাগবে। পরের screen-এ Start now চাপ দাও, তারপর Facebook app-এ reel-টা চলবে আর আমি শুধু শব্দটা শুনবো।"
         val manager = context.getSystemService(android.media.projection.MediaProjectionManager::class.java)
         captureConsent.launch(manager.createScreenCaptureIntent())
@@ -1547,7 +1561,7 @@ private fun AgiApp() {
             // 0.0.118: Facebook/Instagram link -> hear it in his own app.
             val socialUrl = LinkReader.extractUrls(text).firstOrNull { ShareIntake.isSocialUrl(it) }
             if (socialUrl != null) {
-                hearReelInSocialApp(socialUrl) { answer ->
+                hearReelInSocialApp(socialUrl, text) { answer ->
                     status = answer
                     scope.launch {
                         conversationRepository.appendMessage(conversationId, answer, fromUser = false)
@@ -1598,14 +1612,17 @@ private fun AgiApp() {
                         fromUser = true
                     )?.let { conversations = it }
                     status = "video-টা শুনছি…"
-                    val heard = withContext(Dispatchers.IO) {
+                    val answer = withContext(Dispatchers.IO) {
                         val media = ShareIntake.readSharedMedia(context.applicationContext, shared)
-                        if (media == null) "" else
-                            com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(geminiKey(), media)
-                    }
-                    val answer = if (heard.isBlank())
-                        "video-টা শুনতে পারলাম না সজীব — ফাইলটা হয়তো বড়। ছোট করে আবার share করো।"
-                    else "video-টা শুনলাম:\n$heard"
+                        if (media == null) "" else {
+                            val key = geminiKey()
+                            val heard = com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(key, media)
+                            if (heard.isBlank()) "" else
+                                com.sojibhuiya.jarves.intelligence.LinkAudio.explainReel(
+                                    key, "এই video-টা কী, ভেতরে কী বলছে বা কোন গান বাজছে, কোন নাটক/সিরিজের?", "", heard
+                                )
+                        }
+                    }.ifBlank { "video-টা শুনতে পারলাম না সজীব — ফাইলটা হয়তো বড়। ছোট করে আবার share করো।" }
                     status = answer
                     conversationRepository.appendMessage(conversationId, answer, fromUser = false)
                         ?.let { conversations = it }
@@ -1844,7 +1861,7 @@ private fun AgiApp() {
                                 val answer = if (socialUrl != null) {
                                     // 0.0.118: hear reel in his own FB app, report back.
                                     suspendCancellableCoroutine { cont ->
-                                        hearReelInSocialApp(socialUrl) { heard ->
+                                        hearReelInSocialApp(socialUrl, message.text) { heard ->
                                             if (cont.isActive) cont.resume(heard)
                                         }
                                     }
