@@ -80,6 +80,17 @@ object LinkAudio {
                 .find(html)?.groupValues?.getOrNull(1)?.let(::clean).orEmpty()
             if (found.startsWith("http")) return found
         }
+
+        // DASH manifest embedded in GraphQL/script JSON: BaseURL entries.
+        val dash = Regex("\"dash_manifest\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+            .find(html)?.groupValues?.getOrNull(1).orEmpty()
+        if (dash.isNotBlank()) {
+            val xml = clean(dash).replace("\\u003C","<").replace("\\u003E",">")
+                .replace("&amp;","&").replace("&lt;","<").replace("&gt;",">")
+            val base = Regex("<BaseURL>([^<]+)</BaseURL>").findAll(xml)
+                .map { it.groupValues[1].trim() }.firstOrNull { it.startsWith("http") }
+            if (!base.isNullOrBlank()) return base
+        }
         // Plain <video>/<source> tags.
         val tag = Regex("""<(?:video|source)[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
             .find(html)?.groupValues?.getOrNull(1)?.let(::clean).orEmpty()
@@ -221,7 +232,7 @@ object LinkAudio {
 
     /** Metadata-only diagnostics sink (kind=diagnostics to Noor); never cookie values/transcripts. */
     @Volatile var diagnosticsSink: ((String) -> Unit)? = null
-    data class VisibleResult(val mediaUrl: String, val finalUrl: String, val htmlLength: Int, val videoCount: Int)
+    data class VisibleResult(val mediaUrl: String, val finalUrl: String, val htmlLength: Int, val videoCount: Int, val diagnostics: String = "", val candidates: List<String> = emptyList())
     /** Visible in-app browser extraction, wired by MainActivity. Blocking; call off main thread. */
     @Volatile var visibleExtractor: ((String) -> VisibleResult?)? = null
     fun cookiePresent(url: String): Boolean = runCatching {
@@ -243,6 +254,51 @@ object LinkAudio {
 
     /** App context for the WebView fallback; set once from MainActivity. */
     @Volatile var appContext: android.content.Context? = null
+
+
+    /** Public embed routes (no login needed for public reels). Pure; tested. */
+    fun embedUrls(pageUrl: String): List<String> {
+        val enc = java.net.URLEncoder.encode(pageUrl, "UTF-8")
+        val out = mutableListOf<String>()
+        if (pageUrl.contains("facebook.com")) out += "https://www.facebook.com/plugins/video.php?href=$enc&show_text=false"
+        Regex("instagram\\.com/(?:reel|p)/([A-Za-z0-9_-]+)").find(pageUrl)?.let {
+            out += "https://www.instagram.com/reel/${it.groupValues[1]}/embed/captioned/"
+        }
+        return out
+    }
+    /** Tokenless oEmbed for public FB video -> iframe embed src, or "". */
+    fun oEmbedIframeUrl(pageUrl: String): String {
+        if (!pageUrl.contains("facebook.com")) return ""
+        return runCatching {
+            val enc = java.net.URLEncoder.encode(pageUrl, "UTF-8")
+            val conn = URL("https://www.facebook.com/plugins/video/oembed.json/?url=$enc").openConnection() as HttpURLConnection
+            conn.connectTimeout = 10000; conn.readTimeout = 15000
+            conn.setRequestProperty("User-Agent", BROWSER_UA)
+            if (conn.responseCode !in 200..299) return@runCatching ""
+            val raw = conn.inputStream.bufferedReader().readText(); conn.disconnect()
+            val html = JSONObject(raw).optString("html")
+            Regex("src=[\"']([^\"']+)[\"']").find(html)?.groupValues?.getOrNull(1)
+                ?.replace("&amp;","&").orEmpty()
+        }.getOrDefault("")
+    }
+    /** Strip DASH byte-range params so the full file downloads. Pure; tested. */
+    fun stripByteRange(url: String): String =
+        url.replace(Regex("[?&](bytestart|byteend)=[^&]*"), "")
+            .replace("?&", "?").trimEnd('?', '&')
+    /** True when downloaded media has an audio track (MediaExtractor). */
+    fun hasAudioTrack(media: Media): Boolean = runCatching {
+        val f = java.io.File.createTempFile("jarves-media", ".mp4")
+        try {
+            f.writeBytes(media.bytes)
+            val ex = android.media.MediaExtractor(); ex.setDataSource(f.absolutePath)
+            var found = false
+            for (i in 0 until ex.trackCount) {
+                val mime = ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/")) found = true
+            }
+            ex.release(); found
+        } finally { f.delete() }
+    }.getOrDefault(false)
 
     /**
      * Try each fetched page variant, then an in-app WebView that lets the
@@ -271,21 +327,39 @@ object LinkAudio {
                 return it to "heard via $label page."
             }
         }
-        val web = runCatching { webViewMediaUrl(pageUrl) }.getOrDefault("")
-        diag += "hidden_webview final=${hostPath(lastWebViewFinalUrl)} html_len=$lastWebViewHtmlLength videos=$lastWebViewVideoCount"
-        attempt("webview", web)?.let {
-            diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
-            return it to "heard via in-app browser video."
-        }
-        // Visible browser: user sees the reel play while we poll its DOM.
-        val visible = runCatching { visibleExtractor?.invoke(pageUrl) }.getOrNull()
-        if (visible != null) {
-            diag += "visible final=${hostPath(visible.finalUrl)} html_len=${visible.htmlLength} videos=${visible.videoCount}"
-            attempt("visible", visible.mediaUrl)?.let {
-                diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
-                return it to "heard via visible in-app browser video."
+        // Primary: SAME visible in-app browser/session as login, network
+        // capture of fbcdn/cdninstagram mp4 requests + DOM polling.
+        fun tryVisible(label: String, url: String): String? {
+            val visible = runCatching { visibleExtractor?.invoke(url) }.getOrNull()
+            if (visible == null) { diag += "$label unavailable"; return null }
+            diag += "$label final=${hostPath(visible.finalUrl)} html_len=${visible.htmlLength} videos=${visible.videoCount} ${visible.diagnostics}".trim()
+            val cands = (listOf(visible.mediaUrl) + visible.candidates)
+                .map { stripByteRange(it) }.filter { it.startsWith("http") }.distinct()
+            diag += "$label candidates=${cands.size}"
+            var fallback: Media? = null
+            for (cand in cands.take(6)) {
+                val media = runCatching { download(cand) }.getOrNull() ?: continue
+                val audio = hasAudioTrack(media)
+                diag += "$label cand host=${hostPath(cand).substringBefore('/')} bytes=${media.bytes.size} audio=$audio"
+                if (audio) {
+                    val heard = transcribe(apiKey, media)
+                    if (heard.isNotBlank()) return heard
+                } else if (fallback == null) fallback = media
             }
-        } else diag += "visible unavailable"
+            fallback?.let { val heard = transcribe(apiKey, it); if (heard.isNotBlank()) return heard }
+            tried += "$label: no usable media candidate"; return null
+        }
+        tryVisible("visible", pageUrl)?.let {
+            diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
+            return it to "heard via visible in-app browser."
+        }
+        val embeds = (listOf(oEmbedIframeUrl(pageUrl)) + embedUrls(pageUrl)).filter { it.isNotBlank() }.distinct()
+        for ((i, embed) in embeds.withIndex()) {
+            tryVisible("embed$i", embed)?.let {
+                diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
+                return it to "heard via public embed."
+            }
+        }
         diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
         return "" to "could not retrieve video audio (${tried.joinToString("; ")})."
     }

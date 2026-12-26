@@ -657,64 +657,69 @@ private fun AgiApp() {
             if (token != null) runCatching {
                 client.report(token, listOf(
                     org.json.JSONObject().put("kind", "diagnostics")
-                        .put("event", "link_audio").put("message", detail.take(1800))
+                        .put("event", "link_audio").put("message", detail.take(3500))
                 ))
             }
         }
     }
     com.sojibhuiya.jarves.intelligence.LinkAudio.visibleExtractor = { pageUrl ->
-        // Runs on a background thread; open the visible browser on main,
-        // poll its DOM while the user sees the reel, then close it.
-        val found = java.util.concurrent.atomic.AtomicReference<com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult?>(null)
+        // SAME visible browser/session as login; network capture + 60s poll.
+        youTubeBrowserController.clearCaptured()
+        val result = java.util.concurrent.atomic.AtomicReference<com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult?>(null)
         scope.launch { openBrowserPage(pageUrl) }
-        Thread.sleep(4000)
-        var attempt = 0
-        while (attempt < 10 && found.get() == null) {
-            attempt++
+        val deadline = System.currentTimeMillis() + 60_000
+        var lastDiag = ""
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(2500)
             val done = java.util.concurrent.CountDownLatch(1)
-            youTubeBrowserController.evaluateScript(
-                "(function(){window.scrollTo(0,300);var vs=document.querySelectorAll('video');" +
-                "var v=vs[0];if(v){try{v.muted=true;var r=v.play();if(r&&r.catch)r.catch(function(){});}catch(e){}}" +
-                "var b=document.querySelector('[aria-label*=Play],[aria-label*=play]');if(b){try{b.click();}catch(e){}}" +
-                "return JSON.stringify({src:v?(v.currentSrc||v.src||''):'',videos:vs.length," +
-                "html:document.documentElement?document.documentElement.outerHTML.length:0,url:location.href});})()"
-            ) { value ->
+            youTubeBrowserController.evaluateScript("""(function(){window.scrollTo(0,300);
+var vs=[].slice.call(document.querySelectorAll('video'));
+vs.forEach(function(v){try{v.muted=true;var r=v.play();if(r&&r.catch)r.catch(function(){});}catch(e){}});
+var b=document.querySelector('[aria-label*=Play],[aria-label*=play]');if(b){try{b.click();}catch(e){}}
+var body=document.body?(document.body.innerText||''):'';
+var low=(location.href+' '+document.title+' '+body.slice(0,2000)).toLowerCase();
+var cands=[];
+vs.forEach(function(v){if(v.currentSrc)cands.push(v.currentSrc);if(v.src)cands.push(v.src);});
+try{var scripts=document.querySelectorAll('script');for(var i=0;i<scripts.length;i++){var t=scripts[i].textContent||'';var m=t.match(/https?:\\?\/\\?\/[^"'\\ ]+(?:fbcdn|cdninstagram)[^"'\\ ]*\.mp4[^"'\\ ]*/g);if(m)cands=cands.concat(m.slice(0,5));var pm=t.match(/"(?:playable_url|browser_native_hd_url|browser_native_sd_url)"\s*:\s*"([^"]+)"/g);if(pm)pm.slice(0,3).forEach(function(x){var u=x.split('"')[3];if(u)cands.push(u.replace(/\\\//g,'/').replace(/\\u0026/g,'&'));});}}catch(e){}
+var perf=[];try{performance.getEntriesByType('resource').forEach(function(e){try{var h=new URL(e.name).host;if(perf.indexOf(h)<0)perf.push(h);}catch(x){}});}catch(e){}
+var ifr=[];[].slice.call(document.querySelectorAll('iframe')).forEach(function(f){try{ifr.push(new URL(f.src).host);}catch(e){}});
+return JSON.stringify({url:location.href,title:document.title.slice(0,80),ready:document.readyState,
+bodyLen:body.length,bodyHead:body.replace(/\s+/g,' ').slice(0,120),
+checkpoint:low.indexOf('checkpoint')>=0,login:low.indexOf('log in')>=0||low.indexOf('login')>=0,
+consent:low.indexOf('consent')>=0||low.indexOf('cookies')>=0,
+videos:vs.length,videoInfo:vs.slice(0,2).map(function(v){return {src:(v.currentSrc||v.src||'').slice(0,60),ready:v.readyState,dur:isFinite(v.duration)?Math.round(v.duration):-1};}),
+iframes:ifr.slice(0,5),perf:perf.slice(0,10),cands:cands.slice(0,10),
+html:document.documentElement?document.documentElement.outerHTML.length:0});})()""") { value ->
                 runCatching {
                     val text = org.json.JSONArray("[" + (value ?: "\"\"") + "]").optString(0)
                     val obj = org.json.JSONObject(text)
-                    val src = obj.optString("src")
-                    if (src.startsWith("http") && !src.startsWith("blob:")) {
-                        found.set(com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
-                            src, obj.optString("url"), obj.optInt("html"), obj.optInt("videos")))
-                    } else if (attempt >= 10) {
-                        found.set(com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
-                            "", obj.optString("url"), obj.optInt("html"), obj.optInt("videos")))
+                    val cands = mutableListOf<String>()
+                    val arr = obj.optJSONArray("cands")
+                    if (arr != null) for (i in 0 until arr.length()) cands += arr.optString(i)
+                    synchronized(youTubeBrowserController.capturedMedia) {
+                        cands += youTubeBrowserController.capturedMedia.toList()
                     }
+                    val http = cands.filter { it.startsWith("http") }.distinct()
+                    lastDiag = "title=" + obj.optString("title") + " ready=" + obj.optString("ready") +
+                        " body_len=" + obj.optInt("bodyLen") + " body_head=" + obj.optString("bodyHead") +
+                        " checkpoint=" + obj.optBoolean("checkpoint") + " login=" + obj.optBoolean("login") +
+                        " consent=" + obj.optBoolean("consent") + " videoInfo=" + obj.optJSONArray("videoInfo") +
+                        " iframes=" + obj.optJSONArray("iframes") + " perf=" + obj.optJSONArray("perf") +
+                        " captured=" + http.size
+                    result.set(com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
+                        http.firstOrNull().orEmpty(), obj.optString("url", pageUrl),
+                        obj.optInt("html"), obj.optInt("videos"), lastDiag, http))
                 }
                 done.countDown()
             }
-            done.await(5, java.util.concurrent.TimeUnit.SECONDS)
-            if (found.get() == null) Thread.sleep(2500)
-        }
-        // OuterHTML fallback in the visible page if video src stayed blob/empty.
-        if (found.get()?.mediaUrl.isNullOrBlank()) {
-            val done = java.util.concurrent.CountDownLatch(1)
-            youTubeBrowserController.evaluateScript(
-                "document.documentElement?document.documentElement.outerHTML.substring(0,1500000):''"
-            ) { value ->
-                runCatching {
-                    val html = org.json.JSONArray("[" + (value ?: "\"\"") + "]").optString(0)
-                    val media = com.sojibhuiya.jarves.intelligence.LinkAudio.mediaUrl(html)
-                    val prev = found.get()
-                    found.set(com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
-                        media, prev?.finalUrl ?: pageUrl, html.length, prev?.videoCount ?: 0))
-                }
-                done.countDown()
-            }
-            done.await(8, java.util.concurrent.TimeUnit.SECONDS)
+            done.await(6, java.util.concurrent.TimeUnit.SECONDS)
+            val r = result.get()
+            if (r != null && r.candidates.isNotEmpty() &&
+                System.currentTimeMillis() > deadline - 45_000) break
         }
         scope.launch { closeYouTubePlayer() }
-        found.get()
+        result.get() ?: com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
+            "", pageUrl, 0, 0, "no_js_result $lastDiag", emptyList())
     }
 
     fun playQueueIndex(index: Int) {

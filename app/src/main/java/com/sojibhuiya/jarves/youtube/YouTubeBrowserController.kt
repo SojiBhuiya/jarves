@@ -43,6 +43,16 @@ import android.webkit.WebView
  */
 class YouTubeBrowserController {
     private var webView: WebView? = null
+    // 0.0.115: network capture of CDN media requests (fbcdn/cdninstagram mp4).
+    val capturedMedia = java.util.Collections.synchronizedList(mutableListOf<String>())
+    fun clearCaptured() { capturedMedia.clear() }
+    fun capture(url: String) {
+        val u = url.lowercase()
+        if ((u.contains(".fbcdn.net") || u.contains(".cdninstagram.com")) &&
+            (u.contains(".mp4") || u.contains("video"))) {
+            synchronized(capturedMedia) { if (!capturedMedia.contains(url)) capturedMedia.add(url) }
+        }
+    }
 
     internal fun attach(webView: WebView) {
         this.webView = webView

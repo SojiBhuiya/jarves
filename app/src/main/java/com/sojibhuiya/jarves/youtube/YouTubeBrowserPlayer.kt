@@ -167,6 +167,10 @@ fun YouTubeBrowserPlayer(
                         cookieManager.setAcceptThirdPartyCookies(this, true)
                         // Let the video start without a tap.
                         settings.mediaPlaybackRequiresUserGesture = false
+                        settings.databaseEnabled = true
+                        settings.loadsImagesAutomatically = true
+                        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                        if (android.os.Build.VERSION.SDK_INT >= 26) settings.safeBrowsingEnabled = false
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView, url: String?) {
                                 android.webkit.CookieManager.getInstance().flush()
@@ -180,6 +184,7 @@ fun YouTubeBrowserPlayer(
                                 view: WebView,
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
+                                controller.capture(request.url.toString())
                                 return if (isAdRequestUrl(request.url.toString())) {
                                     WebResourceResponse(
                                         "text/plain", "UTF-8",
@@ -188,6 +193,21 @@ fun YouTubeBrowserPlayer(
                                 } else {
                                     null
                                 }
+                            }
+                        }
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                val scheme = request.url.scheme?.lowercase()
+                                return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "data"
+                            }
+                            override fun onPageFinished(view: WebView, url: String?) {
+                                android.webkit.CookieManager.getInstance().flush()
+                                controller.startAdHandling()
+                            }
+                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                                controller.capture(request.url.toString())
+                                return if (isAdRequestUrl(request.url.toString()))
+                                    WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0))) else null
                             }
                         }
                         webChromeClient = object : WebChromeClient() {

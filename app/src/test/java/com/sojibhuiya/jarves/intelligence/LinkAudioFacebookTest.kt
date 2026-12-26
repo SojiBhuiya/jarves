@@ -39,4 +39,16 @@ class LinkAudioFacebookTest {
         assertTrue(v.contains("https://m.facebook.com/reel/123456"))
         assertEquals(emptyList<String>(), LinkAudio.facebookCanonicalVariants("https://example.com/reel/1"))
     }
+
+    @Test fun embedUrlsAndStrip() {
+        assertTrue(LinkAudio.embedUrls("https://www.facebook.com/reel/123")[0].contains("plugins/video.php?href="))
+        assertEquals("https://www.instagram.com/reel/ABC123/embed/captioned/",
+            LinkAudio.embedUrls("https://www.instagram.com/reel/ABC123/")[0])
+        assertEquals("https://x.fbcdn.net/v.mp4?a=1",
+            LinkAudio.stripByteRange("https://x.fbcdn.net/v.mp4?bytestart=0&byteend=99&a=1"))
+    }
+    @Test fun dashManifestBaseUrl() {
+        val html = "{\"dash_manifest\":\"<MPD><BaseURL>https://video.fbcdn.net/a.mp4?x=1&amp;y=2</BaseURL></MPD>\"}"
+        assertEquals("https://video.fbcdn.net/a.mp4?x=1&y=2", LinkAudio.mediaUrl(html))
+    }
 }
