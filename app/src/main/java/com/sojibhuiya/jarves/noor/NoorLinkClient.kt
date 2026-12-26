@@ -147,7 +147,7 @@ class NoorLinkClient(private val context: Context) {
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
         try {
-            request("/heartbeat", token, JSONObject().put("version", "0.0.107").toString())
+            request("/heartbeat", token, JSONObject().put("version", "0.0.108").toString())
             NoorLinkConnection.onHeartbeatSuccess()
         } catch (error: Exception) {
             NoorLinkConnection.onHeartbeatFailure(error.message ?: "Heartbeat failed.")
@@ -291,7 +291,7 @@ class NoorLinkClient(private val context: Context) {
     ): String = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) throw NoorLinkException("Gemini API key is unavailable.")
         val urls = LinkReader.extractUrls(userMessage)
-        val modelMessage = LinkReader.readMessageWithAudio(userMessage, apiKey)
+        val modelMessage = capLinkContext(LinkReader.readMessageWithAudio(userMessage, apiKey))
         val instruction = buildString {
             append("You are ").append(assistantName.ifBlank { "Jarves" })
             append(", the user's normal AI assistant. Reply naturally and helpfully. ")
@@ -302,10 +302,10 @@ class NoorLinkClient(private val context: Context) {
                 append("Jarves has already extracted link page content, audio transcript, and music/sound clues below. ")
                 append("Use that evidence; never refuse or say you cannot open a Facebook/Instagram/YouTube link without considering it. ")
                 append("Report what was actually heard and any music clue. Do not invent lyrics or identify a song without evidence. ")
-                append("When a music clue is present, use Google Search grounding to verify the likely original track and distinguish uncertainty. ")
+                append("When a music clue is present, name the likely original track from the clue and distinguish uncertainty. ")
             }
             if (conversationContext.isNotBlank()) {
-                append("\nConversation context:\n").append(conversationContext)
+                append("\nConversation context:\n").append(capLinkContext(conversationContext, 2000))
             }
         }
         fun buildPayload(withGrounding: Boolean) = JSONObject()
@@ -333,7 +333,9 @@ class NoorLinkClient(private val context: Context) {
         val failures = mutableListOf<String>()
         for (model in candidates) {
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-            var grounding = urls.isNotEmpty()
+            // First pass never uses grounding: link evidence is already in the prompt,
+            // and grounding+large context produced HTTP 400 on every model (0.0.107).
+            var grounding = false
             var attempt = 0
             var completed = false
             // Retry only transient failures (429/5xx) once. A 404/410 model is
@@ -357,7 +359,11 @@ class NoorLinkClient(private val context: Context) {
                                     append(parts.optJSONObject(i)?.optString("text").orEmpty())
                                 }
                             }.trim()
-                            if (answer.isNotBlank()) return@withContext answer
+                            if (answer.isNotBlank()) {
+                                return@withContext maybeVerifyMusicWithGrounding(
+                                    apiKey, model, modelMessage, answer
+                                )
+                            }
                             failures += "$model: empty response"
                             completed = true
                         } else {
@@ -369,8 +375,7 @@ class NoorLinkClient(private val context: Context) {
                                 (if (attempt > 0) " (after retry)" else "")
                             when {
                                 response.code in listOf(401, 403) -> throw NoorLinkException(
-                                    "Gemini rejected the request (HTTP ${response.code}). " +
-                                        failures.joinToString("; ")
+                                    formatModelFailures(failures)
                                 )
                                 response.code == 400 && grounding -> {
                                     grounding = false
@@ -395,9 +400,47 @@ class NoorLinkClient(private val context: Context) {
                 }
             }
         }
-        throw NoorLinkException(
-            "No Gemini model supporting generateContent completed the reply. Tried ${candidates.joinToString()} (${failures.joinToString("; ")})."
-        )
+        throw NoorLinkException(formatModelFailures(failures))
+    }
+
+    /**
+     * Grounded follow-up only when link evidence carries a music clue.
+     * Any failure here keeps the already-good first answer.
+     */
+    private fun maybeVerifyMusicWithGrounding(
+        apiKey: String, model: String, modelMessage: String, firstAnswer: String
+    ): String {
+        val clue = Regex("(?im)^.*MUSIC.*$").find(modelMessage)?.value?.trim().orEmpty()
+        if (clue.isBlank() || clue.contains("none", ignoreCase = true)) return firstAnswer
+        return runCatching {
+            val prompt = "Link evidence music clue: " + capLinkContext(clue, 500) +
+                "\nDraft answer: " + capLinkContext(firstAnswer, 1500) +
+                "\nUse Google Search to verify the likely original full track. " +
+                "Reply with the corrected final answer only; state uncertainty if unsure."
+            val payload = JSONObject()
+                .put("contents", JSONArray().put(
+                    JSONObject().put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                ))
+                .put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
+                .put("generationConfig", JSONObject().put("temperature", 0.4).put("maxOutputTokens", 1200))
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                .header("x-goog-api-key", apiKey)
+                .post(payload.toString().toRequestBody(jsonType)).build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return firstAnswer
+                val root = JSONObject(response.body?.string().orEmpty())
+                val parts = root.optJSONArray("candidates")
+                    ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                val answer = buildString {
+                    if (parts != null) for (i in 0 until parts.length()) {
+                        append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                    }
+                }.trim()
+                answer.ifBlank { firstAnswer }
+            }
+        }.getOrDefault(firstAnswer)
     }
 
     private fun listAvailableTextModels(apiKey: String): List<String> {
@@ -487,4 +530,27 @@ internal fun isUsableTextModel(id: String): Boolean {
         "computer-use", "deep-research", "veo", "imagen", "aqa"
     )
     return excluded.none { lower.contains(it) }
+}
+
+/** Cap link evidence so a huge page dump cannot make every model reject the prompt. */
+internal fun capLinkContext(raw: String, maxChars: Int = 6000): String {
+    val cleaned = raw.filter { ch ->
+        ch == '\n' || ch == '\t' || (ch.code >= 0x20 && ch.code != 0x7f && !ch.isSurrogate())
+    }
+    if (cleaned.length <= maxChars) return cleaned
+    val head = cleaned.take(maxChars * 2 / 3)
+    val tail = cleaned.takeLast(maxChars / 3)
+    return head + "\n[link context truncated]\n" + tail
+}
+
+/**
+ * Failure report with the FIRST model's full error first, inside 500 chars,
+ * so truncation downstream can never hide the root cause again.
+ */
+internal fun formatModelFailures(failures: List<String>): String {
+    if (failures.isEmpty()) return "No Gemini model completed the reply (no error detail)."
+    val first = failures.first().take(380)
+    val rest = failures.drop(1).map { it.substringBefore(" (").take(60) }
+    val suffix = if (rest.isEmpty()) "" else " | also failed: " + rest.joinToString("; ")
+    return ("Gemini reply failed. First error: " + first + suffix).take(500)
 }
