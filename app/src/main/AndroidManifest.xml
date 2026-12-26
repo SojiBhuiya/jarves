@@ -32,6 +32,9 @@
          https://developer.android.com/guide/topics/manifest/uses-permission#android.permission.REQUEST_INSTALL_PACKAGES -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- 0.0.119: floating round Jarves logo over other apps while listening
+         to a reel; user grants it once in Settings, app works without it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <queries>
         <intent>

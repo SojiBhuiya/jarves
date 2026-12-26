@@ -23,7 +23,8 @@ import kotlin.concurrent.thread
  * 0.0.118: consented playback-audio capture. The reel plays in Sojeeb's own
  * Facebook app (already logged in there; Jarves never logs in). With his
  * MediaProjection consent, Jarves records only the playback audio for up to
- * 22 seconds and hands the WAV bytes back for Gemini transcription.
+ * a bounded time (22s to identify, up to ~90s when he asks
+ * for the whole thing) and hands the WAV bytes back for Gemini transcription.
  * Some apps opt out of playback capture; then the recording is silent and
  * the caller says so honestly and offers the share-the-video route.
  */
@@ -42,14 +43,16 @@ class ReelAudioCaptureService : Service() {
             finish(null)
             return START_NOT_STICKY
         }
+        val recordMs = (intent?.getLongExtra(EXTRA_RECORD_MS, RECORD_MS) ?: RECORD_MS)
+            .coerceIn(5_000L, MAX_RECORD_MS)
         thread(name = "reel-audio-capture") {
-            val wav = runCatching { record(resultCode, data) }.getOrNull()
+            val wav = runCatching { record(resultCode, data, recordMs) }.getOrNull()
             finish(wav)
         }
         return START_NOT_STICKY
     }
 
-    private fun record(resultCode: Int, data: Intent): ByteArray? {
+    private fun record(resultCode: Int, data: Intent, recordMs: Long): ByteArray? {
         val manager = getSystemService(MediaProjectionManager::class.java)
         val projection: MediaProjection = manager.getMediaProjection(resultCode, data)
         val sampleRate = 16_000
@@ -73,7 +76,7 @@ class ReelAudioCaptureService : Service() {
             .build()
         val pcm = ByteArrayOutputStream()
         val chunk = ByteArray(4096)
-        val deadline = System.currentTimeMillis() + RECORD_MS
+        val deadline = System.currentTimeMillis() + recordMs
         var peak = 0
         try {
             recorder.startRecording()
@@ -145,12 +148,18 @@ class ReelAudioCaptureService : Service() {
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_DATA = "data"
         const val RECORD_MS = 22_000L
+        const val MAX_RECORD_MS = 90_000L
+        const val EXTRA_RECORD_MS = "record_ms"
         @Volatile var onResult: ((ByteArray?) -> Unit)? = null
 
-        fun start(context: Context, resultCode: Int, data: Intent, callback: (ByteArray?) -> Unit) {
+        fun start(
+            context: Context, resultCode: Int, data: Intent,
+            recordMs: Long = RECORD_MS, callback: (ByteArray?) -> Unit
+        ) {
             onResult = callback
             val intent = Intent(context, ReelAudioCaptureService::class.java)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_RECORD_MS, recordMs)
                 .putExtra(EXTRA_DATA, data)
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
             else context.startService(intent)

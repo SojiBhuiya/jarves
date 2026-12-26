@@ -369,7 +369,7 @@ object LinkAudio {
     fun explainReel(apiKey: String, question: String, captionEvidence: String, heard: String): String {
         if (heard.isBlank()) return ""
         val fallback = "সজীব, reel-টা শুনলাম। ভেতরে যা শুনেছি: " +
-            heard.replace(Regex("(?im)^\s*\d?\)?\s*(TRANSCRIPT|MUSIC|SOUNDS)\s*:\s*"), "")
+            heard.replace(Regex("""(?im)^\s*\d?\)?\s*(TRANSCRIPT|MUSIC|SOUNDS)\s*:\s*"""), "")
                 .replace("\n", " ").trim() +
             " — তবে এটা কোন নাটক বা কোন original গান, সেটা নিশ্চিতভাবে বের করতে পারলাম না।"
         if (apiKey.isBlank()) return fallback

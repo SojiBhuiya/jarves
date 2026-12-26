@@ -105,6 +105,7 @@ import com.sojibhuiya.jarves.update.UpdateManager
 import com.sojibhuiya.jarves.update.UpdateCommand
 import com.sojibhuiya.jarves.browser.ShareIntake
 import com.sojibhuiya.jarves.browser.SocialLoginCommand
+import com.sojibhuiya.jarves.capture.FloatingJarvesOverlay
 import com.sojibhuiya.jarves.capture.ReelAudioCaptureService
 import com.sojibhuiya.jarves.update.UpdateUiState
 import com.sojibhuiya.jarves.update.resultLine
@@ -1467,11 +1468,21 @@ private fun AgiApp() {
             onDone("ঠিক আছে সজীব, অনুমতি দাওনি বলে শব্দ শুনতে পারলাম না। চাইলে video-টা Share করে Jarves-এ পাঠাও, তাহলেই শুনে বলবো।")
             return@rememberLauncherForActivityResult
         }
-        status = "সজীব, তোমার Facebook app-এ reel-টা খুলছি। মাত্র ~২২ সেকেন্ড চলতে দাও, আমি শব্দ শুনেই নিজে Jarves-এ ফিরে আসবো।"
+        // 0.0.119 adaptive: ~22s to identify; if he asked for the whole
+        // thing (পুরোটা/সব কথা/full...), listen up to ~90s.
+        val wantsFull = listOf(
+            "পুরোটা", "পুরো", "সব কথা", "সবটা", "সম্পূর্ণ", "full", "complete", "entire"
+        ).any { question.lowercase().contains(it) }
+        val recordMs = if (wantsFull) ReelAudioCaptureService.MAX_RECORD_MS
+            else ReelAudioCaptureService.RECORD_MS
+        val seconds = (recordMs / 1000).toInt()
+        status = "সজীব, তোমার Facebook app-এ reel-টা খুলছি। মাত্র ~$seconds সেকেন্ড চলতে দাও, আমি শব্দ শুনেই নিজে Jarves-এ ফিরে আসবো।"
+        FloatingJarvesOverlay.show(context)
         openInSocialApp(url)
         ReelAudioCaptureService.start(
-            context.applicationContext, result.resultCode, result.data!!
+            context.applicationContext, result.resultCode, result.data!!, recordMs
         ) { wav ->
+            FloatingJarvesOverlay.hide(context)
             // 0.0.119: capture done -> come straight back to Jarves so he
             // is not left sitting in Facebook. (Returning earlier would
             // pause the reel, so FB stays in front only while listening.)
@@ -1500,6 +1511,11 @@ private fun AgiApp() {
                     onDone(
                         answer.ifBlank { "শব্দটা পেয়েছি কিন্তু ঠিকমতো বুঝতে পারলাম না। video-টা Share করে Jarves-এ পাঠালে আবার শুনে বলবো।" }
                     )
+                    // One-time: floating logo needs "display over other apps".
+                    if (!FloatingJarvesOverlay.canShow(context)) {
+                        status = "সজীব, পরের বার reel শোনার সময় গোল Jarves logo-টা ভেসে থাকতে চাইলে এই অনুমতিটা একবার দাও। না দিলেও কাজ চলবে।"
+                        FloatingJarvesOverlay.requestPermissionOnce(context)
+                    }
                 }
             }
         }
