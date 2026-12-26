@@ -2520,39 +2520,47 @@ private fun SettingsRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = enabled, onClickLabel = title, onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(SettingsUiIconBackground),
-                contentAlignment = Alignment.Center
+            // Keep the trailing version outside the row's clickable area so
+            // its three-tap developer shortcut never also runs the update.
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = enabled, onClickLabel = title, onClick = onClick),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = SettingsUiIcon,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    color = if (enabled) SettingsUiText else SettingsUiMuted,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = SettingsUiSubtitle,
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp
-                )
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SettingsUiIconBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = SettingsUiIcon,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = if (enabled) SettingsUiText else SettingsUiMuted,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        color = SettingsUiSubtitle,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp
+                    )
+                }
             }
             if (trailing != null) {
                 Spacer(Modifier.width(8.dp))
@@ -2571,7 +2579,9 @@ private fun SettingsRow(
                     imageVector = JarvesIcons.ChevronRight,
                     contentDescription = null,
                     tint = SettingsUiChevron,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable(enabled = enabled, onClickLabel = title, onClick = onClick)
                 )
             }
         }
