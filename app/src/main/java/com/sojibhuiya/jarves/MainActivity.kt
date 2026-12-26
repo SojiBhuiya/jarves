@@ -1503,38 +1503,6 @@ private fun AgiApp() {
         captureConsent.launch(manager.createScreenCaptureIntent())
     }
 
-    // Shared video/link from Facebook/Instagram arrives here.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val shared = ShareIntake.pending
-            val conversationId = activeConversationId
-            if (shared != null && conversationId != null) {
-                ShareIntake.pending = null
-                if (shared.mediaUri != null) {
-                    conversationRepository.appendMessage(
-                        conversationId, "একটা video share করলাম, শুনে বলো ভিতরে কী বলছে বা কী গান বাজছে।",
-                        fromUser = true
-                    )?.let { conversations = it }
-                    status = "video-টা শুনছি…"
-                    val heard = withContext(Dispatchers.IO) {
-                        val media = ShareIntake.readSharedMedia(context.applicationContext, shared)
-                        if (media == null) "" else
-                            com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(geminiKey(), media)
-                    }
-                    val answer = if (heard.isBlank())
-                        "video-টা শুনতে পারলাম না সজীব — ফাইলটা হয়তো বড়। ছোট করে আবার share করো।"
-                    else "video-টা শুনলাম:\n$heard"
-                    status = answer
-                    conversationRepository.appendMessage(conversationId, answer, fromUser = false)
-                        ?.let { conversations = it }
-                } else if (shared.text.isNotBlank()) {
-                    sendChatText(shared.text)
-                }
-            }
-            delay(1_500)
-        }
-    }
-
     fun sendChatText(text: String) {
         val conversationId = activeConversationId ?: return
         scope.launch {
@@ -1614,6 +1582,38 @@ private fun AgiApp() {
             } else {
                 micPermission.launch(Manifest.permission.RECORD_AUDIO)
             }
+        }
+    }
+
+    // Shared video/link from Facebook/Instagram arrives here.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val shared = ShareIntake.pending
+            val conversationId = activeConversationId
+            if (shared != null && conversationId != null) {
+                ShareIntake.pending = null
+                if (shared.mediaUri != null) {
+                    conversationRepository.appendMessage(
+                        conversationId, "একটা video share করলাম, শুনে বলো ভিতরে কী বলছে বা কী গান বাজছে।",
+                        fromUser = true
+                    )?.let { conversations = it }
+                    status = "video-টা শুনছি…"
+                    val heard = withContext(Dispatchers.IO) {
+                        val media = ShareIntake.readSharedMedia(context.applicationContext, shared)
+                        if (media == null) "" else
+                            com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(geminiKey(), media)
+                    }
+                    val answer = if (heard.isBlank())
+                        "video-টা শুনতে পারলাম না সজীব — ফাইলটা হয়তো বড়। ছোট করে আবার share করো।"
+                    else "video-টা শুনলাম:\n$heard"
+                    status = answer
+                    conversationRepository.appendMessage(conversationId, answer, fromUser = false)
+                        ?.let { conversations = it }
+                } else if (shared.text.isNotBlank()) {
+                    sendChatText(shared.text)
+                }
+            }
+            delay(1_500)
         }
     }
 
