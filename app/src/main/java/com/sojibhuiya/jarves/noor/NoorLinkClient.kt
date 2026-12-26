@@ -344,7 +344,7 @@ class NoorLinkClient(private val context: Context) {
                             failures += "$model: HTTP ${response.code}${if (attempt == 1) " (after retry)" else ""}"
                             // Bad model IDs/unsupported models should fall through immediately.
                             // Retry transient server/rate-limit failures once, then try another model.
-                            if (response.code in listOf(429, 500, 502, 503, 504) && attempt == 0) {
+                            if (response.code in listOf(404, 410, 429, 500, 502, 503, 504) && attempt == 0) {
                                 Thread.sleep(900L)
                             } else {
                                 completed = true
