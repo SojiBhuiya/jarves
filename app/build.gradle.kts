@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -158,9 +161,9 @@ val decodeJarvesIcon by tasks.registering {
     inputs.file(source)
     outputs.dir(outDir)
     doLast {
-        val bytes = java.util.Base64.getMimeDecoder()
+        val bytes = Base64.getMimeDecoder()
             .decode(source.asFile.readText())
-        val sha = java.security.MessageDigest.getInstance("SHA-256")
+        val sha = MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
         check(sha == "00fb562a4759e858d7a69201814133a7a1c2e53b7cd68d405d93d131ad3dfd43") {
             "Jarves icon bytes changed: $sha"
