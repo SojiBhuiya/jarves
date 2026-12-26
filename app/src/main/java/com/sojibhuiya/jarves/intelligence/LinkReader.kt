@@ -123,10 +123,17 @@ object LinkReader {
         val captions = youtubeCaptions(fetched.finalUrl, fetched.html)
         var heard = ""
         var audioNote = ""
-        if (captions.isBlank() && apiKey.isNotBlank()) {
-            // Crawler page only (caption/metadata). Media hunting happens
-            // in the visible WebView session — no cookie-bearing HTTP
-            // fetches of mobile/desktop/m.facebook variants any more.
+        val social = fetched.finalUrl.contains("facebook.com") ||
+            fetched.finalUrl.contains("instagram.com") || fetched.finalUrl.contains("fb.watch")
+        if (captions.isBlank() && social) {
+            // 0.0.118 SAFE ROUTE: public caption/metadata only here. No
+            // login, no logged-in WebView extraction (security block).
+            // Audio comes from his own FB app with consented capture, or a
+            // video file shared to Jarves — handled in MainActivity.
+            audioNote = "শুধু link থেকে ভিডিওর শব্দ পাওয়া যায়নি। বাংলায় বলো: " +
+                "reel-টা তোমার নিজের Facebook app-এ খুলে শব্দ শোনার অনুমতি দিলে আমি শুনে বলতে পারবো, " +
+                "অথবা video-টা Share করে Jarves-এ পাঠাও। Caption থেকে গানের নাম/কথা বোঝা গেলে web search করে original গান খুঁজে দাও।"
+        } else if (captions.isBlank() && apiKey.isNotBlank()) {
             val attempts = mutableListOf<Pair<String, String>>("crawler" to fetched.html)
             val result = LinkAudio.hearFromPages(apiKey, attempts, fetched.finalUrl)
             heard = result.first

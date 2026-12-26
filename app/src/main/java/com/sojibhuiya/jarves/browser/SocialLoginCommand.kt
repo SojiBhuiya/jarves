@@ -42,7 +42,11 @@ object SocialLoginCommand {
         }
     }
 
+    // 0.0.118: Jarves never opens a Facebook/Instagram login again — it
+    // triggered a security block for Sojeeb. Detection stays only so the
+    // command gets this safe explanation instead of reaching the model.
     fun prompt(site: Site): String =
-        "${site.label} login-এর page খুলে দিলাম। তুমি নিজে login করো, " +
-            "এরপর থেকে Jarves তোমার login দিয়েই reel-এর ভিডিও শুনতে পারবে।"
+        "সজীব, Jarves-এর ভিতরে ${site.label} login আর করবো না — ওতে তোমার account-এ security block এসেছিল। " +
+            "তুমি reel link দিলে আমি তোমার নিজের ${site.label} app-এ খুলে, তোমার অনুমতি নিয়ে শব্দ শুনে বলবো। " +
+            "চাইলে video-টা Facebook/Instagram থেকে Share করে Jarves-এ পাঠালেও আমি শুনে বলতে পারবো।"
 }

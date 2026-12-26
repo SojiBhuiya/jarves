@@ -103,7 +103,9 @@ import com.sojibhuiya.jarves.update.UpdateDownload
 import com.sojibhuiya.jarves.update.UpdateInstaller
 import com.sojibhuiya.jarves.update.UpdateManager
 import com.sojibhuiya.jarves.update.UpdateCommand
+import com.sojibhuiya.jarves.browser.ShareIntake
 import com.sojibhuiya.jarves.browser.SocialLoginCommand
+import com.sojibhuiya.jarves.capture.ReelAudioCaptureService
 import com.sojibhuiya.jarves.update.UpdateUiState
 import com.sojibhuiya.jarves.update.resultLine
 import com.sojibhuiya.jarves.intelligence.GroundingAvailability
@@ -189,6 +191,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -199,7 +202,17 @@ class MainActivity : ComponentActivity() {
         // app closed, and nothing recorded why.
         installCrashHandler(applicationContext)
         com.sojibhuiya.jarves.intelligence.LinkAudio.appContext = applicationContext
+        // 0.0.118: erase any Facebook/Instagram session left in Jarves and
+        // take in a video/link shared from those apps.
+        ShareIntake.clearSocialCookies()
+        ShareIntake.capture(intent)
         setContent { AgiApp() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        ShareIntake.capture(intent)
     }
 }
 
@@ -662,104 +675,8 @@ private fun AgiApp() {
             }
         }
     }
-    com.sojibhuiya.jarves.intelligence.LinkAudio.visibleExtractor = { pageUrl ->
-        // SAME visible browser/session as login; network capture + 60s poll.
-        youTubeBrowserController.clearCaptured()
-        val result = java.util.concurrent.atomic.AtomicReference<com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult?>(null)
-        scope.launch { openBrowserPage(pageUrl) }
-        val deadline = System.currentTimeMillis() + 60_000
-        var lastDiag = ""
-        // A page can be playing while evaluateJavascript is unavailable (or
-        // the navigation has just changed). Keep network-captured media even
-        // when there is no JSON result; otherwise a valid fbcdn request is
-        // thrown away and the extractor reports videos=0/captured=0.
-        fun snapshotWithCapturedMedia(): com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult? {
-            val current = result.get()
-            val captured = synchronized(youTubeBrowserController.capturedMedia) {
-                youTubeBrowserController.capturedMedia.toList()
-            }
-            if (current == null && captured.isEmpty()) return null
-            val candidates = (current?.candidates.orEmpty() + captured)
-                .filter { it.startsWith("http") }.distinct()
-            if (current != null && candidates == current.candidates) return current
-            val finalUrl = current?.finalUrl ?: pageUrl
-            val merged = com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
-                mediaUrl = current?.mediaUrl?.takeIf { it.isNotBlank() }
-                    ?: candidates.firstOrNull().orEmpty(),
-                finalUrl = finalUrl,
-                htmlLength = current?.htmlLength ?: 0,
-                videoCount = current?.videoCount ?: 0,
-                diagnostics = current?.diagnostics ?: lastDiag,
-                candidates = candidates,
-                loginWall = current?.loginWall ?: false
-            )
-            result.set(merged)
-            return merged
-        }
-        while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(2500)
-            val done = java.util.concurrent.CountDownLatch(1)
-            youTubeBrowserController.evaluateScript("""(function(){window.scrollTo(0,300);
-var vs=[].slice.call(document.querySelectorAll('video'));
-vs.forEach(function(v){try{v.muted=false;v.volume=1;var r=v.play();if(r&&r.catch)r.catch(function(){});}catch(e){}});
-var b=document.querySelector('[aria-label*=Play],[aria-label*=play]');if(b){try{b.click();}catch(e){}}
-var body=document.body?(document.body.innerText||''):'';
-var low=(location.href+' '+document.title+' '+body.slice(0,2000)).toLowerCase();
-var cands=[];
-vs.forEach(function(v){if(v.currentSrc)cands.push(v.currentSrc);if(v.src)cands.push(v.src);});
-try{var scripts=document.querySelectorAll('script');for(var i=0;i<scripts.length;i++){var t=scripts[i].textContent||'';var m=t.match(/https?:\\?\/\\?\/[^"'\\ ]+(?:fbcdn|cdninstagram)[^"'\\ ]*\.mp4[^"'\\ ]*/g);if(m)cands=cands.concat(m.slice(0,5));var pm=t.match(/"(?:playable_url|browser_native_hd_url|browser_native_sd_url)"\s*:\s*"([^"]+)"/g);if(pm)pm.slice(0,3).forEach(function(x){var u=x.split('"')[3];if(u)cands.push(u.replace(/\\\//g,'/').replace(/\\u0026/g,'&'));});}}catch(e){}
-var perf=[];try{performance.getEntriesByType('resource').forEach(function(e){try{var h=new URL(e.name).host;if(perf.indexOf(h)<0)perf.push(h);}catch(x){}});}catch(e){}
-var ifr=[];[].slice.call(document.querySelectorAll('iframe')).forEach(function(f){try{ifr.push(new URL(f.src).host);}catch(e){}});
-return JSON.stringify({url:location.href,title:document.title.slice(0,80),ready:document.readyState,
-bodyLen:body.length,bodyHead:body.replace(/\s+/g,' ').slice(0,120),
-checkpoint:low.indexOf('checkpoint')>=0,login:low.indexOf('log in')>=0||low.indexOf('login')>=0,
-consent:low.indexOf('consent')>=0||low.indexOf('cookies')>=0,
-videos:vs.length,videoInfo:vs.slice(0,2).map(function(v){return {src:(v.currentSrc||v.src||'').slice(0,60),ready:v.readyState,dur:isFinite(v.duration)?Math.round(v.duration):-1};}),
-iframes:ifr.slice(0,5),perf:perf.slice(0,10),cands:cands.slice(0,10),
-html:document.documentElement?document.documentElement.outerHTML.length:0});})()""") { value ->
-                runCatching {
-                    val text = org.json.JSONArray("[" + (value ?: "\"\"") + "]").optString(0)
-                    val obj = org.json.JSONObject(text)
-                    val cands = mutableListOf<String>()
-                    val arr = obj.optJSONArray("cands")
-                    if (arr != null) for (i in 0 until arr.length()) cands += arr.optString(i)
-                    synchronized(youTubeBrowserController.capturedMedia) {
-                        cands += youTubeBrowserController.capturedMedia.toList()
-                    }
-                    val http = cands.filter { it.startsWith("http") }.distinct()
-                    val nav = synchronized(youTubeBrowserController.navEvents) {
-                        youTubeBrowserController.navEvents.toList()
-                    }
-                    val hdrNames = synchronized(youTubeBrowserController.capturedHeaderNames) {
-                        youTubeBrowserController.capturedHeaderNames.toList()
-                    }
-                    lastDiag = "nav=" + nav.joinToString(",") + " captured_headers=" + hdrNames +
-                        " title=" + obj.optString("title") + " ready=" + obj.optString("ready") +
-                        " body_len=" + obj.optInt("bodyLen") + " body_head=" + obj.optString("bodyHead") +
-                        " checkpoint=" + obj.optBoolean("checkpoint") + " login=" + obj.optBoolean("login") +
-                        " consent=" + obj.optBoolean("consent") + " videoInfo=" + obj.optJSONArray("videoInfo") +
-                        " iframes=" + obj.optJSONArray("iframes") + " perf=" + obj.optJSONArray("perf") +
-                        " captured=" + http.size
-                    val finalUrl = obj.optString("url", pageUrl)
-                    result.set(com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
-                        http.firstOrNull().orEmpty(), finalUrl,
-                        obj.optInt("html"), obj.optInt("videos"), lastDiag, http,
-                        com.sojibhuiya.jarves.intelligence.LinkAudio.isLoginWall(finalUrl)))
-                }
-                done.countDown()
-            }
-            done.await(6, java.util.concurrent.TimeUnit.SECONDS)
-            val r = snapshotWithCapturedMedia()
-            if (r != null && r.loginWall) break
-            if (r != null && r.candidates.isNotEmpty() &&
-                System.currentTimeMillis() > deadline - 45_000) break
-        }
-        // Login/checkpoint wall: leave the browser open so Sojeeb can log in.
-        val finalResult = snapshotWithCapturedMedia()
-        if (finalResult?.loginWall != true) scope.launch { closeYouTubePlayer() }
-        finalResult ?: com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
-            "", pageUrl, 0, 0, "no_js_result $lastDiag", emptyList())
-    }
+    // 0.0.118: logged-in WebView extraction removed for safety.
+    com.sojibhuiya.jarves.intelligence.LinkAudio.visibleExtractor = null
 
     fun playQueueIndex(index: Int) {
         val videos = videoQueue
@@ -911,7 +828,6 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
                 userBuffer.append(text)
                 scope.launch {
                     flushTranscript(fromUser = true)
-                    openBrowserPage(site.loginUrl)
                     status = SocialLoginCommand.prompt(site)
                 }
                 return
@@ -1512,6 +1428,113 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
      * connects (pendingChatText). Starting needs the mic permission — without
      * it the message stays saved and the popup says so.
      */
+
+    // ---- 0.0.118 safe reel hearing: his own Facebook app + consented
+    // playback-audio capture. Jarves never logs into Facebook/Instagram.
+    var pendingCapture by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
+
+    suspend fun geminiKey(): String = when (val c = repository.resolveGeminiLiveCredential()) {
+        is CredentialResult.Success -> c.apiKey
+        is CredentialResult.Failure -> legacyFallbackKey()
+    }.orEmpty()
+
+    fun openInSocialApp(url: String) {
+        val id = Regex("""/(?:reel|videos)/(\d+)""").find(url)?.groupValues?.getOrNull(1)
+        val candidates = mutableListOf<Intent>()
+        if (url.contains("instagram.com")) {
+            candidates += Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.instagram.android")
+        } else {
+            if (id != null) candidates += Intent(
+                Intent.ACTION_VIEW, Uri.parse("fb://fullscreen_video/$id")
+            ).setPackage("com.facebook.katana")
+            candidates += Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.facebook.katana")
+        }
+        candidates += Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        for (candidate in candidates) {
+            candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { context.startActivity(candidate) }.isSuccess) return
+        }
+    }
+
+    val captureConsent = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val pending = pendingCapture
+        pendingCapture = null
+        if (pending == null) return@rememberLauncherForActivityResult
+        val (url, onDone) = pending
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            onDone("ঠিক আছে সজীব, অনুমতি দাওনি বলে শব্দ শুনতে পারলাম না। চাইলে video-টা Share করে Jarves-এ পাঠাও, তাহলেই শুনে বলবো।")
+            return@rememberLauncherForActivityResult
+        }
+        status = "Facebook app-এ reel-টা খুলছি, চলতে দাও — আমি শব্দ শুনছি।"
+        openInSocialApp(url)
+        ReelAudioCaptureService.start(
+            context.applicationContext, result.resultCode, result.data!!
+        ) { wav ->
+            scope.launch {
+                if (wav == null) {
+                    onDone("সজীব, reel-টা চললেও Facebook app শব্দটা আমাকে শুনতে দেয়নি। তাহলে video-টা Facebook থেকে Share করে Jarves-এ পাঠাও, আমি শুনে বলবো।")
+                } else {
+                    val heard = withContext(Dispatchers.IO) {
+                        com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(
+                            geminiKey(),
+                            com.sojibhuiya.jarves.intelligence.LinkAudio.Media(wav, "audio/wav")
+                        )
+                    }
+                    onDone(
+                        if (heard.isBlank()) "শব্দটা পেয়েছি কিন্তু ঠিকমতো বুঝতে পারলাম না। video-টা Share করে Jarves-এ পাঠালে আবার শুনে বলবো।"
+                        else "reel-টা শুনলাম:\n$heard"
+                    )
+                }
+            }
+        }
+    }
+
+    /** Ask consent (Bengali first), then open reel in his FB app and listen. */
+    fun hearReelInSocialApp(url: String, onDone: (String) -> Unit) {
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            onDone("এই ফোনে ওইভাবে শব্দ শোনা যাবে না। video-টা Share করে Jarves-এ পাঠাও, শুনে বলবো।")
+            return
+        }
+        pendingCapture = url to onDone
+        status = "সজীব, reel-এর শব্দ শুনতে তোমার অনুমতি লাগবে। পরের screen-এ Start now চাপ দাও, তারপর Facebook app-এ reel-টা চলবে আর আমি শুধু শব্দটা শুনবো।"
+        val manager = context.getSystemService(android.media.projection.MediaProjectionManager::class.java)
+        captureConsent.launch(manager.createScreenCaptureIntent())
+    }
+
+    // Shared video/link from Facebook/Instagram arrives here.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val shared = ShareIntake.pending
+            val conversationId = activeConversationId
+            if (shared != null && conversationId != null) {
+                ShareIntake.pending = null
+                if (shared.mediaUri != null) {
+                    conversationRepository.appendMessage(
+                        conversationId, "একটা video share করলাম, শুনে বলো ভিতরে কী বলছে বা কী গান বাজছে।",
+                        fromUser = true
+                    )?.let { conversations = it }
+                    status = "video-টা শুনছি…"
+                    val heard = withContext(Dispatchers.IO) {
+                        val media = ShareIntake.readSharedMedia(context.applicationContext, shared)
+                        if (media == null) "" else
+                            com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(geminiKey(), media)
+                    }
+                    val answer = if (heard.isBlank())
+                        "video-টা শুনতে পারলাম না সজীব — ফাইলটা হয়তো বড়। ছোট করে আবার share করো।"
+                    else "video-টা শুনলাম:\n$heard"
+                    status = answer
+                    conversationRepository.appendMessage(conversationId, answer, fromUser = false)
+                        ?.let { conversations = it }
+                } else if (shared.text.isNotBlank()) {
+                    sendChatText(shared.text)
+                }
+            }
+            delay(1_500)
+        }
+    }
+
     fun sendChatText(text: String) {
         val conversationId = activeConversationId ?: return
         scope.launch {
@@ -1538,7 +1561,6 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
             // 0.0.112: typed social-login command opens the visible browser login.
             val loginSite = SocialLoginCommand.detect(text)
             if (loginSite != null) {
-                openBrowserPage(loginSite.loginUrl)
                 status = SocialLoginCommand.prompt(loginSite)
                 conversationRepository.appendMessage(
                     conversationId, SocialLoginCommand.prompt(loginSite), fromUser = false
@@ -1554,6 +1576,18 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
                 return@launch
             }
 
+            // 0.0.118: Facebook/Instagram link -> hear it in his own app.
+            val socialUrl = LinkReader.extractUrls(text).firstOrNull { ShareIntake.isSocialUrl(it) }
+            if (socialUrl != null) {
+                hearReelInSocialApp(socialUrl) { answer ->
+                    status = answer
+                    scope.launch {
+                        conversationRepository.appendMessage(conversationId, answer, fromUser = false)
+                            ?.let { conversations = it }
+                    }
+                }
+                return@launch
+            }
             // Read links before sending the turn to Gemini Live. This keeps the visible
             // user message unchanged while giving the model page/audio evidence to answer from.
             val urls = LinkReader.extractUrls(text)
@@ -1759,7 +1793,6 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
                             // code and reports the result back; no model involved.
                             val noorLoginSite = SocialLoginCommand.fromNoor(message.kind, message.text)
                             if (noorLoginSite != null) {
-                                openBrowserPage(noorLoginSite.loginUrl)
                                 val result = SocialLoginCommand.prompt(noorLoginSite)
                                 status = result
                                 conversationRepository.appendMessage(chatId, result, fromUser = false)
@@ -1806,7 +1839,16 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
                                     ?.joinToString("\n") {
                                         if (it.fromUser) "User: ${it.text}" else "Jarves: ${it.text}"
                                     }.orEmpty()
-                                val answer = try {
+                                val socialUrl = LinkReader.extractUrls(message.text)
+                                    .firstOrNull { ShareIntake.isSocialUrl(it) }
+                                val answer = if (socialUrl != null) {
+                                    // 0.0.118: hear reel in his own FB app, report back.
+                                    suspendCancellableCoroutine { cont ->
+                                        hearReelInSocialApp(socialUrl) { heard ->
+                                            if (cont.isActive) cont.resume(heard)
+                                        }
+                                    }
+                                } else try {
                                     if (apiKey.isNullOrBlank()) {
                                         "I received your message, but Jarves has no available Gemini API key. Please configure Gemini in API Providers."
                                     } else {

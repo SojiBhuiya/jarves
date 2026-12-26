@@ -234,12 +234,7 @@ object LinkAudio {
             // native-app request either.
             conn.setRequestProperty("User-Agent", userAgentForUrl(referer.ifBlank { current }, browserUa()))
             if (referer.isNotBlank()) conn.setRequestProperty("Referer", referer)
-            // Session cookies for the media host only (values never logged), when Sojeeb has signed in in-app.
-            runCatching {
-                android.webkit.CookieManager.getInstance().getCookie(current)
-            }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
-                conn.setRequestProperty("Cookie", it)
-            }
+            // 0.0.118: never send session cookies anywhere.
             val status = runCatching { conn.responseCode }.getOrDefault(-1)
             lastDownloadStatus = status
             if (status in 300..399) {
@@ -460,7 +455,7 @@ object LinkAudio {
         // capture of fbcdn/cdninstagram mp4 requests + DOM polling.
         var loginWallSeen = false
         fun tryVisible(label: String, url: String): String? {
-            val visible = runCatching { visibleExtractor?.invoke(url) }.getOrNull()
+            val visible: VisibleResult? = null // 0.0.118: logged-in WebView extraction disabled for safety
             if (visible == null) { diag += "$label unavailable"; return null }
             if (visible.loginWall || isLoginWall(visible.finalUrl)) { loginWallSeen = true; diag += "$label login_wall=yes" }
             diag += "$label final=${hostPath(visible.finalUrl)} html_len=${visible.htmlLength} videos=${visible.videoCount} ${visible.diagnostics}".trim()
