@@ -674,7 +674,7 @@ private fun AgiApp() {
             val done = java.util.concurrent.CountDownLatch(1)
             youTubeBrowserController.evaluateScript("""(function(){window.scrollTo(0,300);
 var vs=[].slice.call(document.querySelectorAll('video'));
-vs.forEach(function(v){try{v.muted=true;var r=v.play();if(r&&r.catch)r.catch(function(){});}catch(e){}});
+vs.forEach(function(v){try{v.muted=false;v.volume=1;var r=v.play();if(r&&r.catch)r.catch(function(){});}catch(e){}});
 var b=document.querySelector('[aria-label*=Play],[aria-label*=play]');if(b){try{b.click();}catch(e){}}
 var body=document.body?(document.body.innerText||''):'';
 var low=(location.href+' '+document.title+' '+body.slice(0,2000)).toLowerCase();
@@ -700,24 +700,35 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
                         cands += youTubeBrowserController.capturedMedia.toList()
                     }
                     val http = cands.filter { it.startsWith("http") }.distinct()
-                    lastDiag = "title=" + obj.optString("title") + " ready=" + obj.optString("ready") +
+                    val nav = synchronized(youTubeBrowserController.navEvents) {
+                        youTubeBrowserController.navEvents.toList()
+                    }
+                    val hdrNames = synchronized(youTubeBrowserController.capturedHeaderNames) {
+                        youTubeBrowserController.capturedHeaderNames.toList()
+                    }
+                    lastDiag = "nav=" + nav.joinToString(",") + " captured_headers=" + hdrNames +
+                        " title=" + obj.optString("title") + " ready=" + obj.optString("ready") +
                         " body_len=" + obj.optInt("bodyLen") + " body_head=" + obj.optString("bodyHead") +
                         " checkpoint=" + obj.optBoolean("checkpoint") + " login=" + obj.optBoolean("login") +
                         " consent=" + obj.optBoolean("consent") + " videoInfo=" + obj.optJSONArray("videoInfo") +
                         " iframes=" + obj.optJSONArray("iframes") + " perf=" + obj.optJSONArray("perf") +
                         " captured=" + http.size
+                    val finalUrl = obj.optString("url", pageUrl)
                     result.set(com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
-                        http.firstOrNull().orEmpty(), obj.optString("url", pageUrl),
-                        obj.optInt("html"), obj.optInt("videos"), lastDiag, http))
+                        http.firstOrNull().orEmpty(), finalUrl,
+                        obj.optInt("html"), obj.optInt("videos"), lastDiag, http,
+                        com.sojibhuiya.jarves.intelligence.LinkAudio.isLoginWall(finalUrl)))
                 }
                 done.countDown()
             }
             done.await(6, java.util.concurrent.TimeUnit.SECONDS)
             val r = result.get()
+            if (r != null && r.loginWall) break
             if (r != null && r.candidates.isNotEmpty() &&
                 System.currentTimeMillis() > deadline - 45_000) break
         }
-        scope.launch { closeYouTubePlayer() }
+        // Login/checkpoint wall: leave the browser open so Sojeeb can log in.
+        if (result.get()?.loginWall != true) scope.launch { closeYouTubePlayer() }
         result.get() ?: com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
             "", pageUrl, 0, 0, "no_js_result $lastDiag", emptyList())
     }

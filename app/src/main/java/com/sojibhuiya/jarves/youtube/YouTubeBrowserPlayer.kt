@@ -155,57 +155,64 @@ fun YouTubeBrowserPlayer(
                 factory = { ctx ->
                     val container = FrameLayout(ctx)
                     val wv = WebView(ctx).apply {
+                        // 0.0.116 (Arena advice): hardware-accelerated visible
+                        // WebView; ONE cleaned default UA set before any load;
+                        // no JS interface is ever added to this WebView.
+                        setLayerType(View.LAYER_TYPE_HARDWARE, null)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        // 0.0.112: persistent login cookies (Facebook/Instagram
-                        // sign-in inside Jarves) shared with LinkAudio's hidden
-                        // WebView via the same CookieManager + UA.
+                        settings.databaseEnabled = true
                         settings.userAgentString =
-                            com.sojibhuiya.jarves.intelligence.LinkAudio.BROWSER_UA
+                            com.sojibhuiya.jarves.intelligence.LinkAudio.cleanUserAgent(
+                                android.webkit.WebSettings.getDefaultUserAgent(ctx)
+                            )
                         val cookieManager = android.webkit.CookieManager.getInstance()
                         cookieManager.setAcceptCookie(true)
                         cookieManager.setAcceptThirdPartyCookies(this, true)
                         // Let the video start without a tap.
                         settings.mediaPlaybackRequiresUserGesture = false
-                        settings.databaseEnabled = true
                         settings.loadsImagesAutomatically = true
+                        settings.setSupportMultipleWindows(false)
+                        settings.javaScriptCanOpenWindowsAutomatically = false
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
                         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         if (android.os.Build.VERSION.SDK_INT >= 26) settings.safeBrowsingEnabled = false
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                controller.logEvent("started:${url?.let { android.net.Uri.parse(it).host + android.net.Uri.parse(it).path }}")
+                            }
+                            override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                                controller.logEvent("history:${url?.let { android.net.Uri.parse(it).host + android.net.Uri.parse(it).path }} reload=$isReload")
+                            }
                             override fun onPageFinished(view: WebView, url: String?) {
                                 android.webkit.CookieManager.getInstance().flush()
-                                // 0.2.37: the page loop unmutes the video, mutes
-                                // during ads and clicks the skip button when it
-                                // appears. (0.2.36 only unmuted, and only for 10 s.)
+                                controller.logEvent("finished:${url?.let { android.net.Uri.parse(it).host + android.net.Uri.parse(it).path }}")
+                                // Page loop: unmutes, mutes during ads, skips.
                                 controller.startAdHandling()
                             }
-
-                            override fun shouldInterceptRequest(
-                                view: WebView,
-                                request: WebResourceRequest
-                            ): WebResourceResponse? {
-                                controller.capture(request.url.toString())
-                                return if (isAdRequestUrl(request.url.toString())) {
-                                    WebResourceResponse(
-                                        "text/plain", "UTF-8",
-                                        ByteArrayInputStream(ByteArray(0))
-                                    )
-                                } else {
-                                    null
-                                }
+                            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                                if (request.isForMainFrame) controller.logEvent(
+                                    "error:${error.errorCode} ${request.url.host}${request.url.path}")
                             }
-                        }
-                        webViewClient = object : WebViewClient() {
+                            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                                if (request.isForMainFrame) controller.logEvent(
+                                    "http_error:${response.statusCode} ${request.url.host}${request.url.path}")
+                            }
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 val scheme = request.url.scheme?.lowercase()
-                                return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "data"
-                            }
-                            override fun onPageFinished(view: WebView, url: String?) {
-                                android.webkit.CookieManager.getInstance().flush()
-                                controller.startAdHandling()
+                                if (scheme == "http" || scheme == "https" ||
+                                    scheme == "about" || scheme == "data") return false
+                                // Swallow fb:// / intent:// bounces; rebuild an
+                                // https page when the deep link carries one.
+                                val rebuilt = com.sojibhuiya.jarves.intelligence.LinkAudio
+                                    .rebuildHttpsUrl(request.url.toString())
+                                controller.logEvent("swallowed_scheme:$scheme rebuilt=${rebuilt.isNotBlank()}")
+                                if (rebuilt.isNotBlank()) view.loadUrl(rebuilt)
+                                return true
                             }
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                controller.capture(request.url.toString())
+                                controller.capture(request.url.toString(), request.requestHeaders ?: emptyMap())
                                 return if (isAdRequestUrl(request.url.toString()))
                                     WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0))) else null
                             }

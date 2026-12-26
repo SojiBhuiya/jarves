@@ -37,10 +37,11 @@ object LinkReader {
             // tags to preview crawlers even when the page needs login.
             conn.setRequestProperty("User-Agent", userAgent)
             conn.setRequestProperty("Accept-Language", "bn,en;q=0.8")
-            // Session cookies from the in-app browser login (values never logged).
-            if (userAgent != CRAWLER_UA) runCatching {
-                android.webkit.CookieManager.getInstance().getCookie(current)
-            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { conn.setRequestProperty("Cookie", it) }
+            // 0.0.116 (Arena advice): never send session cookies from a
+            // plain HTTP fetch outside the WebView — Facebook serves those
+            // tiny block pages and it can endanger the login session.
+            // HTTP here is crawler caption/metadata only; anything needing
+            // the logged-in session happens inside the visible WebView.
             val status = runCatching { conn.responseCode }.getOrDefault(-1)
             if (status in 300..399) {
                 val location = conn.getHeaderField("Location")
@@ -123,31 +124,10 @@ object LinkReader {
         var heard = ""
         var audioNote = ""
         if (captions.isBlank() && apiKey.isNotBlank()) {
-            // Crawler UA gets og: caption only; mobile/desktop pages carry
-            // playable_url JSON. Try each route and say which failed.
+            // Crawler page only (caption/metadata). Media hunting happens
+            // in the visible WebView session — no cookie-bearing HTTP
+            // fetches of mobile/desktop/m.facebook variants any more.
             val attempts = mutableListOf<Pair<String, String>>("crawler" to fetched.html)
-            if (LinkAudio.mediaUrl(fetched.html).isBlank()) {
-                for ((label, ua) in listOf("mobile" to MOBILE_UA, "desktop" to DESKTOP_UA)) {
-                    val page = runCatching { fetch(fetched.finalUrl, ua) }.getOrNull()
-                    if (page != null && page.html.isNotBlank()) attempts += label to page.html
-                    if (attempts.any { LinkAudio.mediaUrl(it.second).isNotBlank() }) break
-                }
-            }
-            if (attempts.none { LinkAudio.mediaUrl(it.second).isNotBlank() }) {
-                for (variant in facebookVariants(fetched.finalUrl)) {
-                    val page = runCatching { fetch(variant, MOBILE_UA) }.getOrNull()
-                    if (page != null && page.html.isNotBlank()) attempts += "m.facebook" to page.html
-                    if (attempts.any { LinkAudio.mediaUrl(it.second).isNotBlank() }) break
-                }
-            }
-            if (attempts.none { LinkAudio.mediaUrl(it.second).isNotBlank() }) {
-                for (variant in LinkAudio.facebookCanonicalVariants(fetched.finalUrl)) {
-                    val page = runCatching { fetch(variant, MOBILE_UA) }.getOrNull()
-                    if (page != null && page.html.isNotBlank())
-                        attempts += "canonical:${LinkAudio.hostPath(variant)}" to page.html
-                    if (attempts.any { LinkAudio.mediaUrl(it.second).isNotBlank() }) break
-                }
-            }
             val result = LinkAudio.hearFromPages(apiKey, attempts, fetched.finalUrl)
             heard = result.first
             audioNote = result.second

@@ -1,6 +1,7 @@
 package com.sojibhuiya.jarves.intelligence
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,5 +51,45 @@ class LinkAudioFacebookTest {
     @Test fun dashManifestBaseUrl() {
         val html = "{\"dash_manifest\":\"<MPD><BaseURL>https://video.fbcdn.net/a.mp4?x=1&amp;y=2</BaseURL></MPD>\"}"
         assertEquals("https://video.fbcdn.net/a.mp4?x=1&y=2", LinkAudio.mediaUrl(html))
+    }
+
+    @Test fun cleanUserAgentStripsWebViewMarkers() {
+        val raw = "Mozilla/5.0 (Linux; Android 13; SM-S918B Build/TP1A; wv) " +
+            "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36"
+        val ua = LinkAudio.cleanUserAgent(raw)
+        assertFalse(ua.contains("; wv"))
+        assertFalse(ua.contains("Version/4.0"))
+        assertTrue(ua.contains("Chrome/120.0"))
+    }
+    @Test fun reelVisibleUrlsMThenWww() {
+        assertEquals(
+            listOf("https://m.facebook.com/reel/123", "https://www.facebook.com/reel/123"),
+            LinkAudio.reelVisibleUrls("https://www.facebook.com/reel/123"))
+        assertEquals(listOf("https://example.com/x"),
+            LinkAudio.reelVisibleUrls("https://example.com/x"))
+    }
+    @Test fun loginCookieFlagsNamesOnly() {
+        assertEquals("c_user=yes xs=yes",
+            LinkAudio.loginCookieFlags("datr=abc; c_user=123; xs=secret"))
+        assertEquals("c_user=no xs=no", LinkAudio.loginCookieFlags("datr=abc"))
+        assertEquals("c_user=no xs=no", LinkAudio.loginCookieFlags(null))
+    }
+    @Test fun cdnMediaCapturePattern() {
+        assertTrue(LinkAudio.isCdnMediaUrl("https://video.xx.fbcdn.net/v/a.mp4?x=1"))
+        assertTrue(LinkAudio.isCdnMediaUrl("https://scontent.xx.fbcdn.net/v/a.mpd"))
+        assertTrue(LinkAudio.isCdnMediaUrl("https://video.fbcdn.net/v/seg.m4s"))
+        assertTrue(LinkAudio.isCdnMediaUrl("https://scontent.cdninstagram.com/v/video_mp4/1"))
+        assertFalse(LinkAudio.isCdnMediaUrl("https://www.facebook.com/reel/123"))
+        assertFalse(LinkAudio.isCdnMediaUrl("https://video.fbcdn.net/pic.jpg"))
+    }
+    @Test fun loginWallAndRebuildHttps() {
+        assertTrue(LinkAudio.isLoginWall("https://m.facebook.com/login/?next=reel"))
+        assertTrue(LinkAudio.isLoginWall("https://www.facebook.com/checkpoint/123"))
+        assertFalse(LinkAudio.isLoginWall("https://m.facebook.com/reel/123"))
+        assertEquals("https://www.facebook.com/watch/123",
+            LinkAudio.rebuildHttpsUrl("fb://watch/123"))
+        assertEquals("https://www.facebook.com/reel/123",
+            LinkAudio.rebuildHttpsUrl("intent://www.facebook.com/reel/123#Intent;scheme=https;end"))
+        assertEquals("", LinkAudio.rebuildHttpsUrl("tel:123"))
     }
 }

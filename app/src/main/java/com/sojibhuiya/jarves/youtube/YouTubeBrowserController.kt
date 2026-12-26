@@ -43,14 +43,25 @@ import android.webkit.WebView
  */
 class YouTubeBrowserController {
     private var webView: WebView? = null
-    // 0.0.115: network capture of CDN media requests (fbcdn/cdninstagram mp4).
+    // 0.0.115/0.0.116: network capture of CDN media requests
+    // (fbcdn/scontent/cdninstagram .mp4/.mpd/.m4s/video_mp4) with the
+    // request header NAMES (values, incl. any cookie, never recorded),
+    // plus a navigation event log for link-audio diagnostics.
     val capturedMedia = java.util.Collections.synchronizedList(mutableListOf<String>())
-    fun clearCaptured() { capturedMedia.clear() }
-    fun capture(url: String) {
-        val u = url.lowercase()
-        if ((u.contains(".fbcdn.net") || u.contains(".cdninstagram.com")) &&
-            (u.contains(".mp4") || u.contains("video"))) {
+    val capturedHeaderNames = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    val navEvents = java.util.Collections.synchronizedList(mutableListOf<String>())
+    fun clearCaptured() {
+        capturedMedia.clear(); capturedHeaderNames.clear(); navEvents.clear()
+    }
+    fun logEvent(event: String) {
+        synchronized(navEvents) { if (navEvents.size < 40) navEvents.add(event.take(160)) }
+    }
+    fun capture(url: String, headers: Map<String, String> = emptyMap()) {
+        if (com.sojibhuiya.jarves.intelligence.LinkAudio.isCdnMediaUrl(url)) {
             synchronized(capturedMedia) { if (!capturedMedia.contains(url)) capturedMedia.add(url) }
+            synchronized(capturedHeaderNames) {
+                headers.keys.forEach { capturedHeaderNames.add(it.lowercase()) }
+            }
         }
     }
 

@@ -33,10 +33,98 @@ object LinkAudio {
         "gemini-2.5-flash"
     )
 
-    /** One UA everywhere (visible browser + hidden fallback) so the logged-in
-     *  Facebook/Instagram session Sojeeb creates applies to link reads too. */
-    const val BROWSER_UA =
-        "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+    /** Fallback if no context yet to read the platform default UA from. */
+    private const val FALLBACK_UA =
+        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+
+    /**
+     * 0.0.116 (Arena advice): ONE consistent UA everywhere — the platform
+     * default WebView UA with the WebView markers ("; wv", "Version/4.0 ")
+     * stripped, so Facebook sees an ordinary mobile Chrome. Set on the
+     * visible WebView before any Facebook load and reused verbatim for
+     * media downloads. Pure; unit-tested.
+     */
+    fun cleanUserAgent(raw: String): String = raw
+        .replace("; wv", "")
+        .replace("Version/4.0 ", "")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .ifBlank { FALLBACK_UA }
+
+    @Volatile private var cachedUa: String = ""
+    fun browserUa(): String {
+        if (cachedUa.isNotBlank()) return cachedUa
+        val ctx = appContext
+        val ua = if (ctx != null) runCatching {
+            cleanUserAgent(android.webkit.WebSettings.getDefaultUserAgent(ctx))
+        }.getOrDefault(FALLBACK_UA) else FALLBACK_UA
+        if (ctx != null) cachedUa = ua
+        return ua
+    }
+
+    /** CDN media request worth capturing in shouldInterceptRequest. Pure; tested. */
+    fun isCdnMediaUrl(url: String): Boolean {
+        val u = url.lowercase()
+        val hostOk = u.contains(".fbcdn.net") || u.contains("scontent") ||
+            u.contains(".cdninstagram.com")
+        if (!hostOk) return false
+        val path = u.substringBefore('?')
+        return path.endsWith(".mp4") || path.endsWith(".mpd") ||
+            path.endsWith(".m4s") || u.contains("video_mp4") || u.contains(".mp4")
+    }
+
+    /** Visible-browser reel routes: m.facebook first, then www. Pure; tested. */
+    fun reelVisibleUrls(pageUrl: String): List<String> {
+        if (!pageUrl.contains("facebook.com")) return listOf(pageUrl)
+        val id = Regex("/(?:reel|videos)/(\\d+)").find(pageUrl)?.groupValues?.getOrNull(1)
+            ?: Regex("[?&]v=(\\d+)").find(pageUrl)?.groupValues?.getOrNull(1)
+            ?: return listOf(pageUrl)
+        return listOf(
+            "https://m.facebook.com/reel/$id",
+            "https://www.facebook.com/reel/$id"
+        ).distinct()
+    }
+
+    /**
+     * Login cookie NAMES present (c_user/xs) — yes/no only, values never
+     * read into diagnostics. Pure parse; unit-tested.
+     */
+    fun loginCookieFlags(cookieHeader: String?): String {
+        val names = cookieHeader.orEmpty().split(';')
+            .map { it.substringBefore('=').trim() }.toSet()
+        return "c_user=${if ("c_user" in names) "yes" else "no"} " +
+            "xs=${if ("xs" in names) "yes" else "no"}"
+    }
+    fun loginCookieFlagsFor(url: String): String = loginCookieFlags(
+        runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+    )
+
+    /** True when a final URL is a login/checkpoint wall. Pure; tested. */
+    fun isLoginWall(url: String): Boolean {
+        val u = url.lowercase()
+        return u.contains("/login") || u.contains("checkpoint") ||
+            u.contains("/recover") || u.contains("two_step")
+    }
+
+    /**
+     * Rebuild an https URL from a non-http scheme Facebook tries to bounce
+     * to (fb://, intent://). "" when nothing plausible. Pure; tested.
+     */
+    fun rebuildHttpsUrl(raw: String): String {
+        val u = raw.trim()
+        if (u.startsWith("intent://")) {
+            val rest = u.removePrefix("intent://").substringBefore('#')
+            val scheme = Regex("scheme=([a-z]+)").find(u)?.groupValues?.getOrNull(1) ?: "https"
+            return if (rest.isNotBlank()) "$scheme://$rest" else ""
+        }
+        if (u.startsWith("fb://") || u.startsWith("fbapi://")) {
+            val rest = u.substringAfter("://").trimStart('/')
+            // fb://profile/<id>, fb://watch/<id> style deep links.
+            val path = rest.substringBefore('?')
+            return if (path.isNotBlank()) "https://www.facebook.com/$path" else ""
+        }
+        return ""
+    }
 
     private val MEDIA_KEYS = listOf(
         "playable_url_quality_hd",
@@ -103,15 +191,16 @@ object LinkAudio {
     @Volatile var lastDownloadStatus: Int = -1
     @Volatile var lastDownloadBytes: Int = 0
     /** Bounded media download following redirects; null when unusable. */
-    fun download(url: String): Media? {
+    fun download(url: String, referer: String = ""): Media? {
         var current = url
         repeat(6) {
             val conn = (URL(current).openConnection() as? HttpURLConnection) ?: return null
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10_000
             conn.readTimeout = 30_000
-            conn.setRequestProperty("User-Agent", BROWSER_UA)
-            // Logged-in session cookies, when Sojeeb has signed in in-app.
+            conn.setRequestProperty("User-Agent", browserUa())
+            if (referer.isNotBlank()) conn.setRequestProperty("Referer", referer)
+            // Session cookies for the media host only (values never logged), when Sojeeb has signed in in-app.
             runCatching {
                 android.webkit.CookieManager.getInstance().getCookie(current)
             }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
@@ -226,13 +315,13 @@ object LinkAudio {
     fun hearPage(apiKey: String, html: String): String {
         val url = mediaUrl(html)
         if (url.isBlank()) return ""
-        val media = runCatching { download(url) }.getOrNull() ?: return ""
+        val media = runCatching { download(url, pageUrl) }.getOrNull() ?: return ""
         return transcribe(apiKey, media)
     }
 
     /** Metadata-only diagnostics sink (kind=diagnostics to Noor); never cookie values/transcripts. */
     @Volatile var diagnosticsSink: ((String) -> Unit)? = null
-    data class VisibleResult(val mediaUrl: String, val finalUrl: String, val htmlLength: Int, val videoCount: Int, val diagnostics: String = "", val candidates: List<String> = emptyList())
+    data class VisibleResult(val mediaUrl: String, val finalUrl: String, val htmlLength: Int, val videoCount: Int, val diagnostics: String = "", val candidates: List<String> = emptyList(), val loginWall: Boolean = false)
     /** Visible in-app browser extraction, wired by MainActivity. Blocking; call off main thread. */
     @Volatile var visibleExtractor: ((String) -> VisibleResult?)? = null
     fun cookiePresent(url: String): Boolean = runCatching {
@@ -273,7 +362,7 @@ object LinkAudio {
             val enc = java.net.URLEncoder.encode(pageUrl, "UTF-8")
             val conn = URL("https://www.facebook.com/plugins/video/oembed.json/?url=$enc").openConnection() as HttpURLConnection
             conn.connectTimeout = 10000; conn.readTimeout = 15000
-            conn.setRequestProperty("User-Agent", BROWSER_UA)
+            conn.setRequestProperty("User-Agent", browserUa())
             if (conn.responseCode !in 200..299) return@runCatching ""
             val raw = conn.inputStream.bufferedReader().readText(); conn.disconnect()
             val html = JSONObject(raw).optString("html")
@@ -314,11 +403,11 @@ object LinkAudio {
     fun hearFromPages(apiKey: String, pages: List<Pair<String, String>>, pageUrl: String): Pair<String, String> {
         val tried = mutableListOf<String>()
         val diag = mutableListOf<String>()
-        diag += "canonical=${hostPath(pageUrl)} cookie=${if (cookiePresent(pageUrl)) "yes" else "no"}"
+        diag += "canonical=${hostPath(pageUrl)} cookie=${if (cookiePresent(pageUrl)) "yes" else "no"} login_cookies[${loginCookieFlagsFor("https://www.facebook.com/")}] m_login_cookies[${loginCookieFlagsFor("https://m.facebook.com/")}] ua=${browserUa().take(60)}"
         fun attempt(label: String, url: String): String? {
             if (url.isBlank()) { tried += "$label: no media URL in page"; diag += "$label media=no"; return null }
             diag += "$label media=yes host=${hostPath(url).substringBefore('/')}"
-            val media = runCatching { download(url) }.getOrNull()
+            val media = runCatching { download(url, pageUrl) }.getOrNull()
             diag += "$label download_status=$lastDownloadStatus bytes=$lastDownloadBytes"
             if (media == null) { tried += "$label: media download failed/too large"; return null }
             val heard = transcribe(apiKey, media)
@@ -335,16 +424,18 @@ object LinkAudio {
         }
         // Primary: SAME visible in-app browser/session as login, network
         // capture of fbcdn/cdninstagram mp4 requests + DOM polling.
+        var loginWallSeen = false
         fun tryVisible(label: String, url: String): String? {
             val visible = runCatching { visibleExtractor?.invoke(url) }.getOrNull()
             if (visible == null) { diag += "$label unavailable"; return null }
+            if (visible.loginWall || isLoginWall(visible.finalUrl)) { loginWallSeen = true; diag += "$label login_wall=yes" }
             diag += "$label final=${hostPath(visible.finalUrl)} html_len=${visible.htmlLength} videos=${visible.videoCount} ${visible.diagnostics}".trim()
             val cands = (listOf(visible.mediaUrl) + visible.candidates)
                 .map { stripByteRange(it) }.filter { it.startsWith("http") }.distinct()
             diag += "$label candidates=${cands.size}"
             var fallback: Media? = null
             for (cand in cands.take(6)) {
-                val media = runCatching { download(cand) }.getOrNull() ?: continue
+                val media = runCatching { download(cand, pageUrl) }.getOrNull() ?: continue
                 val audio = hasAudioTrack(media)
                 diag += "$label cand host=${hostPath(cand).substringBefore('/')} bytes=${media.bytes.size} audio=$audio"
                 if (audio) {
@@ -355,9 +446,21 @@ object LinkAudio {
             fallback?.let { val heard = transcribe(apiKey, it); if (heard.isNotBlank()) return heard }
             tried += "$label: no usable media candidate"; return null
         }
-        tryVisible("visible", pageUrl)?.let {
-            diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
-            return it to "heard via visible in-app browser."
+        // m.facebook.com/reel/<id> first, then www — inside the visible
+        // WebView session only (no cookie-bearing HTTP fetches).
+        for ((i, route) in reelVisibleUrls(pageUrl).withIndex()) {
+            tryVisible("visible$i:${hostPath(route)}", route)?.let {
+                diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
+                return it to "heard via visible in-app browser."
+            }
+            if (loginWallSeen) {
+                diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
+                return "" to "Facebook is showing a login/checkpoint page in Jarves' " +
+                    "browser, so the reel could not be heard. The browser has been " +
+                    "left open on that page: tell the user in Bengali to log in " +
+                    "there (Jarves-এর browser-এ Facebook login করো), then ask again. " +
+                    "Do not invent speech or song."
+            }
         }
         val embeds = (listOf(oEmbedIframeUrl(pageUrl)) + embedUrls(pageUrl)).filter { it.isNotBlank() }.distinct()
         for ((i, embed) in embeds.withIndex()) {
@@ -393,7 +496,7 @@ object LinkAudio {
                 web.settings.javaScriptEnabled = true
                 web.settings.domStorageEnabled = true
                 web.settings.mediaPlaybackRequiresUserGesture = false
-                web.settings.userAgentString = BROWSER_UA
+                web.settings.userAgentString = browserUa()
                 var finished = false
                 fun finish(url: String) {
                     if (finished) return
