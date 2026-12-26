@@ -155,17 +155,16 @@ fun YouTubeBrowserPlayer(
                 factory = { ctx ->
                     val container = FrameLayout(ctx)
                     val wv = WebView(ctx).apply {
-                        // 0.0.116 (Arena advice): hardware-accelerated visible
-                        // WebView; ONE cleaned default UA set before any load;
-                        // no JS interface is ever added to this WebView.
+                        // 0.0.117: hardware-accelerated visible WebView. A
+                        // cleaned Android UA is fine for YouTube/general pages,
+                        // but Facebook needs its web-browser identity to avoid
+                        // bouncing reel playback to the native fb:// scheme.
+                        // No JS interface is ever added to this WebView.
                         setLayerType(View.LAYER_TYPE_HARDWARE, null)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
-                        settings.userAgentString =
-                            com.sojibhuiya.jarves.intelligence.LinkAudio.cleanUserAgent(
-                                android.webkit.WebSettings.getDefaultUserAgent(ctx)
-                            )
+                        runCatching { controller.syncUserAgent(this, url) }
                         val cookieManager = android.webkit.CookieManager.getInstance()
                         cookieManager.setAcceptCookie(true)
                         cookieManager.setAcceptThirdPartyCookies(this, true)
@@ -178,8 +177,43 @@ fun YouTubeBrowserPlayer(
                         settings.allowContentAccess = false
                         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                         if (android.os.Build.VERSION.SDK_INT >= 26) settings.safeBrowsingEnabled = false
+                        // Some Facebook responses still ask for the native app
+                        // despite the browser UA. Recover once to a real HTTPS
+                        // page instead of handing fb:// to WebView (which shows
+                        // ERR_UNKNOWN_URL_SCHEME / "Webpage not available").
+                        // The set also covers onPageStarted + shouldOverride
+                        // reporting the same navigation.
+                        val recoveredDeepLinks = mutableSetOf<String>()
+                        fun syncUserAgent(view: WebView, raw: String): Boolean =
+                            runCatching { controller.syncUserAgent(view, raw) }.getOrDefault(false)
+                        fun handleNonHttpUrl(view: WebView, raw: String): Boolean {
+                            val scheme = android.net.Uri.parse(raw).scheme?.lowercase()
+                            if (scheme == "http" || scheme == "https" ||
+                                scheme == "about" || scheme == "data") return false
+                            val rebuilt = com.sojibhuiya.jarves.intelligence.LinkAudio
+                                .rebuildHttpsUrl(raw)
+                            controller.logEvent("swallowed_scheme:$scheme rebuilt=${rebuilt.isNotBlank()}")
+                            if (rebuilt.isNotBlank() && recoveredDeepLinks.add(rebuilt)) {
+                                syncUserAgent(view, rebuilt)
+                                view.loadUrl(rebuilt)
+                            }
+                            return true
+                        }
                         webViewClient = object : WebViewClient() {
                             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                                if (url != null) {
+                                    if (handleNonHttpUrl(view, url)) return
+                                    // Server redirects can bypass
+                                    // shouldOverrideUrlLoading. If the target
+                                    // needs another UA, reload once with it.
+                                    if ((url.startsWith("http://") || url.startsWith("https://")) &&
+                                        syncUserAgent(view, url)
+                                    ) {
+                                        view.stopLoading()
+                                        view.loadUrl(url)
+                                        return
+                                    }
+                                }
                                 controller.logEvent("started:${url?.let { android.net.Uri.parse(it).host + android.net.Uri.parse(it).path }}")
                             }
                             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -200,16 +234,21 @@ fun YouTubeBrowserPlayer(
                                     "http_error:${response.statusCode} ${request.url.host}${request.url.path}")
                             }
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                val raw = request.url.toString()
                                 val scheme = request.url.scheme?.lowercase()
-                                if (scheme == "http" || scheme == "https" ||
-                                    scheme == "about" || scheme == "data") return false
-                                // Swallow fb:// / intent:// bounces; rebuild an
-                                // https page when the deep link carries one.
-                                val rebuilt = com.sojibhuiya.jarves.intelligence.LinkAudio
-                                    .rebuildHttpsUrl(request.url.toString())
-                                controller.logEvent("swallowed_scheme:$scheme rebuilt=${rebuilt.isNotBlank()}")
-                                if (rebuilt.isNotBlank()) view.loadUrl(rebuilt)
-                                return true
+                                if (request.isForMainFrame &&
+                                    (scheme == "http" || scheme == "https") && syncUserAgent(view, raw)
+                                ) {
+                                    view.loadUrl(raw)
+                                    return true
+                                }
+                                return handleNonHttpUrl(view, raw)
+                            }
+                            // shouldInterceptRequest is not guaranteed to see
+                            // every media request (cache/range paths differ).
+                            // Keep a second capture point for the same CDN URLs.
+                            override fun onLoadResource(view: WebView, url: String) {
+                                controller.capture(url)
                             }
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                 controller.capture(request.url.toString(), request.requestHeaders ?: emptyMap())

@@ -108,11 +108,30 @@ class YouTubeBrowserController {
      */
     fun restoreQuality() = runScript(BROWSER_RESTORE_QUALITY_SCRIPT)
 
+    /**
+     * Applies the UA appropriate for [url]. Returns true when it changed, so
+     * the caller can reload once instead of looping on every navigation.
+     * Must be called on the WebView's main thread.
+     */
+    internal fun syncUserAgent(view: WebView, url: String): Boolean {
+        val defaultUa = com.sojibhuiya.jarves.intelligence.LinkAudio.cleanUserAgent(
+            android.webkit.WebSettings.getDefaultUserAgent(view.context)
+        )
+        val wanted = com.sojibhuiya.jarves.intelligence.LinkAudio.userAgentForUrl(url, defaultUa)
+        if (view.settings.userAgentString == wanted) return false
+        view.settings.userAgentString = wanted
+        return true
+    }
+
     /** Opens a web page in the browser, if it is attached. */
     fun loadUrl(url: String) {
         val view = webView ?: return
         view.post {
             if (webView !== view) return@post
+            // loadUrl is also used to navigate an already-open page. Set the
+            // Facebook-browser UA on that path too, not only at creation.
+            runCatching { syncUserAgent(view, url) }
+            // Never let a UA failure prevent the navigation itself.
             runCatching { view.loadUrl(url) }
         }
     }

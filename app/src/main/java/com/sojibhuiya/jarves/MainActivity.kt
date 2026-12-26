@@ -669,6 +669,33 @@ private fun AgiApp() {
         scope.launch { openBrowserPage(pageUrl) }
         val deadline = System.currentTimeMillis() + 60_000
         var lastDiag = ""
+        // A page can be playing while evaluateJavascript is unavailable (or
+        // the navigation has just changed). Keep network-captured media even
+        // when there is no JSON result; otherwise a valid fbcdn request is
+        // thrown away and the extractor reports videos=0/captured=0.
+        fun snapshotWithCapturedMedia(): com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult? {
+            val current = result.get()
+            val captured = synchronized(youTubeBrowserController.capturedMedia) {
+                youTubeBrowserController.capturedMedia.toList()
+            }
+            if (current == null && captured.isEmpty()) return null
+            val candidates = (current?.candidates.orEmpty() + captured)
+                .filter { it.startsWith("http") }.distinct()
+            if (current != null && candidates == current.candidates) return current
+            val finalUrl = current?.finalUrl ?: pageUrl
+            val merged = com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
+                mediaUrl = current?.mediaUrl?.takeIf { it.isNotBlank() }
+                    ?: candidates.firstOrNull().orEmpty(),
+                finalUrl = finalUrl,
+                htmlLength = current?.htmlLength ?: 0,
+                videoCount = current?.videoCount ?: 0,
+                diagnostics = current?.diagnostics ?: lastDiag,
+                candidates = candidates,
+                loginWall = current?.loginWall ?: false
+            )
+            result.set(merged)
+            return merged
+        }
         while (System.currentTimeMillis() < deadline) {
             Thread.sleep(2500)
             val done = java.util.concurrent.CountDownLatch(1)
@@ -722,14 +749,15 @@ html:document.documentElement?document.documentElement.outerHTML.length:0});})()
                 done.countDown()
             }
             done.await(6, java.util.concurrent.TimeUnit.SECONDS)
-            val r = result.get()
+            val r = snapshotWithCapturedMedia()
             if (r != null && r.loginWall) break
             if (r != null && r.candidates.isNotEmpty() &&
                 System.currentTimeMillis() > deadline - 45_000) break
         }
         // Login/checkpoint wall: leave the browser open so Sojeeb can log in.
-        if (result.get()?.loginWall != true) scope.launch { closeYouTubePlayer() }
-        result.get() ?: com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
+        val finalResult = snapshotWithCapturedMedia()
+        if (finalResult?.loginWall != true) scope.launch { closeYouTubePlayer() }
+        finalResult ?: com.sojibhuiya.jarves.intelligence.LinkAudio.VisibleResult(
             "", pageUrl, 0, 0, "no_js_result $lastDiag", emptyList())
     }
 
