@@ -38,11 +38,32 @@ object LinkAudio {
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 
     /**
-     * 0.0.116 (Arena advice): ONE consistent UA everywhere — the platform
-     * default WebView UA with the WebView markers ("; wv", "Version/4.0 ")
-     * stripped, so Facebook sees an ordinary mobile Chrome. Set on the
-     * visible WebView before any Facebook load and reused verbatim for
-     * media downloads. Pure; unit-tested.
+     * Facebook treats the Android WebView UA as a request to open its native
+     * app. In particular, a reel can then bounce to fb://fullscreen_video/
+     * instead of rendering its HTML5 player. Use desktop Chrome for the
+     * Facebook family only; YouTube, Instagram and general pages keep their
+     * existing UA.
+     */
+    private const val FACEBOOK_WEB_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+    private fun isFacebookFamilyUrl(url: String): Boolean {
+        val host = runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull()
+            ?: return false
+        return listOf("facebook.com", "fb.watch", "fb.com", "fbcdn.net")
+            .any { host == it || host.endsWith(".$it") }
+    }
+
+    /** Pure UA choice for a visible WebView or its media request. */
+    fun userAgentForUrl(url: String, defaultUa: String): String =
+        if (isFacebookFamilyUrl(url)) FACEBOOK_WEB_UA else defaultUa
+
+    /**
+     * 0.0.116/0.0.117: clean the platform default WebView UA by stripping
+     * the WebView markers ("; wv", "Version/4.0 "). This is the default for
+     * ordinary pages; Facebook pages use [userAgentForUrl] instead, because
+     * an Android WebView identity can make Facebook open its native app.
+     * Pure; unit-tested.
      */
     fun cleanUserAgent(raw: String): String = raw
         .replace("; wv", "")
@@ -112,6 +133,16 @@ object LinkAudio {
      */
     fun rebuildHttpsUrl(raw: String): String {
         val u = raw.trim()
+        // Facebook's native-app bounce for a reel/video is not an HTTPS
+        // path. Turn it back into the canonical watch URL; loading
+        // /fullscreen_video/<id> over HTTPS just produces another error.
+        if (u.startsWith("fb://fullscreen_video/", ignoreCase = true) ||
+            u.startsWith("fbapi://fullscreen_video/", ignoreCase = true)
+        ) {
+            val id = Regex("^(?:fb|fbapi)://fullscreen_video/(\\d+)(?:[/?#]|$)", RegexOption.IGNORE_CASE)
+                .find(u)?.groupValues?.getOrNull(1)
+            return id?.let { "https://www.facebook.com/watch/?v=$it" }.orEmpty()
+        }
         if (u.startsWith("intent://")) {
             val rest = u.removePrefix("intent://").substringBefore('#')
             val scheme = Regex("scheme=([a-z]+)").find(u)?.groupValues?.getOrNull(1) ?: "https"
@@ -198,7 +229,10 @@ object LinkAudio {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10_000
             conn.readTimeout = 30_000
-            conn.setRequestProperty("User-Agent", browserUa())
+            // Use the same browser identity as the page that supplied this
+            // media URL, so Facebook does not classify the download as an
+            // native-app request either.
+            conn.setRequestProperty("User-Agent", userAgentForUrl(referer.ifBlank { current }, browserUa()))
             if (referer.isNotBlank()) conn.setRequestProperty("Referer", referer)
             // Session cookies for the media host only (values never logged), when Sojeeb has signed in in-app.
             runCatching {
@@ -362,7 +396,7 @@ object LinkAudio {
             val enc = java.net.URLEncoder.encode(pageUrl, "UTF-8")
             val conn = URL("https://www.facebook.com/plugins/video/oembed.json/?url=$enc").openConnection() as HttpURLConnection
             conn.connectTimeout = 10000; conn.readTimeout = 15000
-            conn.setRequestProperty("User-Agent", browserUa())
+            conn.setRequestProperty("User-Agent", userAgentForUrl(pageUrl, browserUa()))
             if (conn.responseCode !in 200..299) return@runCatching ""
             val raw = conn.inputStream.bufferedReader().readText(); conn.disconnect()
             val html = JSONObject(raw).optString("html")
@@ -434,8 +468,13 @@ object LinkAudio {
                 .map { stripByteRange(it) }.filter { it.startsWith("http") }.distinct()
             diag += "$label candidates=${cands.size}"
             var fallback: Media? = null
+            // The deep-link recovery may have moved the player from /reel/
+            // to /watch/. Use that actual HTTPS page as the CDN Referer;
+            // Facebook's media host can reject a stale/original referer.
+            val mediaReferer = visible.finalUrl.takeIf { it.startsWith("http") }
+                ?.ifBlank { pageUrl } ?: pageUrl
             for (cand in cands.take(6)) {
-                val media = runCatching { download(cand, pageUrl) }.getOrNull() ?: continue
+                val media = runCatching { download(cand, mediaReferer) }.getOrNull() ?: continue
                 val audio = hasAudioTrack(media)
                 diag += "$label cand host=${hostPath(cand).substringBefore('/')} bytes=${media.bytes.size} audio=$audio"
                 if (audio) {
@@ -496,7 +535,7 @@ object LinkAudio {
                 web.settings.javaScriptEnabled = true
                 web.settings.domStorageEnabled = true
                 web.settings.mediaPlaybackRequiresUserGesture = false
-                web.settings.userAgentString = browserUa()
+                web.settings.userAgentString = userAgentForUrl(pageUrl, browserUa())
                 var finished = false
                 fun finish(url: String) {
                     if (finished) return

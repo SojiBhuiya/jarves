@@ -92,4 +92,25 @@ class LinkAudioFacebookTest {
             LinkAudio.rebuildHttpsUrl("intent://www.facebook.com/reel/123#Intent;scheme=https;end"))
         assertEquals("", LinkAudio.rebuildHttpsUrl("tel:123"))
     }
+    @Test fun facebookFullscreenDeepLinkBecomesWatchUrl() {
+        assertEquals("https://www.facebook.com/watch/?v=1664635578737523",
+            LinkAudio.rebuildHttpsUrl(
+                "fb://fullscreen_video/1664635578737523?loop=false&wtsid=wt_test"))
+        assertEquals("https://www.facebook.com/watch/?v=123",
+            LinkAudio.rebuildHttpsUrl("fbapi://fullscreen_video/123"))
+        assertEquals("", LinkAudio.rebuildHttpsUrl("fb://fullscreen_video/not-an-id"))
+    }
+    @Test fun socialPagesUseBrowserUaWithoutChangingOtherPages() {
+        val socialUa = LinkAudio.userAgentForUrl(
+            "https://www.facebook.com/reel/1664635578737523", "ordinary-webview-ua")
+        assertTrue(socialUa.contains("Windows NT"))
+        assertFalse(socialUa.contains("Android"))
+        assertFalse(socialUa.contains("Mobile"))
+        assertEquals(socialUa, LinkAudio.userAgentForUrl(
+            "https://video.xx.fbcdn.net/v/reel.mp4", "ordinary-webview-ua"))
+        assertEquals("ordinary-webview-ua",
+            LinkAudio.userAgentForUrl("https://www.youtube.com/watch?v=1", "ordinary-webview-ua"))
+        assertEquals("ordinary-webview-ua", LinkAudio.userAgentForUrl(
+            "https://example.com/?next=facebook.com", "ordinary-webview-ua"))
+    }
 }
