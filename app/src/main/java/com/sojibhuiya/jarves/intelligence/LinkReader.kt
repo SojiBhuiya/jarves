@@ -67,7 +67,7 @@ object LinkReader {
     /** Extract ordinary URLs from a user message, excluding trailing sentence punctuation. */
     fun extractUrls(message: String): List<String> {
         val trailing = ".,!?;:)]}»"
-        return Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+        return Regex("""https?://[^\\s<>"']+""", RegexOption.IGNORE_CASE)
             .findAll(message)
             .map { match -> match.value.trimEnd { it in trailing } }
             .filter { it.isNotBlank() }
@@ -80,12 +80,12 @@ object LinkReader {
     fun readMessageWithAudio(message: String, apiKey: String): String {
         val urls = extractUrls(message)
         if (urls.isEmpty()) return message
-        val evidence = urls.joinToString("\n\n") { url -> readWithAudio(url, apiKey) }
+        val evidence = urls.joinToString("\\n\\n") { url -> readWithAudio(url, apiKey) }
         return buildString {
             append(message)
-            append("\n\n--- LINK CONTENT READ BY JARVES (evidence for this question) ---\n")
+            append("\\n\\n--- LINK CONTENT READ BY JARVES (evidence for this question) ---\\n")
             append(evidence)
-            append("\n--- END LINK CONTENT ---\n")
+            append("\\n--- END LINK CONTENT ---\\n")
             append("Use the extracted caption, transcript, and music/sound clues to answer. ")
             append("Do not claim you cannot open a platform link without using this evidence. ")
             append("If the platform blocks access, state exactly what could and could not be retrieved; never invent speech or song identity.")
