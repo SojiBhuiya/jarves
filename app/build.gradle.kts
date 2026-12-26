@@ -12,8 +12,8 @@ android {
         applicationId = "com.sojibhuiya.jarves"
         minSdk = 26
         targetSdk = 35
-        versionCode = 115
-        versionName = "0.0.111"
+        versionCode = 116
+        versionName = "0.0.112"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -147,3 +147,32 @@ tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
 }
 
 
+
+// 0.0.112: exact launcher icon. Sojeeb chose the generated arc-ring image and
+// wants it exactly, not a vector redraw. The push route is UTF-8 only, so the
+// image travels as base64 text and is decoded here at build time into the
+// generated mipmap resources; the SHA-256 must match the chosen image.
+val decodeJarvesIcon by tasks.registering {
+    val source = layout.projectDirectory.file("src/main/icon/jarves_icon.webp.b64")
+    val outDir = layout.buildDirectory.dir("generated/icon/res/mipmap-xxxhdpi")
+    inputs.file(source)
+    outputs.dir(outDir)
+    doLast {
+        val bytes = java.util.Base64.getMimeDecoder()
+            .decode(source.asFile.readText())
+        val sha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(it) }
+        check(sha == "00fb562a4759e858d7a69201814133a7a1c2e53b7cd68d405d93d131ad3dfd43") {
+            "Jarves icon bytes changed: $sha"
+        }
+        val dir = outDir.get().asFile
+        dir.mkdirs()
+        dir.resolve("ic_launcher.webp").writeBytes(bytes)
+        dir.resolve("ic_launcher_round.webp").writeBytes(bytes)
+        dir.resolve("ic_launcher_foreground.webp").writeBytes(bytes)
+    }
+}
+android.sourceSets.getByName("main") {
+    res.srcDir(layout.buildDirectory.dir("generated/icon/res"))
+}
+tasks.named("preBuild") { dependsOn(decodeJarvesIcon) }

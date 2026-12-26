@@ -13,6 +13,10 @@ class LinkAudioFacebookTest {
         val html = """{"browser_native_sd_url":"https://video.xx.fbcdn.net/sd.mp4"}"""
         assertTrue(LinkAudio.mediaUrl(html).endsWith("sd.mp4"))
     }
+    @Test fun instagramVideoVersions() {
+        val html = """{"video_versions":[{"type":101,"url":"https:\/\/scontent.cdninstagram.com\/v\/abc.mp4?x=1\u0026y=2"}]}"""
+        assertEquals("https://scontent.cdninstagram.com/v/abc.mp4?x=1&y=2", LinkAudio.mediaUrl(html))
+    }
     @Test fun ogOnlyPageHasNoMedia() {
         val html = """<meta property="og:title" content="Sikandar Aur Liza ki World">"""
         assertEquals("", LinkAudio.mediaUrl(html))

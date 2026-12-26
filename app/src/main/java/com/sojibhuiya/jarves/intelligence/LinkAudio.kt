@@ -33,6 +33,11 @@ object LinkAudio {
         "gemini-2.5-flash"
     )
 
+    /** One UA everywhere (visible browser + hidden fallback) so the logged-in
+     *  Facebook/Instagram session Sojeeb creates applies to link reads too. */
+    const val BROWSER_UA =
+        "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+
     private val MEDIA_KEYS = listOf(
         "playable_url_quality_hd",
         "playable_url",
@@ -64,6 +69,11 @@ object LinkAudio {
                 if (found.startsWith("http")) return found
             }
         }
+        // Instagram embeds "video_versions":[{"type":101,"url":"https://..."}].
+        val version = Regex(""""video_versions"\s*:\s*\[.*?"url"\s*:\s*"((?:[^"\\]|\\.)*)"""",
+            RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.getOrNull(1)?.let(::clean).orEmpty()
+        if (version.startsWith("http")) return version
         // JSON fields Facebook/Instagram/JSON-LD embed in the page.
         for (key in MEDIA_KEYS) {
             val found = Regex(""""$key"\s*:\s*"((?:[^"\\]|\\.)*)"""")
@@ -87,10 +97,13 @@ object LinkAudio {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 10_000
             conn.readTimeout = 30_000
-            conn.setRequestProperty(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
-            )
+            conn.setRequestProperty("User-Agent", BROWSER_UA)
+            // Logged-in session cookies, when Sojeeb has signed in in-app.
+            runCatching {
+                android.webkit.CookieManager.getInstance().getCookie(current)
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let {
+                conn.setRequestProperty("Cookie", it)
+            }
             val status = runCatching { conn.responseCode }.getOrDefault(-1)
             if (status in 300..399) {
                 val location = conn.getHeaderField("Location")
@@ -233,37 +246,99 @@ object LinkAudio {
         return "" to "could not retrieve video audio (${tried.joinToString("; ")})."
     }
 
-    /** Load [pageUrl] in a hidden WebView; return first <video> src/currentSrc. */
+    /**
+     * Load [pageUrl] in a hidden WebView sharing the visible browser's
+     * CookieManager + UA, so Sojeeb's in-app Facebook/Instagram login applies.
+     * Polls while the player resolves: scrolls, clicks play, reads <video> src
+     * and the full page HTML (chunked) and parses playable_url /
+     * video_versions from that logged-in HTML. Bounded at ~45 s.
+     */
     fun webViewMediaUrl(pageUrl: String): String {
         val ctx = appContext ?: return ""
         val latch = java.util.concurrent.CountDownLatch(1)
         val result = java.util.concurrent.atomic.AtomicReference("")
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             runCatching {
+                val cookies = android.webkit.CookieManager.getInstance()
+                cookies.setAcceptCookie(true)
                 val web = android.webkit.WebView(ctx)
+                cookies.setAcceptThirdPartyCookies(web, true)
                 web.settings.javaScriptEnabled = true
                 web.settings.domStorageEnabled = true
                 web.settings.mediaPlaybackRequiresUserGesture = false
-                web.settings.userAgentString =
-                    "Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+                web.settings.userAgentString = BROWSER_UA
+                var finished = false
+                fun finish(url: String) {
+                    if (finished) return
+                    finished = true
+                    if (url.startsWith("http")) result.set(url)
+                    runCatching { cookies.flush() }
+                    latch.countDown()
+                    runCatching { web.destroy() }
+                }
+                fun poll(attempt: Int) {
+                    if (finished) return
+                    if (attempt > 5) { finish(""); return }
+                    // Nudge the player: scroll the reel into view and press play.
+                    web.evaluateJavascript(
+                        "(function(){window.scrollTo(0,300);" +
+                            "var v=document.querySelector('video');" +
+                            "if(v){try{v.muted=true;v.play();}catch(e){}}" +
+                            "var b=document.querySelector('[aria-label*=Play],[aria-label*=play]');" +
+                            "if(b){try{b.click();}catch(e){}}" +
+                            "return v?(v.currentSrc||v.src||''):'';})()"
+                    ) { value ->
+                        val clean = value?.trim()?.trim('"')
+                            ?.replace("\\u0026", "&")?.replace("\\/", "/").orEmpty()
+                        if (clean.startsWith("http") && !clean.startsWith("blob:")) {
+                            finish(clean); return@evaluateJavascript
+                        }
+                        // Logged-in page HTML, chunked (evaluateJavascript results
+                        // are unreliable for multi-MB strings in one shot).
+                        web.evaluateJavascript(
+                            "document.documentElement?document.documentElement.outerHTML.length:0"
+                        ) { lenValue ->
+                            val total = lenValue?.trim()?.toIntOrNull() ?: 0
+                            if (total <= 0) {
+                                web.postDelayed({ poll(attempt + 1) }, 2500)
+                                return@evaluateJavascript
+                            }
+                            val cap = minOf(total, 4_000_000)
+                            val html = StringBuilder()
+                            fun chunk(from: Int) {
+                                if (finished) return
+                                if (from >= cap) {
+                                    val found = mediaUrl(html.toString())
+                                    if (found.isNotBlank()) finish(found)
+                                    else web.postDelayed({ poll(attempt + 1) }, 2500)
+                                    return
+                                }
+                                val to = minOf(from + 150_000, cap)
+                                web.evaluateJavascript(
+                                    "document.documentElement.outerHTML.substring($from,$to)"
+                                ) { part ->
+                                    val text = runCatching {
+                                        org.json.JSONArray("[" + (part ?: "\"\"") + "]")
+                                            .optString(0)
+                                    }.getOrDefault("")
+                                    html.append(text)
+                                    chunk(to)
+                                }
+                            }
+                            chunk(0)
+                        }
+                    }
+                }
                 web.webViewClient = object : android.webkit.WebViewClient() {
                     override fun onPageFinished(view: android.webkit.WebView, url: String) {
-                        view.postDelayed({
-                            view.evaluateJavascript(
-                                "(function(){var v=document.querySelector('video');return v?(v.currentSrc||v.src||''):'';})()"
-                            ) { value ->
-                                val clean = value?.trim()?.trim('"')?.replace("\\u0026", "&").orEmpty()
-                                if (clean.startsWith("http")) result.set(clean)
-                                latch.countDown()
-                                view.destroy()
-                            }
-                        }, 3500)
+                        runCatching { cookies.flush() }
+                        view.postDelayed({ poll(0) }, 3000)
                     }
                 }
                 web.loadUrl(pageUrl)
             }.onFailure { latch.countDown() }
         }
-        latch.await(25, java.util.concurrent.TimeUnit.SECONDS)
+        latch.await(50, java.util.concurrent.TimeUnit.SECONDS)
         return result.get()
     }
 }

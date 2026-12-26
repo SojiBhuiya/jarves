@@ -103,6 +103,7 @@ import com.sojibhuiya.jarves.update.UpdateDownload
 import com.sojibhuiya.jarves.update.UpdateInstaller
 import com.sojibhuiya.jarves.update.UpdateManager
 import com.sojibhuiya.jarves.update.UpdateCommand
+import com.sojibhuiya.jarves.browser.SocialLoginCommand
 import com.sojibhuiya.jarves.update.UpdateUiState
 import com.sojibhuiya.jarves.update.resultLine
 import com.sojibhuiya.jarves.intelligence.GroundingAvailability
@@ -791,6 +792,19 @@ private fun AgiApp() {
                 return
             }
         }
+        // 0.0.112: spoken social-login command opens the visible browser login.
+        if (!isAssistant) {
+            val site = SocialLoginCommand.detect(userBuffer.toString() + text)
+            if (site != null) {
+                userBuffer.append(text)
+                scope.launch {
+                    flushTranscript(fromUser = true)
+                    openBrowserPage(site.loginUrl)
+                    status = SocialLoginCommand.prompt(site)
+                }
+                return
+            }
+        }
         // 0.0.109: spoken update command runs in code, not via the model.
         if (!isAssistant && UpdateCommand.isUpdateCommand(userBuffer.toString() + text)) {
             userBuffer.append(text)
@@ -1409,6 +1423,16 @@ private fun AgiApp() {
                     ?.let { conversations = it }
                 return@launch
             }
+            // 0.0.112: typed social-login command opens the visible browser login.
+            val loginSite = SocialLoginCommand.detect(text)
+            if (loginSite != null) {
+                openBrowserPage(loginSite.loginUrl)
+                status = SocialLoginCommand.prompt(loginSite)
+                conversationRepository.appendMessage(
+                    conversationId, SocialLoginCommand.prompt(loginSite), fromUser = false
+                )?.let { conversations = it }
+                return@launch
+            }
             // 0.0.109: typed update command runs in code, not via the model.
             if (UpdateCommand.isUpdateCommand(text)) {
                 val result = runSelfUpdate()
@@ -1621,7 +1645,24 @@ private fun AgiApp() {
                             noorAssistantBuffer.setLength(0)
                             // 0.0.109: Noor's update command runs the updater in
                             // code and reports the result back; no model involved.
-                            if (UpdateCommand.isNoorUpdateCommand(message.kind, message.text)) {
+                            val noorLoginSite = SocialLoginCommand.fromNoor(message.kind, message.text)
+                            if (noorLoginSite != null) {
+                                openBrowserPage(noorLoginSite.loginUrl)
+                                val result = SocialLoginCommand.prompt(noorLoginSite)
+                                status = result
+                                conversationRepository.appendMessage(chatId, result, fromUser = false)
+                                    ?.let { conversations = it }
+                                val replyEvent = org.json.JSONObject()
+                                    .put("kind", "reply")
+                                    .put("message_id", message.id)
+                                    .put("message", result)
+                                noorPendingReports.add(replyEvent)
+                                noor.savePendingReports(noorPendingReports.toList())
+                                if (runCatching { noor.report(token, listOf(replyEvent)) }.isSuccess) {
+                                    noorPendingReports.remove(replyEvent)
+                                    noor.savePendingReports(noorPendingReports.toList())
+                                }
+                            } else if (UpdateCommand.isNoorUpdateCommand(message.kind, message.text)) {
                                 val result = runSelfUpdate()
                                 status = result
                                 conversationRepository.appendMessage(chatId, result, fromUser = false)

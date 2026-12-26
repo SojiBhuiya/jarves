@@ -157,10 +157,19 @@ fun YouTubeBrowserPlayer(
                     val wv = WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
+                        // 0.0.112: persistent login cookies (Facebook/Instagram
+                        // sign-in inside Jarves) shared with LinkAudio's hidden
+                        // WebView via the same CookieManager + UA.
+                        settings.userAgentString =
+                            com.sojibhuiya.jarves.intelligence.LinkAudio.BROWSER_UA
+                        val cookieManager = android.webkit.CookieManager.getInstance()
+                        cookieManager.setAcceptCookie(true)
+                        cookieManager.setAcceptThirdPartyCookies(this, true)
                         // Let the video start without a tap.
                         settings.mediaPlaybackRequiresUserGesture = false
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView, url: String?) {
+                                android.webkit.CookieManager.getInstance().flush()
                                 // 0.2.37: the page loop unmutes the video, mutes
                                 // during ads and clicks the skip button when it
                                 // appears. (0.2.36 only unmuted, and only for 10 s.)
