@@ -74,7 +74,9 @@ fun PluginsScreen(
     enabledSkillIds: Set<String>,
     onToggleSkill: (String, Boolean) -> Unit,
     onConnected: (Set<String>) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    /** Open only the existing Skills section when Settings' Skills row is used. */
+    skillsOnly: Boolean = false
 ) {
     var selectedPlugin by remember { mutableStateOf<PluginManifest?>(null) }
     var selectedSkill by remember { mutableStateOf<SkillDefinition?>(null) }
@@ -87,31 +89,33 @@ fun PluginsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Plugins",
+            text = if (skillsOnly) "Skills" else "Plugins",
             style = MaterialTheme.typography.headlineMedium
         )
         Text(
-            text = "Only enabled plugins can act.",
+            text = if (skillsOnly) "Custom instructions and capabilities." else "Only enabled plugins can act.",
             style = MaterialTheme.typography.bodyMedium
         )
-        NoorLinkCard()
-        for (plugin in plugins) {
-            PluginRow(
-                plugin = plugin,
-                enabled = plugin.id in enabledIds,
-                onToggle = { checked -> onTogglePlugin(plugin.id, checked) },
-                onOpen = { selectedPlugin = plugin }
+        if (!skillsOnly) {
+            NoorLinkCard()
+            for (plugin in plugins) {
+                PluginRow(
+                    plugin = plugin,
+                    enabled = plugin.id in enabledIds,
+                    onToggle = { checked -> onTogglePlugin(plugin.id, checked) },
+                    onOpen = { selectedPlugin = plugin }
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Skills",
+                style = MaterialTheme.typography.headlineMedium
+            )
+            Text(
+                text = "Skills are instructions. No account needed.",
+                style = MaterialTheme.typography.bodyMedium
             )
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Skills",
-            style = MaterialTheme.typography.headlineMedium
-        )
-        Text(
-            text = "Skills are instructions. No account needed.",
-            style = MaterialTheme.typography.bodyMedium
-        )
         for (skill in skills) {
             SkillRow(
                 skill = skill,

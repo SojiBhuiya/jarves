@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +51,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -248,6 +252,30 @@ private fun AgiApp() {
     }
     var lastEndDiagnostics by remember { mutableStateOf("none") }
     var screen by remember { mutableStateOf(JarvesNavigation.HOME) }
+    // Settings-owned child screens return to Settings; Home-owned ones keep
+    // returning Home. The flag is reset whenever Home is entered.
+    var settingsChildReturnToSettings by remember { mutableStateOf(false) }
+    var pluginsSkillsOnly by remember { mutableStateOf(false) }
+
+    fun openSettingsChild(route: String, skillsOnly: Boolean = false) {
+        settingsChildReturnToSettings = true
+        pluginsSkillsOnly = skillsOnly
+        screen = route
+    }
+
+    fun returnFromSettingsChild() {
+        val returnToSettings = settingsChildReturnToSettings
+        settingsChildReturnToSettings = false
+        pluginsSkillsOnly = false
+        screen = if (returnToSettings) JarvesNavigation.SETTINGS else JarvesNavigation.HOME
+    }
+
+    LaunchedEffect(screen) {
+        if (screen == JarvesNavigation.HOME) {
+            settingsChildReturnToSettings = false
+            pluginsSkillsOnly = false
+        }
+    }
 
     // ---- 0.2.47: the new home page — which popup is open, the wake-word
     // state machine (the single source of truth for silent / listening /
@@ -728,9 +756,13 @@ private fun AgiApp() {
             }
             screen == JarvesNavigation.PROJECTS && selectedProjectId != null ->
                 selectedProjectId = null
-            screen == JarvesNavigation.API_PROVIDERS -> screen = JarvesNavigation.SETTINGS
-            screen == JarvesNavigation.PLUGINS -> screen = JarvesNavigation.HOME
-            screen == JarvesNavigation.PROJECTS -> screen = JarvesNavigation.HOME
+            screen == JarvesNavigation.API_PROVIDERS -> {
+                settingsChildReturnToSettings = false
+                pluginsSkillsOnly = false
+                screen = JarvesNavigation.SETTINGS
+            }
+            screen == JarvesNavigation.PLUGINS -> returnFromSettingsChild()
+            screen == JarvesNavigation.PROJECTS -> returnFromSettingsChild()
             else -> screen = JarvesNavigation.HOME
         }
     }
@@ -2005,7 +2037,11 @@ private fun AgiApp() {
                         )
                         screen == JarvesNavigation.API_PROVIDERS -> ApiProvidersScreen(
                             repository = repository,
-                            onBack = { screen = JarvesNavigation.SETTINGS },
+                            onBack = {
+                                settingsChildReturnToSettings = false
+                                pluginsSkillsOnly = false
+                                screen = JarvesNavigation.SETTINGS
+                            },
                             youTubeKeyStore = youTubeKeyStore,
                             onRecordsChanged = { updated ->
                                 providers = updated
@@ -2069,7 +2105,7 @@ private fun AgiApp() {
                             },
                             onBack = {
                                 if (selectedProjectId != null) selectedProjectId = null
-                                else screen = JarvesNavigation.HOME
+                                else returnFromSettingsChild()
                             },
                             createDialogOpen = projectCreateDialogOpen,
                             onCreateDialogChange = { projectCreateDialogOpen = it }
@@ -2094,7 +2130,8 @@ private fun AgiApp() {
                                 }
                             },
                             onConnected = { ids -> connectedPluginIds = connectedPluginIds + ids },
-                            onBack = { screen = JarvesNavigation.HOME }
+                            onBack = { returnFromSettingsChild() },
+                            skillsOnly = pluginsSkillsOnly
                         )
                         screen == JarvesNavigation.MEMORY -> MemoryScreen(
                             conversations = conversations,
@@ -2172,7 +2209,10 @@ private fun AgiApp() {
                             providerCount = providers.size,
                             enabledProviderCount = providers.count { it.enabled },
                             onBack = { screen = JarvesNavigation.HOME },
-                            onOpenApiProviders = { screen = JarvesNavigation.API_PROVIDERS },
+                            onOpenApiProviders = { openSettingsChild(JarvesNavigation.API_PROVIDERS) },
+                            onOpenProjects = { openSettingsChild(JarvesNavigation.PROJECTS) },
+                            onOpenSkills = { openSettingsChild(JarvesNavigation.PLUGINS, skillsOnly = true) },
+                            onOpenPlugins = { openSettingsChild(JarvesNavigation.PLUGINS) },
                             voiceMode = voiceMode,
                             liveVoice = liveVoice,
                             micSensitivity = micSensitivity,
@@ -2285,11 +2325,23 @@ private fun AgiApp() {
                                 } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
                             },
                             onOpenMemory = { screen = JarvesNavigation.MEMORY },
-                            onOpenSkills = { screen = JarvesNavigation.PLUGINS },
+                            onOpenSkills = {
+                                settingsChildReturnToSettings = false
+                                pluginsSkillsOnly = false
+                                screen = JarvesNavigation.PLUGINS
+                            },
                             // 0.2.49: PROJECTS sits directly below SKILLS in
                             // the SYSTEM MODULES box — no separate nav box.
-                            onOpenProjects = { screen = JarvesNavigation.PROJECTS },
-                            onOpenSettings = { screen = JarvesNavigation.SETTINGS },
+                            onOpenProjects = {
+                                settingsChildReturnToSettings = false
+                                pluginsSkillsOnly = false
+                                screen = JarvesNavigation.PROJECTS
+                            },
+                            onOpenSettings = {
+                                settingsChildReturnToSettings = false
+                                pluginsSkillsOnly = false
+                                screen = JarvesNavigation.SETTINGS
+                            },
                             onOpenChat = { homePopup = HomePopup.CHAT },
                             onOpenYourWorld = { homePopup = HomePopup.YOUR_WORLD }
                             )
@@ -2412,6 +2464,139 @@ private fun NameSetup(value: String, onChange: (String) -> Unit, onSave: () -> U
     }
 }
 
+private val SettingsUiBackground = Color(0xFFF6F6F8)
+private val SettingsUiCard = Color(0xFFFFFFFF)
+private val SettingsUiIconBackground = Color(0xFFF1F1F3)
+private val SettingsUiText = Color(0xFF111111)
+private val SettingsUiSubtitle = Color(0xFF6E6E73)
+private val SettingsUiMuted = Color(0xFF8E8E93)
+private val SettingsUiSection = Color(0xFF8A8A8E)
+private val SettingsUiBorder = Color(0xFFE5E5E7)
+private val SettingsUiDivider = Color(0xFFE5E5E7)
+private val SettingsUiChevron = Color(0xFFB0B0B5)
+private val SettingsUiIcon = Color(0xFF1C1C1E)
+
+/** A white grouped list surface used only by the light Settings redesign. */
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(SettingsUiCard)
+            .border(1.dp, SettingsUiBorder, RoundedCornerShape(16.dp))
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SettingsSectionLabel(text: String) {
+    Text(
+        text = text,
+        color = SettingsUiSection,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.4.sp,
+        modifier = Modifier.padding(bottom = 8.dp)
+    )
+}
+
+/** One icon + title + subtitle row from the Settings reference. */
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: String? = null,
+    onTrailingClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    showChevron: Boolean = true,
+    divider: Boolean = false
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Keep the trailing version outside the row's clickable area so
+            // its three-tap developer shortcut never also runs the update.
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = enabled, onClickLabel = title, onClick = onClick),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SettingsUiIconBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = SettingsUiIcon,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = if (enabled) SettingsUiText else SettingsUiMuted,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        color = SettingsUiSubtitle,
+                        fontSize = 14.sp,
+                        lineHeight = 19.sp
+                    )
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = trailing,
+                    color = SettingsUiMuted,
+                    fontSize = 14.sp,
+                    modifier = onTrailingClick?.let { click ->
+                        Modifier.clickable(onClickLabel = "Open developer options", onClick = click)
+                    } ?: Modifier
+                )
+            }
+            if (showChevron) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = JarvesIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = SettingsUiChevron,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable(enabled = enabled, onClickLabel = title, onClick = onClick)
+                )
+            }
+        }
+        if (divider) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 72.dp, end = 16.dp)
+                    .height(1.dp)
+                    .background(SettingsUiDivider)
+            )
+        }
+    }
+}
+
 @Composable
 private fun SettingsScreen(
     assistantName: String,
@@ -2426,6 +2611,9 @@ private fun SettingsScreen(
     enabledProviderCount: Int,
     onBack: () -> Unit,
     onOpenApiProviders: () -> Unit,
+    onOpenProjects: () -> Unit = {},
+    onOpenSkills: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
     onSaveName: (String) -> Unit,
     voiceMode: VoiceSearchMode = VoiceSearchMode.DEFAULT,
     onSelectMode: (VoiceSearchMode) -> Unit = {},
@@ -2450,208 +2638,241 @@ private fun SettingsScreen(
 ) {
     var editingName by remember(assistantName) { mutableStateOf(assistantName.isBlank()) }
     var draftName by remember(assistantName) { mutableStateOf(assistantName) }
-    // Developer tools are intentionally hidden behind three quick taps on the version.
+    // Developer tools remain hidden behind three quick taps on the version.
     var developerPopupOpen by remember { mutableStateOf(false) }
+    var aboutOpen by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableStateOf(0) }
     var lastVersionTapAt by remember { mutableStateOf(0L) }
     var voiceSearchExpanded by remember { mutableStateOf(false) }
     var voiceExpanded by remember { mutableStateOf(false) }
     var diagnosticsExpanded by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val displayVersion = appVersionName.ifBlank { BuildConfig.VERSION_NAME }
+    val onVersionTap: () -> Unit = {
+        val now = android.os.SystemClock.elapsedRealtime()
+        versionTapCount = if (now - lastVersionTapAt > 900L) 1 else versionTapCount + 1
+        lastVersionTapAt = now
+        if (versionTapCount >= 3) {
+            aboutOpen = false
+            developerPopupOpen = true
+            versionTapCount = 0
+            lastVersionTapAt = 0L
+        }
+    }
     val diagnostics = buildString {
-        append("Jarves $appVersionName").append('\n')
+        append("Jarves $displayVersion").append('\n')
         append("mode=").append(voiceMode.label).append(" | mic=").append(micSensitivity.label)
             .append(" | voice=").append(liveVoice.voiceName).append('\n')
         append(lastAutoTrace).append('\n')
-        // 0.2.50: the 3D avatar diagnostics line.
         append(avatarDiagnostics).append('\n')
-        // 0.2.55: the beep-mute status line.
         append(beepMuteDiagnostics).append('\n')
         append("--- Last session ---").append('\n')
         append(lastEndDiagnostics).append('\n')
-        // 0.2.34: the last crash lives outside the session block — a crash
-        // ends the session, so the engine never reports it.
         if (lastCrash != "none") append("Last crash: ").append(lastCrash).append('\n')
         if (status.isNotBlank()) append(status)
+    }
+    val updateSubtitle = when (updateState) {
+        is UpdateUiState.Idle -> "Check for the latest version"
+        is UpdateUiState.Checking -> "Checking for updates…"
+        is UpdateUiState.UpToDate -> "You're on the latest version"
+        is UpdateUiState.Available -> "Update available — tap to download"
+        is UpdateUiState.Downloading -> "Downloading… ${(updateState.progress * 100).toInt()}%"
+        is UpdateUiState.ReadyToInstall -> "Verified — tap to install"
+        is UpdateUiState.Failed -> updateState.resultLine()
+        is UpdateUiState.Message -> updateState.text
+    }
+    val updateAction: () -> Unit = when (updateState) {
+        is UpdateUiState.Available -> onDownloadUpdate
+        is UpdateUiState.ReadyToInstall -> onInstallUpdate
+        else -> onCheckUpdate
+    }
+    val availableRelease = (updateState as? UpdateUiState.Available)?.release
+    val showUpdateDetails = updateState is UpdateUiState.Available ||
+        updateState is UpdateUiState.ReadyToInstall
+
+    BackHandler(enabled = !developerPopupOpen) {
+        if (aboutOpen) aboutOpen = false else onBack()
     }
 
     Column(
         Modifier
             .fillMaxSize()
-            .background(JarvesColors.Background)
+            .background(SettingsUiBackground)
+            .statusBarsPadding()
             .navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = JarvesDimens.ScreenPadding)
+            .padding(horizontal = 20.dp)
     ) {
-        Spacer(Modifier.height(4.dp))
-        JarvesBackRow(onBack = onBack)
+        if (aboutOpen) {
+            SettingsAboutContent(
+                modifier = Modifier.weight(1f),
+                versionName = displayVersion,
+                onBack = { aboutOpen = false },
+                onOpenDeveloper = {
+                    aboutOpen = false
+                    developerPopupOpen = true
+                },
+                onVersionTap = onVersionTap
+            )
+        } else {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Spacer(Modifier.height(24.dp))
+                Text(
+                    text = "Settings",
+                    color = SettingsUiText,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 24.dp)
+                )
 
-        Text(
-            text = "Settings",
-            color = JarvesColors.TextPrimary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 2.dp, bottom = 18.dp)
-        )
-
-        // ---------------- 1. Assistant ------------------------------------------------
-        SectionLabel("Assistant")
-        Spacer(Modifier.height(8.dp))
-        JarvesCard {
-            Column(Modifier.padding(JarvesDimens.CardPadding)) {
-                if (editingName) {
-                    JarvesTextField(
-                        value = draftName,
-                        onValueChange = { draftName = it },
-                        placeholder = "Assistant name"
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (assistantName.isNotBlank()) {
-                            JarvesTextAction(
-                                text = "Cancel",
-                                color = JarvesColors.TextSecondary,
-                                onClick = {
-                                    draftName = assistantName
-                                    editingName = false
-                                }
+                SettingsSectionLabel("WORKSPACE")
+                SettingsCard {
+                    if (editingName) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                text = "Assistant Name",
+                                color = SettingsUiText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Medium
                             )
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = draftName,
+                                onValueChange = { draftName = it },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                placeholder = { Text("Assistant name", color = SettingsUiMuted) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = SettingsUiText,
+                                    unfocusedTextColor = SettingsUiText,
+                                    focusedContainerColor = SettingsUiCard,
+                                    unfocusedContainerColor = SettingsUiCard,
+                                    cursorColor = SettingsUiText,
+                                    focusedBorderColor = SettingsUiText,
+                                    unfocusedBorderColor = SettingsUiBorder,
+                                    focusedPlaceholderColor = SettingsUiMuted,
+                                    unfocusedPlaceholderColor = SettingsUiMuted
+                                )
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                if (assistantName.isNotBlank()) {
+                                    TextButton(onClick = {
+                                        draftName = assistantName
+                                        editingName = false
+                                    }) {
+                                        Text("Cancel", color = SettingsUiSubtitle)
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        onSaveName(draftName.trim())
+                                        editingName = false
+                                    },
+                                    enabled = draftName.trim().isNotEmpty()
+                                ) {
+                                    Text("Save", color = SettingsUiText)
+                                }
+                            }
                         }
-                        JarvesTextAction(
-                            text = "Save",
-                            onClick = {
-                                onSaveName(draftName.trim())
-                                editingName = false
-                            },
-                            enabled = draftName.trim().isNotEmpty()
-                        )
-                    }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = JarvesDimens.TouchTarget),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = assistantName,
-                            color = JarvesColors.TextPrimary,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        JarvesIconTextAction(
-                            icon = JarvesIcons.Pencil,
-                            label = "Edit",
+                    } else {
+                        SettingsRow(
+                            icon = JarvesIcons.User,
+                            title = "Assistant Name",
+                            subtitle = assistantName.ifBlank { "Jarves" },
                             onClick = {
                                 draftName = assistantName
                                 editingName = true
-                            }
+                            },
+                            divider = true
+                        )
+                        SettingsRow(
+                            icon = JarvesIcons.Folder,
+                            title = "Projects",
+                            subtitle = "Organize chats and files by project",
+                            onClick = onOpenProjects,
+                            divider = true
+                        )
+                        SettingsRow(
+                            icon = JarvesIcons.Sparkles,
+                            title = "Skills",
+                            subtitle = "Custom instructions and capabilities",
+                            onClick = onOpenSkills,
+                            divider = true
+                        )
+                        SettingsRow(
+                            icon = JarvesIcons.Puzzle,
+                            title = "Plugins",
+                            subtitle = "Connect tools and third-party integrations",
+                            onClick = onOpenPlugins,
+                            divider = true
+                        )
+                        SettingsRow(
+                            icon = JarvesIcons.KeyRound,
+                            title = "API Keys",
+                            subtitle = "Manage keys for external access",
+                            onClick = onOpenApiProviders
                         )
                     }
                 }
-            }
-        }
 
-        // ---------------- 2. API Providers --------------------------------------------
-        Spacer(Modifier.height(JarvesDimens.SectionGap))
-        SectionLabel("API Providers")
-        Spacer(Modifier.height(8.dp))
-        JarvesCard {
-            Column(Modifier.padding(JarvesDimens.CardPadding)) {
-                ApiProvidersRow(
-                    providerCount = providerCount,
-                    enabledCount = enabledProviderCount,
-                    loaded = providersLoaded,
-                    onClick = onOpenApiProviders
-                )
-                // The one-line security note, kept short and only here.
-                Text(
-                    text = "Keys are encrypted with Android Keystore (AES-GCM) and never shown in full.",
-                    color = JarvesColors.TextMuted,
-                    fontSize = 10.5.sp,
-                    lineHeight = 14.sp,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-        }
-
-        // ---------------- 4. Update ---------------------------------------------------
-        Spacer(Modifier.height(JarvesDimens.SectionGap))
-        SectionLabel("Update")
-        Spacer(Modifier.height(8.dp))
-        JarvesCard {
-            Column(Modifier.padding(JarvesDimens.CardPadding)) {
-                // One small version label on the right, one button on the left — no duplicate line.
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = JarvesDimens.TouchTarget),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (updateState !is UpdateUiState.Available &&
-                        updateState !is UpdateUiState.ReadyToInstall
-                    ) {
-                        JarvesTextAction(
-                            text = "Check for Updates",
-                            onClick = onCheckUpdate,
-                            enabled = !updateState.isBusy
-                        )
-                    } else if (updateState is UpdateUiState.Available) {
-                        JarvesTextAction(
-                            text = "Download and Install",
-                            onClick = onDownloadUpdate,
-                            enabled = !updateState.isBusy
-                        )
-                    } else {
-                        JarvesTextAction(text = "Install Update", onClick = onInstallUpdate)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        text = "v$appVersionName",
-                        color = JarvesColors.TextMuted,
-                        fontSize = 11.sp,
-                        modifier = Modifier.clickable(onClickLabel = "Open developer options") {
-                            val now = android.os.SystemClock.elapsedRealtime()
-                            versionTapCount = if (now - lastVersionTapAt > 900L) 1 else versionTapCount + 1
-                            lastVersionTapAt = now
-                            if (versionTapCount >= 3) {
-                                developerPopupOpen = true
-                                versionTapCount = 0
-                                lastVersionTapAt = 0L
-                            }
-                        }
+                Spacer(Modifier.height(28.dp))
+                SettingsSectionLabel("APP")
+                SettingsCard {
+                    SettingsRow(
+                        icon = JarvesIcons.Link,
+                        title = "Check for Updates",
+                        subtitle = updateSubtitle,
+                        onClick = updateAction,
+                        trailing = displayVersion,
+                        onTrailingClick = onVersionTap,
+                        enabled = !updateState.isBusy,
+                        divider = true
                     )
-                }
-                if (updateState is UpdateUiState.Available) {
-                    val release = (updateState as UpdateUiState.Available).release
-                    if (release.notes.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
+                    if (availableRelease != null && availableRelease.notes.isNotBlank()) {
                         Text(
-                            text = release.notes.take(600),
-                            color = JarvesColors.TextMuted,
-                            fontSize = 11.sp,
-                            lineHeight = 15.sp
+                            text = availableRelease.notes.take(600),
+                            color = SettingsUiSubtitle,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
-                }
-                val line = updateState.resultLine()
-                if (line.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = line,
-                        color = if (updateState is UpdateUiState.Failed) JarvesColors.Danger
-                        else JarvesColors.TextSecondary,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp
+                    if (showUpdateDetails) {
+                        Text(
+                            text = updateState.resultLine(),
+                            color = SettingsUiSubtitle,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                    SettingsRow(
+                        icon = JarvesIcons.Info,
+                        title = "About",
+                        subtitle = "Version, privacy and terms",
+                        onClick = { aboutOpen = true }
                     )
                 }
+                Spacer(Modifier.height(24.dp))
             }
+            Text(
+                text = "Jarves $displayVersion",
+                color = SettingsUiMuted,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .clickable(onClickLabel = "Open developer options", onClick = onVersionTap)
+            )
+            Spacer(Modifier.height(18.dp))
         }
-
-        BatteryOptimizationOption()
-
-        Spacer(Modifier.height(24.dp))
     }
 
     if (developerPopupOpen) {
@@ -2738,9 +2959,62 @@ private fun SettingsScreen(
     }
 }
 
+/** About is a light panel so the main Settings list can stay exactly like the reference. */
+@Composable
+private fun SettingsAboutContent(
+    versionName: String,
+    onBack: () -> Unit,
+    onOpenDeveloper: () -> Unit,
+    onVersionTap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+    ) {
+        Spacer(Modifier.height(12.dp))
+        TextButton(onClick = onBack) {
+            Text("Back", color = SettingsUiText, fontSize = 14.sp)
+        }
+        Text(
+            text = "About",
+            color = SettingsUiText,
+            fontSize = 34.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
+        )
+        Text(
+            text = "Version, privacy and terms",
+            color = SettingsUiSubtitle,
+            fontSize = 15.sp
+        )
+        Spacer(Modifier.height(24.dp))
+        SettingsCard {
+            SettingsRow(
+                icon = JarvesIcons.Settings,
+                title = "Version",
+                subtitle = "Jarves $versionName",
+                onClick = onVersionTap,
+                showChevron = false,
+                divider = true
+            )
+            TextButton(
+                onClick = onOpenDeveloper,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            ) {
+                Text("Developer Options", color = SettingsUiText, fontSize = 15.sp)
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        BatteryOptimizationOption(light = true, forceShow = true)
+        Spacer(Modifier.height(32.dp))
+    }
+}
+
 /** Never launched automatically. This is for the core, user-started screen-off voice feature. */
 @Composable
-private fun BatteryOptimizationOption() {
+private fun BatteryOptimizationOption(light: Boolean = false, forceShow: Boolean = false) {
     val context = LocalContext.current
     val prefs = remember(context) {
         context.getSharedPreferences("battery_optimization_prompt", Context.MODE_PRIVATE)
@@ -2751,30 +3025,60 @@ private fun BatteryOptimizationOption() {
     val request = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         exempt = SystemChecks.isIgnoringBatteryOptimizations(context) == true
     }
-    if (exempt || asked && !unavailable) return
+    if (!forceShow && (exempt || (asked && !unavailable))) return
+
+    val requestExemption: () -> Unit = {
+        // https://developer.android.com/reference/android/provider/Settings#ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+        runCatching {
+            request.launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.fromParts("package", context.packageName, null)))
+            prefs.edit().putBoolean("asked", true).apply()
+            asked = true
+        }.onFailure { unavailable = true }
+        Unit
+    }
+    val primaryText = if (light) SettingsUiText else JarvesColors.TextPrimary
+    val secondaryText = if (light) SettingsUiSubtitle else JarvesColors.TextSecondary
+    val mutedText = if (light) SettingsUiMuted else JarvesColors.TextMuted
 
     Spacer(Modifier.height(JarvesDimens.SectionGap))
-    SectionLabel("ব্যাটারি অপ্টিমাইজেশন")
+    if (light) {
+        Text(
+            text = "Battery optimization",
+            color = SettingsUiSection,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    } else {
+        SectionLabel("ব্যাটারি অপ্টিমাইজেশন")
+    }
     Spacer(Modifier.height(8.dp))
-    JarvesCard {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(if (light) 16.dp else JarvesDimens.CardRadius))
+            .background(if (light) SettingsUiCard else JarvesColors.Surface)
+            .border(
+                1.dp,
+                if (light) SettingsUiBorder else JarvesColors.Border,
+                RoundedCornerShape(if (light) 16.dp else JarvesDimens.CardRadius)
+            )
+    ) {
         Column(Modifier.padding(JarvesDimens.CardPadding)) {
             Text(
                 "ছাড় দিলে স্ক্রিন বন্ধেও ভয়েস সংযোগ সচল থাকতে পারে, তবে ব্যাটারি বেশি খরচ হতে পারে।",
-                color = JarvesColors.TextSecondary,
+                color = secondaryText,
                 fontSize = 12.sp
             )
             if (unavailable) {
-                Text("ছাড় দিতে ফোনের ব্যাটারি সেটিংস খুলুন।", color = JarvesColors.TextMuted, fontSize = 12.sp)
+                Text("ছাড় দিতে ফোনের ব্যাটারি সেটিংস খুলুন।", color = mutedText, fontSize = 12.sp)
+            } else if (light) {
+                TextButton(onClick = requestExemption, modifier = Modifier.fillMaxWidth()) {
+                    Text("Allow battery optimization", color = primaryText, fontSize = 14.sp)
+                }
             } else {
-                JarvesTextAction(text = "ছাড় চাই (ঐচ্ছিক)", onClick = {
-                    // https://developer.android.com/reference/android/provider/Settings#ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
-                    runCatching {
-                        request.launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                            Uri.fromParts("package", context.packageName, null)))
-                        prefs.edit().putBoolean("asked", true).apply()
-                        asked = true
-                    }.onFailure { unavailable = true }
-                })
+                JarvesTextAction(text = "ছাড় চাই (ঐচ্ছিক)", onClick = requestExemption)
             }
         }
     }

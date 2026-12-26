@@ -326,6 +326,43 @@ object JarvesIcons {
         }
     }
 
+    /** sparkles — skills */
+    val Sparkles: ImageVector = strokeIcon("Jarves.Sparkles") {
+        strokePath {
+            moveTo(12f, 3f); lineTo(13.8f, 8.2f); lineTo(19f, 10f)
+            lineTo(13.8f, 11.8f); lineTo(12f, 17f); lineTo(10.2f, 11.8f)
+            lineTo(5f, 10f); lineTo(10.2f, 8.2f); close()
+            moveTo(19f, 15f); lineTo(19.8f, 17.2f); lineTo(22f, 18f)
+            lineTo(19.8f, 18.8f); lineTo(19f, 21f); lineTo(18.2f, 18.8f)
+            lineTo(16f, 18f); lineTo(18.2f, 17.2f); close()
+        }
+    }
+
+    /** link — updates */
+    val Link: ImageVector = strokeIcon("Jarves.Link") {
+        strokePath {
+            moveTo(10f, 14f); lineTo(14f, 10f)
+            moveTo(8.5f, 15.5f); lineTo(6.5f, 17.5f)
+            arcTo(3f, 3f, 0f, false, false, 2.5f, 12.5f)
+            arcTo(3f, 3f, 0f, false, false, 6.5f, 16.5f)
+            moveTo(15.5f, 8.5f); lineTo(17.5f, 6.5f)
+            arcTo(3f, 3f, 0f, false, false, 21.5f, 11.5f)
+            arcTo(3f, 3f, 0f, false, false, 17.5f, 7.5f)
+        }
+    }
+
+    /** info — about */
+    val Info: ImageVector = strokeIcon("Jarves.Info") {
+        strokePath {
+            moveTo(12f, 21f)
+            arcTo(9f, 9f, 0f, true, true, 12f, 3f)
+            arcTo(9f, 9f, 0f, true, true, 12f, 21f)
+            close()
+            moveTo(12f, 11f); verticalLineTo(17f)
+            moveTo(12f, 8f); lineTo(12f, 8.1f)
+        }
+    }
+
     /** mic */
     val Mic: ImageVector = strokeIcon("Jarves.Mic") {
         strokePath {
