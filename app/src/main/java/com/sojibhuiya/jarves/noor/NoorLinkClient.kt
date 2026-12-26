@@ -23,7 +23,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-data class NoorMessage(val id: String, val text: String)
+data class NoorMessage(val id: String, val text: String, val kind: String? = null)
 
 data class NoorConnectionStatus(
     val online: Boolean = false,
@@ -114,7 +114,7 @@ class NoorLinkClient(private val context: Context) {
                     val item = array.optJSONObject(i) ?: continue
                     val id = item.optString("id")
                     val text = item.optString("text")
-                    if (id.isNotBlank() && text.isNotBlank()) add(NoorMessage(id, text))
+                    if (id.isNotBlank() && text.isNotBlank()) add(NoorMessage(id, text, item.optString("kind").takeIf { it.isNotBlank() }))
                 }
             }
         }.getOrDefault(emptyList())
@@ -122,7 +122,7 @@ class NoorLinkClient(private val context: Context) {
 
     suspend fun savePendingInbox(messages: List<NoorMessage>) = withContext(Dispatchers.IO) {
         val array = JSONArray()
-        messages.forEach { array.put(JSONObject().put("id", it.id).put("text", it.text)) }
+        messages.forEach { array.put(JSONObject().put("id", it.id).put("text", it.text).put("kind", it.kind ?: "")) }
         context.jarvesDataStore.edit { it[PrefKeys.NOOR_PENDING_INBOX_JSON] = array.toString() }
     }
 
@@ -147,7 +147,7 @@ class NoorLinkClient(private val context: Context) {
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
         try {
-            request("/heartbeat", token, JSONObject().put("version", "0.0.108").toString())
+            request("/heartbeat", token, JSONObject().put("version", "0.0.109").toString())
             NoorLinkConnection.onHeartbeatSuccess()
         } catch (error: Exception) {
             NoorLinkConnection.onHeartbeatFailure(error.message ?: "Heartbeat failed.")
@@ -170,7 +170,7 @@ class NoorLinkClient(private val context: Context) {
                     val text = extractMessageText(item) ?: continue
                     val raw = item.toString()
                     val id = extractMessageId(item).ifBlank { stableMessageId(raw) }
-                    add(NoorMessage(id, text))
+                    add(NoorMessage(id, text, extractMessageKind(item)))
                 }
             }
             NoorLinkConnection.onInboxSuccess()
@@ -248,6 +248,16 @@ class NoorLinkClient(private val context: Context) {
                     extractMessageText(value.opt(key))?.let { return it }
                 }
             }
+        }
+        return null
+    }
+
+    private fun extractMessageKind(value: Any?): String? {
+        if (value !is JSONObject) return null
+        val kind = value.optString("kind").trim()
+        if (kind.isNotBlank()) return kind
+        for (key in listOf("data", "payload", "request")) {
+            extractMessageKind(value.optJSONObject(key))?.let { return it }
         }
         return null
     }

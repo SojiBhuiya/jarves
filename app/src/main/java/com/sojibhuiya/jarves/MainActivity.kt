@@ -102,6 +102,7 @@ import com.sojibhuiya.jarves.update.UpdateCheck
 import com.sojibhuiya.jarves.update.UpdateDownload
 import com.sojibhuiya.jarves.update.UpdateInstaller
 import com.sojibhuiya.jarves.update.UpdateManager
+import com.sojibhuiya.jarves.update.UpdateCommand
 import com.sojibhuiya.jarves.update.UpdateUiState
 import com.sojibhuiya.jarves.update.resultLine
 import com.sojibhuiya.jarves.intelligence.GroundingAvailability
@@ -368,6 +369,64 @@ private fun AgiApp() {
         }
     }
     LaunchedEffect(Unit) { UpdateManager.pruneCache(context.applicationContext.cacheDir) }
+    // 0.0.109: self-update trigger. Noor's command or Sojeeb's own voice/text
+    // command runs the whole path — check, download, verify, system Install
+    // prompt — so he only taps Install once (Android's rule). Returns a plain
+    // Bengali result for chat and for the report back to Noor.
+    var selfUpdateRunning by remember { mutableStateOf(false) }
+    // 0.0.109: a newer release was found on open/periodic check and Sojeeb has
+    // been asked. His yes/no (voice or text) is handled in code below.
+    var pendingUpdatePrompt by remember { mutableStateOf<String?>(null) }
+    suspend fun runSelfUpdate(): String {
+        if (selfUpdateRunning || updateState.isBusy) return "Update-এর কাজ চলছে, একটু অপেক্ষা করো।"
+        selfUpdateRunning = true
+        try {
+            status = "নতুন version আছে কিনা দেখছি…"
+            updateState = UpdateUiState.Checking
+            return when (val result = updateManager.check()) {
+                is UpdateCheck.UpToDate -> {
+                    updateState = UpdateUiState.UpToDate(result.current, result.latestName)
+                    "তুমি সবচেয়ে নতুন version-এই আছো (${result.current.name})। Update লাগবে না।"
+                }
+                is UpdateCheck.Failed -> {
+                    updateState = UpdateUiState.Failed(result.failure, result.detail)
+                    "Update দেখতে পারলাম না: " + result.detail.ifBlank { result.failure.message }
+                }
+                is UpdateCheck.Available -> {
+                    val release = result.release
+                    status = "নতুন version ${release.versionName} নামাচ্ছি…"
+                    updateState = UpdateUiState.Downloading(release, 0f)
+                    when (val downloaded = updateManager.downloadAndVerify(release) { progress ->
+                        updateState = UpdateUiState.Downloading(release, progress)
+                    }) {
+                        is UpdateDownload.Failed -> {
+                            updateState = UpdateUiState.Failed(downloaded.failure, downloaded.detail)
+                            "Update নামাতে পারলাম না: " + downloaded.detail.ifBlank { downloaded.failure.message }
+                        }
+                        is UpdateDownload.Ready -> {
+                            updateState = UpdateUiState.ReadyToInstall(release, downloaded.path)
+                            when (val outcome = installer.install(java.io.File(downloaded.path))) {
+                                InstallOutcome.NeedsPermission -> {
+                                    installer.openInstallPermissionSettings()
+                                    updateState = UpdateUiState.Message(
+                                        "Allow app installs, then say \"update করো\" again."
+                                    )
+                                    "নতুন version ${release.versionName} নামানো হয়ে গেছে। Install-এর অনুমতি চালু করে আবার বলো \"update করো\"।"
+                                }
+                                is InstallOutcome.Failed -> {
+                                    updateState = UpdateUiState.Message("Installation failed: ${outcome.message}")
+                                    "নতুন version ${release.versionName} নামানো হয়েছে, কিন্তু Install শুরু করা যায়নি: ${outcome.message}"
+                                }
+                                else -> "নতুন version ${release.versionName} নামানো আর যাচাই হয়ে গেছে। এখন শুধু Install চাপ দাও।"
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            selfUpdateRunning = false
+        }
+    }
     var assistantNameInput by remember(prefs) { mutableStateOf(prefs?.get(PrefKeys.ASSISTANT_NAME).orEmpty()) }
     // 0.2.57: the chat mic's speech language — Bengali by default, picked
     // in the chat popup and stored like the assistant name above.
@@ -703,6 +762,46 @@ private fun AgiApp() {
                 wakeMachine.onSilenceCommand()
                 refreshWakeState()
                 stopLive(CloseInitiator.USER_STOP)
+            }
+            return
+        }
+        // 0.0.109: answer to the update prompt, in code.
+        if (!isAssistant && pendingUpdatePrompt != null) {
+            val spoken = userBuffer.toString() + text
+            if (UpdateCommand.isYes(spoken) || UpdateCommand.isNo(spoken)) {
+                val yes = UpdateCommand.isYes(spoken)
+                val version = pendingUpdatePrompt
+                pendingUpdatePrompt = null
+                userBuffer.append(text)
+                scope.launch {
+                    flushTranscript(fromUser = true)
+                    val result = if (yes) runSelfUpdate() else {
+                        context.getSharedPreferences("jarves_update_prompt", Context.MODE_PRIVATE)
+                            .edit().putString("dismissed_version", version).apply()
+                        "ঠিক আছে, এখন update দিচ্ছি না। পরে চাইলে বলো \"update করো\"।"
+                    }
+                    status = result
+                    val conversationId = activeConversationId
+                    if (conversationId != null) {
+                        conversationRepository.appendMessage(conversationId, result, fromUser = false)
+                            ?.let { conversations = it }
+                    }
+                }
+                return
+            }
+        }
+        // 0.0.109: spoken update command runs in code, not via the model.
+        if (!isAssistant && UpdateCommand.isUpdateCommand(userBuffer.toString() + text)) {
+            userBuffer.append(text)
+            scope.launch {
+                flushTranscript(fromUser = true)
+                val result = runSelfUpdate()
+                status = result
+                val conversationId = activeConversationId
+                if (conversationId != null) {
+                    conversationRepository.appendMessage(conversationId, result, fromUser = false)
+                        ?.let { conversations = it }
+                }
             }
             return
         }
@@ -1292,6 +1391,32 @@ private fun AgiApp() {
             conversationRepository.appendMessage(conversationId, text, fromUser = true)
                 ?.let { conversations = it }
 
+            // 0.0.109: typed answer to the update prompt, in code.
+            if (pendingUpdatePrompt != null &&
+                (UpdateCommand.isYes(text) || UpdateCommand.isNo(text))
+            ) {
+                val yes = UpdateCommand.isYes(text)
+                val version = pendingUpdatePrompt
+                pendingUpdatePrompt = null
+                val result = if (yes) runSelfUpdate() else {
+                    context.getSharedPreferences("jarves_update_prompt", Context.MODE_PRIVATE)
+                        .edit().putString("dismissed_version", version).apply()
+                    "ঠিক আছে, এখন update দিচ্ছি না। পরে চাইলে বলো \"update করো\"।"
+                }
+                status = result
+                conversationRepository.appendMessage(conversationId, result, fromUser = false)
+                    ?.let { conversations = it }
+                return@launch
+            }
+            // 0.0.109: typed update command runs in code, not via the model.
+            if (UpdateCommand.isUpdateCommand(text)) {
+                val result = runSelfUpdate()
+                status = result
+                conversationRepository.appendMessage(conversationId, result, fromUser = false)
+                    ?.let { conversations = it }
+                return@launch
+            }
+
             // Read links before sending the turn to Gemini Live. This keeps the visible
             // user message unchanged while giving the model page/audio evidence to answer from.
             val urls = LinkReader.extractUrls(text)
@@ -1493,6 +1618,24 @@ private fun AgiApp() {
                             // still-connecting session must never leave Noor waiting for a manual Send.
                             activeNoorMessageId = null
                             noorAssistantBuffer.setLength(0)
+                            // 0.0.109: Noor's update command runs the updater in
+                            // code and reports the result back; no model involved.
+                            if (UpdateCommand.isNoorUpdateCommand(message.kind, message.text)) {
+                                val result = runSelfUpdate()
+                                status = result
+                                conversationRepository.appendMessage(chatId, result, fromUser = false)
+                                    ?.let { conversations = it }
+                                val replyEvent = org.json.JSONObject()
+                                    .put("kind", "reply")
+                                    .put("message_id", message.id)
+                                    .put("message", result)
+                                noorPendingReports.add(replyEvent)
+                                noor.savePendingReports(noorPendingReports.toList())
+                                if (runCatching { noor.report(token, listOf(replyEvent)) }.isSuccess) {
+                                    noorPendingReports.remove(replyEvent)
+                                    noor.savePendingReports(noorPendingReports.toList())
+                                }
+                            } else {
                             val live = engine
                             val sentToLive = live != null && connected &&
                                 live.sendUserText(message.text)
@@ -1538,11 +1681,51 @@ private fun AgiApp() {
                                     noor.savePendingReports(noorPendingReports.toList())
                                 }
                             }
+                            }
                         }
                     }
                 }
             }
             delay(5_000)
+        }
+    }
+
+    // 0.0.109: on open, and every 30 minutes while open, quietly check for a
+    // newer release. If one exists and Sojeeb has not already said no to this
+    // exact version, ask him in Bengali — visibly, and by voice when a live
+    // session is running. One prompt per version per open; never nag.
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("jarves_update_prompt", Context.MODE_PRIVATE)
+        var promptedThisOpen: String? = null
+        delay(8_000)
+        while (true) {
+            if (!selfUpdateRunning && !updateState.isBusy && pendingUpdatePrompt == null) {
+                val result = runCatching { updateManager.check() }.getOrNull()
+                if (result is UpdateCheck.Available) {
+                    val version = result.release.versionName
+                    val dismissed = prefs.getString("dismissed_version", null)
+                    if (version != dismissed && version != promptedThisOpen) {
+                        promptedThisOpen = version
+                        pendingUpdatePrompt = version
+                        updateState = UpdateUiState.Available(result.current, result.release)
+                        val ask = "একটি update এসেছে ($version), দিতে চাও কি না? হ্যাঁ বললেই আমি নামিয়ে Install-এর screen এনে দেবো, তুমি শুধু Install চাপবে।"
+                        status = ask
+                        val conversationId = activeConversationId
+                        if (conversationId != null) {
+                            conversationRepository.appendMessage(conversationId, ask, fromUser = false)
+                                ?.let { conversations = it }
+                        }
+                        // Voice prompt when a session is already live.
+                        val live = engine
+                        if (live != null && connected) {
+                            live.sendUserText(
+                                "সজীবকে ঠিক এই কথাটা বাংলায় বলো, আর কিছু যোগ কোরো না: একটি update এসেছে, দিতে চাও কি না?"
+                            )
+                        }
+                    }
+                }
+            }
+            delay(30 * 60 * 1000L)
         }
     }
 
