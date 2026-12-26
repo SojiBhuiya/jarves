@@ -306,69 +306,71 @@ class NoorLinkClient(private val context: Context) {
             ))
             .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
 
-        // List models with this exact saved key. Metadata alone does not guarantee inference access,
-        // so try the preferred listed models in order until generateContent succeeds.
-        val available = listAvailableTextModels(apiKey)
-        val preferred = listOf(
-            "gemini-3.8-flash",
-            "gemini-3.5-flash-lite",
-            "gemini-3.1-flash-lite",
-            "gemini-flash-latest",
-            "gemini-2.5-flash"
-        )
-        val candidates = available.sortedWith(
-            compareBy<String> { model ->
-                preferred.indexOf(model).let { if (it < 0) Int.MAX_VALUE else it }
-            }.thenBy { it }
-        )
+        // Models.list is authoritative for this API key: only use models that explicitly
+        // advertise generateContent. Prefer stable Flash models, then keep every other
+        // compatible model as a last-resort fallback.
+        val candidates = listAvailableTextModels(apiKey)
         if (candidates.isEmpty()) {
             throw NoorLinkException(
-                "This API key returned no supported text models from Gemini Models.list. Check the saved key and its Gemini API access."
+                "This API key returned no models supporting generateContent from Gemini Models.list. Check the saved key and its Gemini API access."
             )
         }
 
         val failures = mutableListOf<String>()
         for (model in candidates) {
             val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-            val request = Request.Builder().url(url)
-                .header("x-goog-api-key", apiKey)
-                .post(payload.toString().toRequestBody(jsonType)).build()
-            try {
-                http.newCall(request).execute().use { response ->
-                    val raw = response.body?.string().orEmpty()
-                    if (response.isSuccessful) {
-                        val root = JSONObject(raw)
-                        val parts = root.optJSONArray("candidates")
-                            ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-                        val answer = buildString {
-                            if (parts != null) for (i in 0 until parts.length()) {
-                                append(parts.optJSONObject(i)?.optString("text").orEmpty())
+            var completed = false
+            // A transient model-side failure gets one retry; then move to the next listed model.
+            for (attempt in 0..1) {
+                val request = Request.Builder().url(url)
+                    .header("x-goog-api-key", apiKey)
+                    .post(payload.toString().toRequestBody(jsonType)).build()
+                try {
+                    http.newCall(request).execute().use { response ->
+                        val raw = response.body?.string().orEmpty()
+                        if (response.isSuccessful) {
+                            val root = JSONObject(raw)
+                            val parts = root.optJSONArray("candidates")
+                                ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                            val answer = buildString {
+                                if (parts != null) for (i in 0 until parts.length()) {
+                                    append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                                }
+                            }.trim()
+                            if (answer.isNotBlank()) return@withContext answer
+                            failures += "$model: empty response"
+                            completed = true
+                        } else {
+                            failures += "$model: HTTP ${response.code}${if (attempt == 1) " (after retry)" else ""}"
+                            // Bad model IDs/unsupported models should fall through immediately.
+                            // Retry transient server/rate-limit failures once, then try another model.
+                            if (response.code in listOf(429, 500, 502, 503, 504) && attempt == 0) {
+                                Thread.sleep(900L)
+                            } else {
+                                completed = true
                             }
-                        }.trim()
-                        if (answer.isNotBlank()) return@withContext answer
-                        failures += "$model: empty response"
-                    } else {
-                        failures += "$model: HTTP ${response.code}"
-                        if (response.code !in listOf(400, 404, 410)) {
-                            throw NoorLinkException(
-                                "Gemini $model returned HTTP ${response.code}. " +
-                                    failures.joinToString("; ")
-                            )
+                            if (response.code in listOf(400, 401, 403)) {
+                                throw NoorLinkException(
+                                    "Gemini rejected the request (HTTP ${response.code}). ${failures.joinToString("; ")}"
+                                )
+                            }
                         }
                     }
+                } catch (error: NoorLinkException) {
+                    throw error
+                } catch (error: Exception) {
+                    failures += "$model: ${error.javaClass.simpleName}${if (attempt == 1) " (after retry)" else ""}"
+                    if (attempt == 0) Thread.sleep(900L) else completed = true
                 }
-            } catch (error: NoorLinkException) {
-                throw error
-            } catch (error: Exception) {
-                failures += "$model: ${error.javaClass.simpleName}"
+                if (completed) break
             }
         }
         throw NoorLinkException(
-            "No available Gemini text model completed a reply. Tried ${candidates.joinToString()} (${failures.joinToString("; ")})."
+            "No Gemini model supporting generateContent completed the reply. Tried ${candidates.joinToString()} (${failures.joinToString("; ")})."
         )
     }
 
-    private fun listAvailableTextModels(apiKey: String): Set<String> {
+    private fun listAvailableTextModels(apiKey: String): List<String> {
         val request = Request.Builder()
             .url("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000")
             .header("x-goog-api-key", apiKey)
@@ -380,7 +382,7 @@ class NoorLinkClient(private val context: Context) {
                 throw NoorLinkException("Gemini Models.list failed (HTTP ${response.code}).")
             }
             val models = JSONObject(raw).optJSONArray("models") ?: JSONArray()
-            return buildSet {
+            val supported = buildList {
                 for (i in 0 until models.length()) {
                     val model = models.optJSONObject(i) ?: continue
                     val id = model.optString("name").removePrefix("models/")
@@ -391,6 +393,21 @@ class NoorLinkClient(private val context: Context) {
                     if (supportsText && id.isNotBlank()) add(id)
                 }
             }
+            // Stable Flash first: avoid preview/experimental entries, prefer the well-established
+            // 2.5 Flash endpoint when the current key still lists it, then other stable Flash IDs.
+            return supported.distinct().sortedWith(
+                compareBy<String> { model ->
+                    when {
+                        !model.contains("flash", ignoreCase = true) -> 2
+                        model.contains("preview", ignoreCase = true) ||
+                            model.contains("experimental", ignoreCase = true) ||
+                            model.contains("exp", ignoreCase = true) -> 1
+                        model == "gemini-2.5-flash" -> 0
+                        model == "gemini-2.5-flash-lite" -> 1
+                        else -> 0
+                    }
+                }.thenBy { it }
+            )
         }
     }
 
