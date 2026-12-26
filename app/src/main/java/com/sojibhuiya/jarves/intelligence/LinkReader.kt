@@ -37,6 +37,10 @@ object LinkReader {
             // tags to preview crawlers even when the page needs login.
             conn.setRequestProperty("User-Agent", userAgent)
             conn.setRequestProperty("Accept-Language", "bn,en;q=0.8")
+            // Session cookies from the in-app browser login (values never logged).
+            if (userAgent != CRAWLER_UA) runCatching {
+                android.webkit.CookieManager.getInstance().getCookie(current)
+            }.getOrNull()?.takeIf { it.isNotBlank() }?.let { conn.setRequestProperty("Cookie", it) }
             val status = runCatching { conn.responseCode }.getOrDefault(-1)
             if (status in 300..399) {
                 val location = conn.getHeaderField("Location")
@@ -133,6 +137,14 @@ object LinkReader {
                 for (variant in facebookVariants(fetched.finalUrl)) {
                     val page = runCatching { fetch(variant, MOBILE_UA) }.getOrNull()
                     if (page != null && page.html.isNotBlank()) attempts += "m.facebook" to page.html
+                    if (attempts.any { LinkAudio.mediaUrl(it.second).isNotBlank() }) break
+                }
+            }
+            if (attempts.none { LinkAudio.mediaUrl(it.second).isNotBlank() }) {
+                for (variant in LinkAudio.facebookCanonicalVariants(fetched.finalUrl)) {
+                    val page = runCatching { fetch(variant, MOBILE_UA) }.getOrNull()
+                    if (page != null && page.html.isNotBlank())
+                        attempts += "canonical:${LinkAudio.hostPath(variant)}" to page.html
                     if (attempts.any { LinkAudio.mediaUrl(it.second).isNotBlank() }) break
                 }
             }

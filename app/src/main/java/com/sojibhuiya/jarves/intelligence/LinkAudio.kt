@@ -89,6 +89,8 @@ object LinkAudio {
 
     data class Media(val bytes: ByteArray, val mimeType: String)
 
+    @Volatile var lastDownloadStatus: Int = -1
+    @Volatile var lastDownloadBytes: Int = 0
     /** Bounded media download following redirects; null when unusable. */
     fun download(url: String): Media? {
         var current = url
@@ -105,6 +107,7 @@ object LinkAudio {
                 conn.setRequestProperty("Cookie", it)
             }
             val status = runCatching { conn.responseCode }.getOrDefault(-1)
+            lastDownloadStatus = status
             if (status in 300..399) {
                 val location = conn.getHeaderField("Location")
                 conn.disconnect()
@@ -137,6 +140,7 @@ object LinkAudio {
                 }
             }.getOrNull()
             conn.disconnect()
+            lastDownloadBytes = bytes?.size ?: 0
             return bytes?.let { Media(it, mime) }
         }
         return null
@@ -215,6 +219,28 @@ object LinkAudio {
         return transcribe(apiKey, media)
     }
 
+    /** Metadata-only diagnostics sink (kind=diagnostics to Noor); never cookie values/transcripts. */
+    @Volatile var diagnosticsSink: ((String) -> Unit)? = null
+    data class VisibleResult(val mediaUrl: String, val finalUrl: String, val htmlLength: Int, val videoCount: Int)
+    /** Visible in-app browser extraction, wired by MainActivity. Blocking; call off main thread. */
+    @Volatile var visibleExtractor: ((String) -> VisibleResult?)? = null
+    fun cookiePresent(url: String): Boolean = runCatching {
+        !android.webkit.CookieManager.getInstance().getCookie(url).isNullOrBlank()
+    }.getOrDefault(false)
+    fun hostPath(url: String): String = runCatching { val u=URL(url); u.host+u.path }.getOrDefault("unknown")
+    /** Canonical FB variants from reel/watch/video ids; pure, tested. */
+    fun facebookCanonicalVariants(finalUrl: String): List<String> {
+        if (!finalUrl.contains("facebook.com")) return emptyList()
+        val id = Regex("/(?:reel|videos)/(\d+)").find(finalUrl)?.groupValues?.getOrNull(1)
+            ?: Regex("[?&]v=(\d+)").find(finalUrl)?.groupValues?.getOrNull(1) ?: return emptyList()
+        return listOf(
+            "https://www.facebook.com/watch/?v=$id",
+            "https://www.facebook.com/reel/$id",
+            "https://m.facebook.com/watch/?v=$id",
+            "https://m.facebook.com/reel/$id"
+        ).filter { it != finalUrl }.distinct()
+    }
+
     /** App context for the WebView fallback; set once from MainActivity. */
     @Volatile var appContext: android.content.Context? = null
 
@@ -225,24 +251,42 @@ object LinkAudio {
      */
     fun hearFromPages(apiKey: String, pages: List<Pair<String, String>>, pageUrl: String): Pair<String, String> {
         val tried = mutableListOf<String>()
-        for ((label, html) in pages) {
-            val url = mediaUrl(html)
-            if (url.isBlank()) { tried += "$label: no media URL in page"; continue }
+        val diag = mutableListOf<String>()
+        diag += "canonical=${hostPath(pageUrl)} cookie=${if (cookiePresent(pageUrl)) "yes" else "no"}"
+        fun attempt(label: String, url: String): String? {
+            if (url.isBlank()) { tried += "$label: no media URL in page"; diag += "$label media=no"; return null }
+            diag += "$label media=yes host=${hostPath(url).substringBefore('/')}"
             val media = runCatching { download(url) }.getOrNull()
-            if (media == null) { tried += "$label: media download failed/too large"; continue }
+            diag += "$label download_status=$lastDownloadStatus bytes=$lastDownloadBytes"
+            if (media == null) { tried += "$label: media download failed/too large"; return null }
             val heard = transcribe(apiKey, media)
-            if (heard.isNotBlank()) return heard to "heard via $label page."
-            tried += "$label: transcription failed"
+            diag += "$label transcription=${if (heard.isNotBlank()) "ok" else "failed"}"
+            if (heard.isNotBlank()) return heard
+            tried += "$label: transcription failed"; return null
         }
-        val webUrl = runCatching { webViewMediaUrl(pageUrl) }.getOrDefault("")
-        if (webUrl.isNotBlank()) {
-            val media = runCatching { download(webUrl) }.getOrNull()
-            if (media != null) {
-                val heard = transcribe(apiKey, media)
-                if (heard.isNotBlank()) return heard to "heard via in-app browser video."
-                tried += "webview: transcription failed"
-            } else tried += "webview: media download failed/too large"
-        } else tried += "webview: no video src found"
+        for ((label, html) in pages) {
+            diag += "$label html_len=${html.length}"
+            attempt(label, mediaUrl(html))?.let {
+                diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
+                return it to "heard via $label page."
+            }
+        }
+        val web = runCatching { webViewMediaUrl(pageUrl) }.getOrDefault("")
+        diag += "hidden_webview final=${hostPath(lastWebViewFinalUrl)} html_len=$lastWebViewHtmlLength videos=$lastWebViewVideoCount"
+        attempt("webview", web)?.let {
+            diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
+            return it to "heard via in-app browser video."
+        }
+        // Visible browser: user sees the reel play while we poll its DOM.
+        val visible = runCatching { visibleExtractor?.invoke(pageUrl) }.getOrNull()
+        if (visible != null) {
+            diag += "visible final=${hostPath(visible.finalUrl)} html_len=${visible.htmlLength} videos=${visible.videoCount}"
+            attempt("visible", visible.mediaUrl)?.let {
+                diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
+                return it to "heard via visible in-app browser video."
+            }
+        } else diag += "visible unavailable"
+        diagnosticsSink?.invoke("link_audio " + diag.joinToString(" | "))
         return "" to "could not retrieve video audio (${tried.joinToString("; ")})."
     }
 
@@ -253,6 +297,9 @@ object LinkAudio {
      * and the full page HTML (chunked) and parses playable_url /
      * video_versions from that logged-in HTML. Bounded at ~45 s.
      */
+    @Volatile var lastWebViewFinalUrl: String = ""
+    @Volatile var lastWebViewHtmlLength: Int = 0
+    @Volatile var lastWebViewVideoCount: Int = 0
     fun webViewMediaUrl(pageUrl: String): String {
         val ctx = appContext ?: return ""
         val latch = java.util.concurrent.CountDownLatch(1)
@@ -299,6 +346,9 @@ object LinkAudio {
                             "document.documentElement?document.documentElement.outerHTML.length:0"
                         ) { lenValue ->
                             val total = lenValue?.trim()?.toIntOrNull() ?: 0
+                            lastWebViewHtmlLength = total
+                            lastWebViewFinalUrl = web.url ?: lastWebViewFinalUrl
+                            web.evaluateJavascript("document.querySelectorAll('video').length") { n -> lastWebViewVideoCount = n?.trim()?.toIntOrNull() ?: 0 }
                             if (total <= 0) {
                                 web.postDelayed({ poll(attempt + 1) }, 2500)
                                 return@evaluateJavascript
@@ -331,6 +381,7 @@ object LinkAudio {
                 }
                 web.webViewClient = object : android.webkit.WebViewClient() {
                     override fun onPageFinished(view: android.webkit.WebView, url: String) {
+                        lastWebViewFinalUrl = url
                         runCatching { cookies.flush() }
                         view.postDelayed({ poll(0) }, 3000)
                     }

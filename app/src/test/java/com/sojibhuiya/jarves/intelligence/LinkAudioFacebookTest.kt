@@ -33,4 +33,10 @@ class LinkAudioFacebookTest {
         assertTrue(out.contains("Audio route:"))
         assertTrue(out.contains("do not invent"))
     }
+    @Test fun facebookCanonicalVariants() {
+        val v = LinkAudio.facebookCanonicalVariants("https://www.facebook.com/reel/123456")
+        assertTrue(v.contains("https://www.facebook.com/watch/?v=123456"))
+        assertTrue(v.contains("https://m.facebook.com/reel/123456"))
+        assertEquals(emptyList<String>(), LinkAudio.facebookCanonicalVariants("https://example.com/reel/1"))
+    }
 }

@@ -127,6 +127,13 @@ class YouTubeBrowserController {
 
     internal fun startAdHandling() = runScript(BROWSER_AD_LOOP_SCRIPT)
 
+    /** Evaluate JS in the visible browser; callback gets JSON-encoded result or null. */
+    fun evaluateScript(script: String, callback: (String?) -> Unit) = evaluate(script, callback)
+    fun currentUrl(callback: (String?) -> Unit) {
+        val view = webView
+        if (view == null) { callback(null); return }
+        view.post { callback(runCatching { view.url }.getOrNull()) }
+    }
     private fun runScript(script: String) {
         val view = webView ?: return
         view.post {
@@ -137,7 +144,7 @@ class YouTubeBrowserController {
     }
 
     private fun evaluate(script: String, callback: (String?) -> Unit) {
-        val view = webView ?: return
+        val view = webView ?: run { callback(null); return }
         view.post {
             if (webView !== view) return@post
             runCatching { view.evaluateJavascript(script) { result -> callback(result) } }
