@@ -171,6 +171,7 @@ fun JarvesHomeScreen(
                 sleepRequested = sleepRequested
             ),
             statusText = if (connected) "" else status,
+            talkLevel = talkLevel,
             onLiveActive = onLiveActiveClick ?: onVoiceClick,
             onSleep = onSleepClick,
             onCoreClick = onCoreClick ?: onVoiceClick

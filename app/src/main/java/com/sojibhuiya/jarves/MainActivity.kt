@@ -839,6 +839,8 @@ private fun AgiApp() {
     fun handleHomeCommand(command: HomeCommand) {
         when (command) {
             HomeCommand.OPEN_CHAT -> {
+                // 0.0.126: kill the model turn so it cannot answer the command aloud.
+                stopLive(CloseInitiator.USER_STOP)
                 screen = JarvesNavigation.HOME
                 homePopup = HomePopup.CHAT
                 // The chat popup owns the microphone while it is visible.
@@ -850,6 +852,7 @@ private fun AgiApp() {
                 screen = JarvesNavigation.HOME
             }
             HomeCommand.OPEN_SETTINGS -> {
+                stopLive(CloseInitiator.USER_STOP)
                 chatMicActive = false
                 homePopup = HomePopup.NONE
                 settingsChildReturnToSettings = false

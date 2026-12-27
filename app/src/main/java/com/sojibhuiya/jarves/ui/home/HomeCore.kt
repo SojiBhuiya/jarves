@@ -46,7 +46,7 @@ object HomeCommandParser {
     // and plain "চ্যাট খোলো" / "সেটিং খোলো" — token match, not exact phrases.
     private fun isOpenChat(text: String): Boolean {
         val subject = text.contains("chat") || text.contains("চ্যাট")
-        val verb = listOf("open", "খোলো", "খুলো", "খুলুন", "kholo", "khulo", "on করো", "চালু")
+        val verb = listOf("open", "opin", "ওপেন", "ওপিন", "খোলো", "খুলো", "খুলুন", "kholo", "khulo", "on করো", "চালু")
             .any { text.contains(it) }
         return subject && verb
     }
@@ -59,7 +59,7 @@ object HomeCommandParser {
     private fun isOpenSettings(text: String): Boolean {
         val subject = text.contains("settings") || text.contains("setting") ||
             text.contains("সেটিংস") || text.contains("সেটিং")
-        val verb = listOf("open", "খোলো", "খুলো", "খুলুন", "kholo", "khulo", "on করো", "চালু", "দেখাও")
+        val verb = listOf("open", "opin", "ওপেন", "ওপিন", "খোলো", "খুলো", "খুলুন", "kholo", "khulo", "on করো", "চালু", "দেখাও")
             .any { text.contains(it) }
         return subject && verb
     }
@@ -78,6 +78,12 @@ object HomeCommandParser {
             if (phrase.all { it.code < 128 }) matchesEnglishCommand(text, phrase) else text == phrase
         }) return true
         if (text == "ঘুমাও" || text.endsWith(" ঘুমাও") || text.startsWith("ঘুমাও ")) return true
+        // 0.0.126: Bengali transcription of bye/sleep + name, and command at the
+        // end of a longer buffered utterance ("... bye jarves").
+        val byeNames = listOf("bye jarves", "bye jarvis", "বাই জার্ভিস", "বাই জারভিস", "বাই জার্ভেস",
+            "বাই জার্ভিস", "goodbye jarves", "goodbye jarvis")
+        if (byeNames.any { text == it || text.endsWith(" $it") }) return true
+        if (listOf("sleep mode", "স্লিপ মোড").any { text.contains(it) }) return true
         // The Bengali hyphen is removed by normalize(), so both spellings arrive as
         // "sleep mode এ যাও". Also accept the common Banglish transliteration.
         return text.contains("sleep mode এ যাও") ||

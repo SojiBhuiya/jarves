@@ -48,6 +48,7 @@ import kotlin.math.sin
 fun JarvesCoreHomeScreen(
     visualState: HomeCoreVisualState,
     statusText: String = "",
+    talkLevel: Float = 0f,
     onLiveActive: () -> Unit,
     onSleep: () -> Unit,
     onCoreClick: () -> Unit,
@@ -125,7 +126,7 @@ fun JarvesCoreHomeScreen(
                         center = Offset(center.x - orbR * 0.25f, center.y - orbR * 0.25f), radius = orbR * 1.25f),
                         radius = orbR, center = center)
                     drawCircle(color = Color.White.copy(alpha = 0.55f), radius = orbR * 0.68f, center = center, style = Stroke(unit * 0.004f))
-                    val amp = if (speaking) orbR * 0.30f else orbR * 0.07f
+                    val amp = if (speaking) orbR * (0.12f + 0.35f * talkLevel.coerceIn(0f, 1f)) else orbR * 0.07f
                     val wave = Path(); val steps = 64
                     for (i in 0..steps) {
                         val x = center.x - orbR * 1.15f + (orbR * 2.3f) * i / steps

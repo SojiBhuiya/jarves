@@ -962,7 +962,7 @@ internal class GeminiLiveVoice(
                                 // 0.2.49: voice latency — the last chunk of user
                                 // speech is the reference the reply delay is
                                 // measured from; a new turn clears the old one.
-                                lastUserSpeechMillis = now()
+                                lastUserSpeechMillis = System.currentTimeMillis() // 0.0.126: UI compares wall clock; scheduler clock is elapsed, so SPEAKING never showed
                                 lastResponseAudioDelayMillis = null
                                 onTranscript(chunk, false)
                                 // The user is now talking about something else while a search is
@@ -2263,7 +2263,7 @@ internal class GeminiLiveVoice(
                     // the 16-bit mono chunk, smoothed so one loud sample
                     // does not spike the figure.
                     lastPlaybackRms = maxOf(playbackRms(pcm), lastPlaybackRms * 0.85f)
-                    lastResponseAudioMillis = now()
+                    lastResponseAudioMillis = System.currentTimeMillis() // 0.0.126: wall clock, see above
                     try {
                         var track = player
                         if (track == null) {

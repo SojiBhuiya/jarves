@@ -180,7 +180,7 @@ open class GitHubUpdateClient(
     }
 
     companion object {
-        const val USER_AGENT = "Jarves-Updater/0.0.125 (Android; +https://github.com/SojiBhuiya/jarves)"
+        const val USER_AGENT = "Jarves-Updater/0.0.126 (Android; +https://github.com/SojiBhuiya/jarves)"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

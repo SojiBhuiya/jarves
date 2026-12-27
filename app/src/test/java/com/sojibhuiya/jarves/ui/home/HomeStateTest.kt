@@ -834,6 +834,13 @@ class HomeStateTest {
         assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("SLEEP, JARVES"))
         assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("Jarves, please sleep"))
         assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("sleep mode e jao"))
+        assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("সেটিং ওপেন করো"))
+        assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("settings opin করো"))
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("চ্যাট ওপেন করো"))
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("chat opin"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("বাই জার্ভিস"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("আচ্ছা ঠিক আছে bye jarves"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("স্লিপ মোডে যাও"))
     }
 
     @Test
