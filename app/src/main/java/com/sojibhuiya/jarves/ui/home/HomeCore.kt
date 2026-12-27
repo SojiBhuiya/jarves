@@ -69,6 +69,9 @@ object HomeCommandParser {
 
     /** Match a command, optionally decorated by a wake name or a polite request prefix/suffix. */
     private fun matchesEnglishCommand(text: String, phrase: String): Boolean {
+        // Check the complete phrase first: "bye Jarves" itself is a command, and its
+        // wake-name suffix must not be removed before that exact match is considered.
+        if (text == phrase) return true
         val prefixes = listOf(
             "please ", "jarves ", "jarvis ", "hey jarves ", "hey jarvis ",
             "can you ", "could you ", "would you "
