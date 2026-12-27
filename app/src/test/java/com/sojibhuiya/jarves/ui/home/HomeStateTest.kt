@@ -804,4 +804,128 @@ class HomeStateTest {
         assertEquals(ChatMicLanguage.BENGALI, ChatMicLanguage.fromTag(null))
         assertEquals(ChatMicLanguage.BENGALI, ChatMicLanguage.fromTag(""))
     }
+
+    // ---- 0.0.123: black Jarvis HOME commands and core visuals -----------------
+
+    @Test
+    fun `HOME chat commands open and hide the existing popup`() {
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("open chat"))
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("OPEN CHAT!"))
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("chat box খোলো"))
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("chat box kholo"))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("hide chat"))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("chat box লুকাও"))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("chat box lukao"))
+    }
+
+    @Test
+    fun `HOME settings command opens Settings in English and Bengali`() {
+        assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("open settings"))
+        assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("settings খোলো"))
+        assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("settings kholo"))
+    }
+
+    @Test
+    fun `all requested sleep phrases are deterministic commands`() {
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("sleep mode-এ যাও"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("sleep"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("ঘুমাও"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("bye Jarves"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("SLEEP, JARVES"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("Jarves, please sleep"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("sleep mode e jao"))
+    }
+
+    @Test
+    fun `ordinary speech and negated HOME commands are not intercepted`() {
+        assertEquals(null, HomeCommandParser.parse("What is the weather today?"))
+        assertEquals(null, HomeCommandParser.parse("don't sleep"))
+        assertEquals(null, HomeCommandParser.parse("ঘুমাও না"))
+        assertEquals(null, HomeCommandParser.parse("do not open chat"))
+        assertEquals(null, HomeCommandParser.parse("how do I open chat?"))
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("Jarves, please open chat"))
+        assertEquals(null, HomeCommandParser.parse("   "))
+    }
+
+    @Test
+    fun `core mapping distinguishes listening speaking and explicit sleep`() {
+        assertEquals(
+            HomeCoreVisualState.LISTENING,
+            homeCoreVisualState(
+                wakeState = WakeWordState.LISTENING,
+                voiceState = AvatarVoiceState.IDLE,
+                connected = false,
+                connecting = false
+            )
+        )
+        assertEquals(
+            HomeCoreVisualState.SPEAKING,
+            homeCoreVisualState(
+                wakeState = WakeWordState.AWAKE,
+                voiceState = AvatarVoiceState.SPEAKING,
+                connected = true,
+                connecting = false
+            )
+        )
+        assertEquals(
+            HomeCoreVisualState.SLEEP_OFF,
+            homeCoreVisualState(
+                wakeState = WakeWordState.AWAKE,
+                voiceState = AvatarVoiceState.SPEAKING,
+                connected = true,
+                connecting = false,
+                sleepRequested = true
+            )
+        )
+    }
+
+    @Test
+    fun `core is off when there is no active listener or live session`() {
+        assertEquals(
+            HomeCoreVisualState.SLEEP_OFF,
+            homeCoreVisualState(
+                wakeState = WakeWordState.SLEEPING,
+                voiceState = AvatarVoiceState.IDLE,
+                connected = false,
+                connecting = false
+            )
+        )
+        assertEquals(
+            HomeCoreVisualState.SLEEP_OFF,
+            homeCoreVisualState(
+                wakeState = WakeWordState.LISTENING,
+                voiceState = AvatarVoiceState.IDLE,
+                connected = false,
+                connecting = false,
+                listeningAvailable = false
+            )
+        )
+    }
+
+    @Test
+    fun `core specs have exact distinct colors pill text and pulse behavior`() {
+        val listening = homeCoreVisualSpec(HomeCoreVisualState.LISTENING)
+        val speaking = homeCoreVisualSpec(HomeCoreVisualState.SPEAKING)
+        val sleep = homeCoreVisualSpec(HomeCoreVisualState.SLEEP_OFF)
+        assertEquals(0xFF35D6FFL, listening.coreColor)
+        assertEquals(0xFF159DFFL, listening.glowColor)
+        assertEquals("LISTENING", listening.pillText)
+        assertEquals(0xFF55BFFFL, listening.pillColor)
+        assertEquals(0xFF55BFFFL, listening.pillTextColor)
+        assertTrue(listening.animatedPulse)
+        assertEquals(0xFF66F2C2L, speaking.coreColor)
+        assertEquals(0xFF00C8A0L, speaking.glowColor)
+        assertEquals("SPEAKING", speaking.pillText)
+        assertEquals(0xFF66F2C2L, speaking.pillColor)
+        assertEquals(0xFF66F2C2L, speaking.pillTextColor)
+        assertTrue(speaking.animatedPulse)
+        assertEquals(0xFF33414DL, sleep.coreColor)
+        assertEquals(0xFF1B252DL, sleep.glowColor)
+        assertEquals("SLEEP", sleep.pillText)
+        assertEquals(0xFF707780L, sleep.pillColor)
+        assertEquals(0xFF707780L, sleep.pillTextColor)
+        assertFalse(sleep.animatedPulse)
+        assertTrue(listening.coreColor != speaking.coreColor)
+        assertTrue(speaking.pillText != sleep.pillText)
+    }
 }

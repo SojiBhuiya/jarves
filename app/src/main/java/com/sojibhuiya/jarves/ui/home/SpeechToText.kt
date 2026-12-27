@@ -50,6 +50,15 @@ data class SpeechError(
  */
 object SpeechToText {
 
+    private var cancelCurrent: (() -> Unit)? = null
+
+    /** Cancels the active one-shot recognizer, if any. Call on the main thread; safe to repeat. */
+    fun cancelAll() {
+        val cancellation = cancelCurrent
+        cancelCurrent = null
+        cancellation?.invoke()
+    }
+
     fun recognizeOnce(
         context: Context,
         languageTag: String = "bn-BD",
@@ -77,9 +86,18 @@ object SpeechToText {
             return
         }
         var finished = false
+        val cancellation: () -> Unit = {
+            if (!finished) {
+                finished = true
+                runCatching { recognizer.cancel() }
+                runCatching { recognizer.destroy() }
+            }
+        }
+        cancelCurrent = cancellation
         fun finish(result: String?, error: SpeechError?) {
             if (finished) return
             finished = true
+            if (cancelCurrent === cancellation) cancelCurrent = null
             runCatching { recognizer.cancel() }
             runCatching { recognizer.destroy() }
             if (result != null) {

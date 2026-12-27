@@ -52,6 +52,10 @@ import android.speech.SpeechRecognizer
  * The restore is also re-armed on every start, so a fast restart can
  * no longer let an older restore fire in the middle of a new start.
  *
+ * 0.0.123: in addition to name detection, [onSpeech] exposes each recognised utterance so
+ * HOME commands work without requiring the name. A command consumed by the caller suppresses
+ * the name-to-live action for that utterance; ordinary name-only speech keeps the old behavior.
+ *
  * 0.2.55 (Claude review + the user's own phone test 0): the beep is on
  * the MEDIA (MUSIC) stream — media volume 0 silenced it completely, and
  * the ring volume only rose by itself inside the app when a session
@@ -65,7 +69,9 @@ import android.speech.SpeechRecognizer
 class WakeWordListener(
     context: Context,
     private val onWakeWord: () -> Unit,
-    private val onUnavailable: (String) -> Unit
+    private val onUnavailable: (String) -> Unit,
+    /** Return true when the caller consumed an utterance as a deterministic command. */
+    private val onSpeech: (String) -> Boolean = { false }
 ) {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -179,7 +185,7 @@ class WakeWordListener(
                 if (!quiet && consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
                     releaseBeepMute()
                     running = false
-                    reportUnavailableOnce("শোনা যাচ্ছে না — avatar-এ ট্যাপ করে কথা বলো")
+                    reportUnavailableOnce("শোনা যাচ্ছে না — core-এ ট্যাপ করে কথা বলো")
                     return
                 }
                 restartDelayed(if (quiet) 0L else RESTART_DELAY_MILLIS)
@@ -286,6 +292,14 @@ class WakeWordListener(
         if (!running) return
         val heard = results
             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+        var commandHandled = false
+        // Commands get priority over the name: "Jarves, sleep" must sleep rather than start a
+        // live session merely because the name is present. Partial results use the same path.
+        for (text in heard) {
+            if (!running) return
+            if (onSpeech(text)) commandHandled = true
+        }
+        if (!running || commandHandled) return
         if (heard.any { WakeWordStateMachine.containsWakeWord(it) }) {
             stop()
             onWakeWord()
