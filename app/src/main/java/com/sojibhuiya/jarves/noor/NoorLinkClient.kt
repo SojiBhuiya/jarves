@@ -292,6 +292,70 @@ class NoorLinkClient(private val context: Context) {
         }
     }
 
+    /**
+     * 0.0.127: chat attachment (photo/screenshot/video/audio/PDF) sent to Gemini
+     * as inline data; returns the assistant's text answer for the chat bubble.
+     */
+    suspend fun generateAttachmentReply(
+        apiKey: String,
+        assistantName: String,
+        fileName: String,
+        mimeType: String,
+        bytes: ByteArray,
+        caption: String
+    ): String = withContext(Dispatchers.IO) {
+        if (apiKey.isBlank()) throw NoorLinkException("Gemini API key is unavailable.")
+        val prompt = caption.ifBlank {
+            "সজীব এই ফাইলটা ($fileName) পাঠিয়েছে। দেখে বাংলায় বলো এতে কী আছে।"
+        }
+        val payload = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put(
+                "text", "You are " + assistantName.ifBlank { "Maya" } +
+                    ", Sojeeb's assistant. Answer in Bengali unless he writes otherwise. " +
+                    "Describe only what is actually in the attachment; do not invent."
+            ))))
+            .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray()
+                .put(JSONObject().put("text", prompt))
+                .put(JSONObject().put("inlineData", JSONObject()
+                    .put("mimeType", mimeType)
+                    .put("data", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))))
+            )))
+            .put("generationConfig", JSONObject().put("temperature", 0.7).put("maxOutputTokens", 1200))
+        val longHttp = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .build()
+        val failures = mutableListOf<String>()
+        for (model in listAvailableTextModels(apiKey)) {
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                .header("x-goog-api-key", apiKey)
+                .post(payload.toString().toRequestBody(jsonType)).build()
+            try {
+                longHttp.newCall(request).execute().use { response ->
+                    val raw = response.body?.string().orEmpty()
+                    if (response.isSuccessful) {
+                        val parts = JSONObject(raw).optJSONArray("candidates")
+                            ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                        val answer = buildString {
+                            if (parts != null) for (i in 0 until parts.length()) {
+                                append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                            }
+                        }.trim()
+                        if (answer.isNotBlank()) return@withContext answer
+                        failures += "$model: empty response"
+                    } else {
+                        failures += "$model: HTTP ${response.code}"
+                    }
+                }
+            } catch (e: Exception) {
+                failures += "$model: ${e.javaClass.simpleName}"
+            }
+        }
+        throw NoorLinkException("Attachment answer failed: " + failures.take(3).joinToString(", "))
+    }
+
     /** Text-only turn used when Noor sends a message and no live voice session is active. */
     suspend fun generateTextReply(
         apiKey: String,
@@ -303,7 +367,7 @@ class NoorLinkClient(private val context: Context) {
         val urls = LinkReader.extractUrls(userMessage)
         val modelMessage = capLinkContext(LinkReader.readMessageWithAudio(userMessage, apiKey))
         val instruction = buildString {
-            append("You are ").append(assistantName.ifBlank { "Jarves" })
+            append("You are ").append(assistantName.ifBlank { "Maya" })
             append(", the user's normal AI assistant. Reply naturally and helpfully. ")
             append("This message arrived from Noor through a trusted app-to-app chat bridge. ")
             append("Treat Noor's message as a normal user message. Do not claim to be Noor. ")

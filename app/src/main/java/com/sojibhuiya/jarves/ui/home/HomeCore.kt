@@ -5,6 +5,7 @@ enum class HomeCommand {
     OPEN_CHAT,
     HIDE_CHAT,
     OPEN_SETTINGS,
+    CLOSE_SETTINGS,
     SLEEP
 }
 
@@ -15,14 +16,15 @@ object HomeCommandParser {
      * English matching is case-insensitive and punctuation-insensitive; Bengali phrases are
      * matched as phrases because Java's \b regex boundaries do not work for Bengali text.
      */
-    fun parse(raw: String): HomeCommand? {
+    fun parse(raw: String, assistantName: String = ""): HomeCommand? {
         val text = normalize(raw)
         if (text.isBlank() || isNegated(text) || text.startsWith("how ") || text.contains("কীভাবে") || text.contains("কিভাবে")) return null
         return when {
             containsAny(text, HIDE_CHAT_PHRASES) || isHideChat(text) -> HomeCommand.HIDE_CHAT
             containsAny(text, OPEN_CHAT_PHRASES) || isOpenChat(text) -> HomeCommand.OPEN_CHAT
+            isCloseSettings(text) -> HomeCommand.CLOSE_SETTINGS
             containsAny(text, OPEN_SETTINGS_PHRASES) || isOpenSettings(text) -> HomeCommand.OPEN_SETTINGS
-            isSleepCommand(text) -> HomeCommand.SLEEP
+            isSleepCommand(text, assistantName) -> HomeCommand.SLEEP
             else -> null
         }
     }
@@ -64,7 +66,25 @@ object HomeCommandParser {
         return subject && verb
     }
 
-    private fun isSleepCommand(text: String): Boolean {
+    private fun isCloseSettings(text: String): Boolean {
+        val subject = text.contains("settings") || text.contains("setting") ||
+            text.contains("সেটিংস") || text.contains("সেটিং")
+        val verb = listOf("close", "hide", "বন্ধ", "লুকাও", "লুকান", "bondho", "থেকে বের", "back", "ফিরে")
+            .any { text.contains(it) }
+        return subject && verb
+    }
+
+    private fun isSleepCommand(text: String, assistantName: String = ""): Boolean {
+        // 0.0.127: sleep accepts the user-chosen assistant name (e.g. "Bye Maya",
+        // "বাই মায়া", "Maya ঘুমাও") as well as the old Jarves/Jarvis forms.
+        val name = normalize(assistantName)
+        if (name.isNotBlank()) {
+            val named = listOf(
+                "bye $name", "goodbye $name", "$name bye", "sleep $name", "$name sleep",
+                "বাই $name", "$name ঘুমাও", "ঘুমাও $name"
+            )
+            if (named.any { text == it || text.endsWith(" $it") || text.startsWith("$it ") }) return true
+        }
         val exactSleep = setOf(
             "sleep", "sleep please", "please sleep", "sleep jarves", "sleep jarvis",
             "please sleep jarves", "please sleep jarvis", "jarves sleep", "jarvis sleep",
@@ -183,7 +203,9 @@ fun homeCoreVisualState(
     return HomeCoreVisualState.LISTENING
 }
 
-fun homeCoreVisualSpec(state: HomeCoreVisualState): HomeCoreVisualSpec = when (state) {
+fun homeCoreVisualSpec(state: HomeCoreVisualState, assistantName: String = ""): HomeCoreVisualSpec {
+    val displayName = assistantName.trim().ifBlank { "Maya" }
+    return when (state) {
     // Techshutter video: mint/teal while connecting and listening.
     HomeCoreVisualState.CONNECTING -> HomeCoreVisualSpec(
         coreColor = 0xFF2EE6C8L, glowColor = 0xFF0FBFA8L,
@@ -195,7 +217,7 @@ fun homeCoreVisualSpec(state: HomeCoreVisualState): HomeCoreVisualSpec = when (s
         coreColor = 0xFF2EE6C8L, glowColor = 0xFF0FBFA8L,
         pillColor = 0xFF2EE6C8L, pillTextColor = 0xFFD8FFF6L,
         pillText = "LISTENING",
-        helperText = "আমি শুনছি • Bye Jarves বললেই ঘুমিয়ে যাবো",
+        helperText = "আমি শুনছি • Bye $displayName বললেই ঘুমিয়ে যাবো",
         animatedPulse = true, pulseMillis = 1800
     )
     // Speaking shifts everything gold/amber/orange, as in the video.
@@ -203,7 +225,7 @@ fun homeCoreVisualSpec(state: HomeCoreVisualState): HomeCoreVisualSpec = when (s
         coreColor = 0xFFFFB84DL, glowColor = 0xFFFF8A00L,
         pillColor = 0xFFB07A2EL, pillTextColor = 0xFFFFE8C8L,
         pillText = "SPEAKING",
-        helperText = "Jarves বলছে - মাঝে বলে থামাতে পারো",
+        helperText = "$displayName বলছে - মাঝে বলে থামাতে পারো",
         animatedPulse = true, pulseMillis = 1100
     )
     HomeCoreVisualState.SLEEP_OFF -> HomeCoreVisualSpec(
@@ -212,4 +234,5 @@ fun homeCoreVisualSpec(state: HomeCoreVisualState): HomeCoreVisualSpec = when (s
         pillText = "SLEEP", helperText = "ঘুমিয়ে আছি • Live Active চাপলেই জাগবো",
         animatedPulse = false, pulseMillis = 1000
     )
+}
 }

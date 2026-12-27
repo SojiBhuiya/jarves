@@ -457,6 +457,8 @@ internal class GeminiLiveVoice(
     fun lastUserSpeechMillis(): Long = lastUserSpeechMillis
     fun lastResponseAudioMillis(): Long = lastResponseAudioMillis
     fun playbackLevel(): Float = lastPlaybackRms
+    /** 0.0.127: true while a search is running or its result is still being announced. */
+    fun isSearchBusy(): Boolean = liveSearchPending() || awaitingFirstAudioForResult
     @Volatile private var currentResultCallId: String = ""
     @Volatile private var lastResultReminder: String = "none"
     /** callId -> the order the question was asked, so two results keep the user's order (task C4). */

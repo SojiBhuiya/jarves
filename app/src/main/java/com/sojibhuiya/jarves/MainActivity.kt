@@ -325,6 +325,9 @@ private fun AgiApp() {
         }
     }
     var talkLevel by remember { mutableStateOf(0f) }
+    // 0.0.127: core busy light while searching (update busy is read from updateState).
+    var searchBusy by remember { mutableStateOf(false) }
+    var attachmentBusy by remember { mutableStateOf(false) }
     var avatarVoice by remember { mutableStateOf(AvatarVoiceState.IDLE) }
 
     // 0.2.49: if the 3D page never reports back, stop waiting after 30 s.
@@ -558,6 +561,7 @@ private fun AgiApp() {
     LaunchedEffect(engine, connected, connecting, wakeState) {
         while (true) {
             val eng = engine
+            searchBusy = eng?.isSearchBusy() == true
             if (eng != null && connected) {
                 val level = eng.playbackLevel()
                 talkLevel = level
@@ -839,11 +843,12 @@ private fun AgiApp() {
     fun handleHomeCommand(command: HomeCommand) {
         when (command) {
             HomeCommand.OPEN_CHAT -> {
-                // 0.0.126: kill the model turn so it cannot answer the command aloud.
-                stopLive(CloseInitiator.USER_STOP)
+                // 0.0.127: do NOT stop the live session. 0.0.126 stopped it here, so
+                // opening chat disconnected and the close command could never be heard
+                // (no wake listener runs on core Home). The command is already
+                // intercepted before the model answers it.
                 screen = JarvesNavigation.HOME
                 homePopup = HomePopup.CHAT
-                // The chat popup owns the microphone while it is visible.
                 wakeListenerRef?.stop()
             }
             HomeCommand.HIDE_CHAT -> {
@@ -852,12 +857,17 @@ private fun AgiApp() {
                 screen = JarvesNavigation.HOME
             }
             HomeCommand.OPEN_SETTINGS -> {
-                stopLive(CloseInitiator.USER_STOP)
+                // 0.0.127: keep live connected in Settings too, so "settings বন্ধ করো"
+                // is heard. Stopping here was why he had to exit by hand to reconnect.
                 chatMicActive = false
                 homePopup = HomePopup.NONE
                 settingsChildReturnToSettings = false
                 screen = JarvesNavigation.SETTINGS
                 wakeListenerRef?.stop()
+            }
+            HomeCommand.CLOSE_SETTINGS -> {
+                settingsChildReturnToSettings = false
+                screen = JarvesNavigation.HOME
             }
             HomeCommand.SLEEP -> {
                 homeSleepRequested = true
@@ -871,7 +881,7 @@ private fun AgiApp() {
                 refreshWakeState()
                 stopLive(CloseInitiator.USER_STOP)
                 LiveSessionService.stop(context.applicationContext)
-                status = "Jarves ঘুমে — Live Active বা core-এ ট্যাপ করে জাগাও।"
+                status = "${assistantNameInput.ifBlank { "Maya" }} ঘুমে — Live Active বা core-এ ট্যাপ করে জাগাও।"
             }
         }
     }
@@ -885,8 +895,8 @@ private fun AgiApp() {
             val buffered = userBuffer.toString()
             // Try both concatenation (a word split across deltas) and a space (separate
             // utterance chunks). The parser still rejects ordinary sentences in either form.
-            val homeCommand = HomeCommandParser.parse(buffered + text)
-                ?: HomeCommandParser.parse("$buffered $text")
+            val homeCommand = HomeCommandParser.parse(buffered + text, assistantNameInput)
+                ?: HomeCommandParser.parse("$buffered $text", assistantNameInput)
             if (homeCommand != null) {
                 userBuffer.append(text)
                 flushTranscript(fromUser = true)
@@ -1638,7 +1648,7 @@ private fun AgiApp() {
         if (pending == null) return@rememberLauncherForActivityResult
         val (url, question, onDone) = pending
         if (result.resultCode != Activity.RESULT_OK || result.data == null) {
-            onDone("ঠিক আছে সজীব, অনুমতি দাওনি বলে শব্দ শুনতে পারলাম না। চাইলে video-টা Share করে Jarves-এ পাঠাও, তাহলেই শুনে বলবো।")
+            onDone("ঠিক আছে সজীব, অনুমতি দাওনি বলে শব্দ শুনতে পারলাম না। চাইলে video-টা Share করে আমাকে পাঠাও, তাহলেই শুনে বলবো।")
             return@rememberLauncherForActivityResult
         }
         // 0.0.119 adaptive: ~22s to identify; if he asked for the whole
@@ -1649,7 +1659,7 @@ private fun AgiApp() {
         val recordMs = if (wantsFull) ReelAudioCaptureService.MAX_RECORD_MS
             else ReelAudioCaptureService.RECORD_MS
         val seconds = (recordMs / 1000).toInt()
-        status = "সজীব, তোমার Facebook app-এ reel-টা খুলছি। মাত্র ~$seconds সেকেন্ড চলতে দাও, আমি শব্দ শুনেই নিজে Jarves-এ ফিরে আসবো।"
+        status = "সজীব, তোমার Facebook app-এ reel-টা খুলছি। মাত্র ~$seconds সেকেন্ড চলতে দাও, আমি শব্দ শুনেই নিজে ফিরে আসবো।"
         FloatingJarvesOverlay.show(context)
         openInSocialApp(url)
         ReelAudioCaptureService.start(
@@ -1667,7 +1677,7 @@ private fun AgiApp() {
             }
             scope.launch {
                 if (wav == null) {
-                    onDone("সজীব, reel-টা চললেও Facebook app শব্দটা আমাকে শুনতে দেয়নি। তাহলে video-টা Facebook থেকে Share করে Jarves-এ পাঠাও, আমি শুনে বলবো।")
+                    onDone("সজীব, reel-টা চললেও Facebook app শব্দটা আমাকে শুনতে দেয়নি। তাহলে video-টা Facebook থেকে Share করে আমাকে পাঠাও, আমি শুনে বলবো।")
                 } else {
                     status = "শুনে ফেলেছি সজীব, এখন খুঁজে দেখছি এটা কোন নাটক/গান…"
                     val answer = withContext(Dispatchers.IO) {
@@ -1682,11 +1692,11 @@ private fun AgiApp() {
                         }
                     }
                     onDone(
-                        answer.ifBlank { "শব্দটা পেয়েছি কিন্তু ঠিকমতো বুঝতে পারলাম না। video-টা Share করে Jarves-এ পাঠালে আবার শুনে বলবো।" }
+                        answer.ifBlank { "শব্দটা পেয়েছি কিন্তু ঠিকমতো বুঝতে পারলাম না। video-টা Share করে আমাকে পাঠালে আবার শুনে বলবো।" }
                     )
                     // One-time: floating logo needs "display over other apps".
                     if (!FloatingJarvesOverlay.canShow(context)) {
-                        status = "সজীব, পরের বার reel শোনার সময় গোল Jarves logo-টা ভেসে থাকতে চাইলে এই অনুমতিটা একবার দাও। না দিলেও কাজ চলবে।"
+                        status = "সজীব, পরের বার reel শোনার সময় গোল logo-টা ভেসে থাকতে চাইলে এই অনুমতিটা একবার দাও। না দিলেও কাজ চলবে।"
                         FloatingJarvesOverlay.requestPermissionOnce(context)
                     }
                 }
@@ -1697,7 +1707,7 @@ private fun AgiApp() {
     /** Ask consent (Bengali first), then open reel in his FB app and listen. */
     fun hearReelInSocialApp(url: String, question: String = "", onDone: (String) -> Unit) {
         if (android.os.Build.VERSION.SDK_INT < 29) {
-            onDone("এই ফোনে ওইভাবে শব্দ শোনা যাবে না। video-টা Share করে Jarves-এ পাঠাও, শুনে বলবো।")
+            onDone("এই ফোনে ওইভাবে শব্দ শোনা যাবে না। video-টা Share করে আমাকে পাঠাও, শুনে বলবো।")
             return
         }
         pendingCapture = Triple(url, question, onDone)
@@ -1709,7 +1719,7 @@ private fun AgiApp() {
     fun sendChatText(text: String) {
         // Typed HOME commands use the same actions as spoken commands and are not saved as
         // ordinary model turns. All other text continues through the existing chat pipeline.
-        HomeCommandParser.parse(text)?.let { command ->
+        HomeCommandParser.parse(text, assistantNameInput)?.let { command ->
             handleHomeCommand(command)
             return
         }
@@ -1794,6 +1804,60 @@ private fun AgiApp() {
         }
     }
 
+    /**
+     * 0.0.127: chat + attachment. Photo/screenshot/video/audio/PDF up to 15 MB is
+     * sent to Gemini and the answer lands in the same chat; other files are
+     * attached by name with an honest note (the model cannot read them here).
+     */
+    fun sendChatAttachment(uri: Uri, caption: String) {
+        val conversationId = activeConversationId ?: return
+        scope.launch {
+            val resolver = context.contentResolver
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            var name = "file"
+            runCatching {
+                resolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && cursor.moveToFirst()) name = cursor.getString(idx) ?: name
+                }
+            }
+            val label = if (caption.isBlank()) "📎 $name" else "📎 $name\n$caption"
+            conversationRepository.appendMessage(conversationId, label, fromUser = true)
+                ?.let { conversations = it }
+            val readable = mime.startsWith("image/") || mime.startsWith("video/") ||
+                mime.startsWith("audio/") || mime == "application/pdf"
+            if (!readable) {
+                val note = "ফাইলটা chat-এ যোগ হয়েছে ($name), কিন্তু এই ধরনের ফাইল আমি এখনো পড়তে পারি না। ছবি, video বা PDF পাঠালে দেখে বলতে পারবো।"
+                status = note
+                conversationRepository.appendMessage(conversationId, note, fromUser = false)
+                    ?.let { conversations = it }
+                return@launch
+            }
+            attachmentBusy = true
+            status = "$name দেখছি…"
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    resolver.openInputStream(uri)?.use { it.readBytes() }
+                }
+                val answer = when {
+                    bytes == null -> "ফাইলটা খুলতে পারলাম না সজীব। আবার পাঠাও।"
+                    bytes.size > 15 * 1024 * 1024 ->
+                        "ফাইলটা অনেক বড় (${bytes.size / (1024 * 1024)} MB)। 15 MB-এর নিচে পাঠালে দেখে বলতে পারবো।"
+                    else -> runCatching {
+                        NoorLinkClient(context.applicationContext).generateAttachmentReply(
+                            geminiKey(), assistantNameInput, name, mime, bytes, caption
+                        )
+                    }.getOrElse { "ফাইলটা দেখতে পারলাম না: ${it.message}" }
+                }
+                status = answer
+                conversationRepository.appendMessage(conversationId, answer, fromUser = false)
+                    ?.let { conversations = it }
+            } finally {
+                attachmentBusy = false
+            }
+        }
+    }
+
     // Shared video/link from Facebook/Instagram arrives here.
     LaunchedEffect(Unit) {
         while (true) {
@@ -1868,7 +1932,7 @@ private fun AgiApp() {
                 status = message
             },
             onSpeech = { text ->
-                val command = HomeCommandParser.parse(text)
+                val command = HomeCommandParser.parse(text, assistantNameInput)
                 if (command != null) {
                     handleHomeCommand(command)
                     true
@@ -2515,6 +2579,8 @@ private fun AgiApp() {
                             onOpenChat = { handleHomeCommand(HomeCommand.OPEN_CHAT) },
                             onOpenYourWorld = { homePopup = HomePopup.YOUR_WORLD },
                             sleepRequested = homeSleepRequested,
+                            assistantName = assistantNameInput.ifBlank { assistantName },
+                            busy = searchBusy || attachmentBusy || selfUpdateRunning || updateState.isBusy,
                             onLiveActiveClick = { liveActiveHome() },
                             onCoreClick = { coreHomeClick() },
                             onSleepClick = { handleHomeCommand(HomeCommand.SLEEP) }
@@ -2530,7 +2596,9 @@ private fun AgiApp() {
                         HomePopup.CHAT -> ChatPopupDialog(
                             messages = popupMessages(conversations, activeConversationId),
                             liveConnected = connected,
+                            assistantName = assistantNameInput.ifBlank { assistantName },
                             onSend = { text -> sendChatText(text) },
+                            onAttach = { uri, caption -> sendChatAttachment(uri, caption) },
                             onOpenLink = { url -> openBrowserPage(url) },
                             onDismiss = {
                                 // 0.2.48: dismissing mid-dictation hands the
@@ -2858,7 +2926,7 @@ private fun SettingsScreen(
                         SettingsRow(
                             icon = JarvesIcons.User,
                             title = "Assistant Name",
-                            trailing = assistantName.ifBlank { "Jarves" },
+                            trailing = assistantName.ifBlank { "Maya" },
                             onClick = {
                                 draftName = assistantName
                                 editingName = true

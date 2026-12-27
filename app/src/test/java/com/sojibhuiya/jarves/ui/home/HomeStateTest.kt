@@ -823,6 +823,12 @@ class HomeStateTest {
         assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("open settings"))
         assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("settings খোলো"))
         assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("settings kholo"))
+        // 0.0.127: settings closes by voice too (live stays connected while open).
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("settings বন্ধ করো"))
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("close settings"))
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("সেটিং বন্ধ করো"))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("chat box বন্ধ করো"))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("close chat"))
     }
 
     @Test
@@ -841,6 +847,11 @@ class HomeStateTest {
         assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("বাই জার্ভিস"))
         assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("আচ্ছা ঠিক আছে bye jarves"))
         assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("স্লিপ মোডে যাও"))
+        // 0.0.127: sleep by the user-chosen name.
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("bye Maya", "Maya"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("বাই মায়া", "মায়া"))
+        assertEquals(HomeCommand.SLEEP, HomeCommandParser.parse("Maya ঘুমাও", "Maya"))
+        assertEquals(null, HomeCommandParser.parse("bye Maya"))
     }
 
     @Test
@@ -932,6 +943,10 @@ class HomeStateTest {
         assertEquals(0xFF707780L, sleep.pillColor)
         assertEquals(0xFF9AA3ADL, sleep.pillTextColor)
         assertFalse(sleep.animatedPulse)
+        // 0.0.127: helper text shows the chosen name, never a fixed Jarves.
+        assertTrue(homeCoreVisualSpec(HomeCoreVisualState.LISTENING, "Maya").helperText.contains("Bye Maya"))
+        assertTrue(homeCoreVisualSpec(HomeCoreVisualState.SPEAKING, "মায়া").helperText.startsWith("মায়া"))
+        assertFalse(homeCoreVisualSpec(HomeCoreVisualState.LISTENING, "Maya").helperText.contains("Jarves"))
         assertTrue(listening.coreColor != speaking.coreColor)
         assertTrue(speaking.pillText != sleep.pillText)
     }

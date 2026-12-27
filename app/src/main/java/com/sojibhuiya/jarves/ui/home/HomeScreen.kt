@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -72,6 +75,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import com.sojibhuiya.jarves.chat.ChatMessage
 import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.chat.Project
@@ -156,6 +163,8 @@ fun JarvesHomeScreen(
     // avatar, chat, or navigation code is deleted by the visual redesign.
     coreMode: Boolean = true,
     sleepRequested: Boolean = false,
+    assistantName: String = "",
+    busy: Boolean = false,
     onLiveActiveClick: (() -> Unit)? = null,
     onCoreClick: (() -> Unit)? = null,
     onSleepClick: () -> Unit = {}
@@ -172,6 +181,8 @@ fun JarvesHomeScreen(
             ),
             statusText = if (connected) "" else status,
             talkLevel = talkLevel,
+            assistantName = assistantName,
+            busy = busy,
             onLiveActive = onLiveActiveClick ?: onVoiceClick,
             onSleep = onSleepClick,
             onCoreClick = onCoreClick ?: onVoiceClick
@@ -1007,7 +1018,9 @@ fun YourWorldDialog(items: List<YourWorldItem>, onDismiss: () -> Unit) {
 fun ChatPopupDialog(
     messages: List<ChatMessage>,
     liveConnected: Boolean,
+    assistantName: String = "",
     onSend: (String) -> Unit,
+    onAttach: (Uri, String) -> Unit = { _, _ -> },
     onOpenLink: (String) -> Unit,
     onDismiss: () -> Unit,
     // 0.2.48: New Chat inside the popup (like Claude/ChatGPT) and the mic
@@ -1026,6 +1039,11 @@ fun ChatPopupDialog(
     var micRetries by remember { mutableStateOf(0) }
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    var attachMenuOpen by remember { mutableStateOf(false) }
+    // 0.0.127: + attach — photo/screenshot, video, or any file.
+    val attachLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onAttach(uri, input.trim()).also { input = "" } }
 
     // Closing/hiding chat, opening Settings, or Sleeping disposes this dialog and must also
     // release a one-shot chat recognizer that is still holding the microphone.
@@ -1081,21 +1099,27 @@ fun ChatPopupDialog(
         )
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
         Column(
             Modifier
-                .fillMaxWidth()
-                .height(560.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .clip(RoundedCornerShape(20.dp))
                 .background(JarvesColors.Surface)
-                .border(1.dp, JarvesColors.Border, RoundedCornerShape(16.dp))
+                .border(1.dp, JarvesColors.Border, RoundedCornerShape(20.dp))
                 .padding(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 JarvesIcon(JarvesIcons.MessageCircle, contentDescription = null, tint = JarvesColors.Accent, size = 20.dp)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "Chat with Jarves",
+                    text = assistantName.ifBlank { "Maya" },
                     color = JarvesColors.TextPrimary,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
@@ -1139,7 +1163,7 @@ fun ChatPopupDialog(
             }
             if (!liveConnected) {
                 Text(
-                    "Jarves answers by voice — tap Send and the live session starts.",
+                    "Voice is off right now — tap Send and it starts.",
                     color = JarvesColors.TextMuted,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 6.dp)
@@ -1175,8 +1199,28 @@ fun ChatPopupDialog(
                     )
                 }
             }
+            if (attachMenuOpen) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                    TextButton(onClick = { attachMenuOpen = false; attachLauncher.launch(arrayOf("image/*")) }) {
+                        Text("Photo", color = JarvesColors.Accent, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = { attachMenuOpen = false; attachLauncher.launch(arrayOf("video/*")) }) {
+                        Text("Video", color = JarvesColors.Accent, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = { attachMenuOpen = false; attachLauncher.launch(arrayOf("*/*")) }) {
+                        Text("File", color = JarvesColors.Accent, fontSize = 13.sp)
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                JarvesIconButton(
+                    icon = JarvesIcons.Add,
+                    contentDescription = "Attach photo, video or file",
+                    onClick = { attachMenuOpen = !attachMenuOpen },
+                    tint = JarvesColors.TextSecondary
+                )
+                Spacer(Modifier.width(4.dp))
                 JarvesTextField(
                     value = input,
                     onValueChange = { input = it },
@@ -1269,7 +1313,7 @@ fun MemoryScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                "Jarves keeps everything in one shared memory — chats from all projects.",
+                "Everything is kept in one shared memory — chats from all projects.",
                 color = JarvesColors.TextSecondary,
                 fontSize = 13.sp
             )
@@ -1294,7 +1338,7 @@ fun MemoryScreen(
             }
             if (conversations.isEmpty()) {
                 Text(
-                    "Nothing remembered yet — talk to Jarves and it will show up here.",
+                    "Nothing remembered yet — talk and it will show up here.",
                     color = JarvesColors.TextMuted,
                     fontSize = 13.sp
                 )
@@ -1342,7 +1386,7 @@ fun MemoryScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "Inside a project Jarves only talks about that project — see Settings for the full rule.",
+                "Inside a project only that project is talked about — see Settings for the full rule.",
                 color = JarvesColors.TextMuted,
                 fontSize = 11.sp
             )

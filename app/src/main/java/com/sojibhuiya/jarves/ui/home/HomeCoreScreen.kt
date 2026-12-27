@@ -49,12 +49,15 @@ fun JarvesCoreHomeScreen(
     visualState: HomeCoreVisualState,
     statusText: String = "",
     talkLevel: Float = 0f,
+    assistantName: String = "",
+    // 0.0.127: true while updating/searching — a light circles the core.
+    busy: Boolean = false,
     onLiveActive: () -> Unit,
     onSleep: () -> Unit,
     onCoreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val spec = homeCoreVisualSpec(visualState)
+    val spec = homeCoreVisualSpec(visualState, assistantName)
     val core = Color(spec.coreColor)
     val glow = Color(spec.glowColor)
     val pill = Color(spec.pillColor)
@@ -82,6 +85,14 @@ fun JarvesCoreHomeScreen(
         animationSpec = infiniteRepeatable(tween(if (speaking) 700 else 2600, easing = LinearEasing), RepeatMode.Restart),
         label = "wave"
     )
+    // 0.0.127: fast circling light while busy (update/search), so silent work is visible.
+    val busyRotation by transition.animateFloat(
+        initialValue = 0f, targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+        label = "busyRotation"
+    )
+    // Real playback RMS is small; normalise so the wave/glow visibly follow the voice.
+    val voiceLevel = if (speaking) kotlin.math.sqrt(talkLevel.coerceIn(0f, 1f) * 4f).coerceIn(0f, 1f) else 0f
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF010807)), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2f, size.height * 0.44f)
@@ -93,14 +104,14 @@ fun JarvesCoreHomeScreen(
                 radius = size.minDimension * (0.28f + i * 0.16f), center = c, style = Stroke(1f))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Box(modifier = Modifier.size(300.dp).clickable(onClickLabel = "Wake or talk to Jarves", onClick = onCoreClick),
+            Box(modifier = Modifier.size(300.dp).clickable(onClickLabel = "Wake or talk", onClick = onCoreClick),
                 contentAlignment = Alignment.Center) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2f, size.height / 2f)
                     val unit = size.minDimension
-                    val orbR = unit * 0.185f * pulse
+                    val orbR = unit * 0.185f * pulse * (1f + 0.16f * voiceLevel)
                     drawCircle(brush = Brush.radialGradient(
-                        colors = listOf(glow.copy(alpha = 0.40f * glowStrength), core.copy(alpha = 0.14f * glowStrength), Color.Transparent),
+                        colors = listOf(glow.copy(alpha = (0.40f + 0.45f * voiceLevel) * glowStrength), core.copy(alpha = (0.14f + 0.30f * voiceLevel) * glowStrength), Color.Transparent),
                         center = center, radius = unit * 0.50f), radius = unit * 0.50f, center = center)
                     val arcR = unit * 0.455f
                     for (start in listOf(-160f, 20f)) drawArc(
@@ -126,7 +137,7 @@ fun JarvesCoreHomeScreen(
                         center = Offset(center.x - orbR * 0.25f, center.y - orbR * 0.25f), radius = orbR * 1.25f),
                         radius = orbR, center = center)
                     drawCircle(color = Color.White.copy(alpha = 0.55f), radius = orbR * 0.68f, center = center, style = Stroke(unit * 0.004f))
-                    val amp = if (speaking) orbR * (0.12f + 0.35f * talkLevel.coerceIn(0f, 1f)) else orbR * 0.07f
+                    val amp = if (speaking) orbR * (0.10f + 0.55f * voiceLevel) else orbR * 0.07f
                     val wave = Path(); val steps = 64
                     for (i in 0..steps) {
                         val x = center.x - orbR * 1.15f + (orbR * 2.3f) * i / steps
@@ -136,6 +147,25 @@ fun JarvesCoreHomeScreen(
                     }
                     drawPath(wave, color = Color.White.copy(alpha = if (speaking) 0.85f else 0.45f),
                         style = Stroke(width = unit * 0.0035f, cap = StrokeCap.Round))
+                    if (speaking) {
+                        // Glow ring blinking with the actual voice level.
+                        drawCircle(color = core.copy(alpha = 0.25f + 0.65f * voiceLevel),
+                            radius = orbR * (1.08f + 0.22f * voiceLevel), center = center,
+                            style = Stroke(width = unit * (0.004f + 0.008f * voiceLevel)))
+                    }
+                    if (busy) {
+                        val busyR = unit * 0.415f
+                        drawArc(color = Color(0xFF7DD7FF).copy(alpha = 0.95f),
+                            startAngle = busyRotation, sweepAngle = 90f, useCenter = false,
+                            topLeft = Offset(center.x - busyR, center.y - busyR),
+                            size = Size(busyR * 2, busyR * 2),
+                            style = Stroke(width = unit * 0.012f, cap = StrokeCap.Round))
+                        drawArc(color = Color(0xFF7DD7FF).copy(alpha = 0.35f),
+                            startAngle = busyRotation + 180f, sweepAngle = 60f, useCenter = false,
+                            topLeft = Offset(center.x - busyR, center.y - busyR),
+                            size = Size(busyR * 2, busyR * 2),
+                            style = Stroke(width = unit * 0.012f, cap = StrokeCap.Round))
+                    }
                     drawCircle(brush = Brush.radialGradient(
                         colors = listOf(Color.White, core.copy(alpha = 0.0f)),
                         center = Offset(center.x - orbR * 0.18f, center.y - orbR * 0.18f), radius = orbR * 0.42f),
