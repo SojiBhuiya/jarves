@@ -37,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -149,8 +150,32 @@ fun JarvesHomeScreen(
     onOpenProjects: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenChat: () -> Unit,
-    onOpenYourWorld: () -> Unit
+    onOpenYourWorld: () -> Unit,
+    // 0.0.123: the default HOME is the black Jarvis core. The complete avatar
+    // implementation below remains available through coreMode = false; no
+    // avatar, chat, or navigation code is deleted by the visual redesign.
+    coreMode: Boolean = true,
+    sleepRequested: Boolean = false,
+    onLiveActiveClick: (() -> Unit)? = null,
+    onCoreClick: (() -> Unit)? = null,
+    onSleepClick: () -> Unit = {}
 ) {
+    if (coreMode) {
+        JarvesCoreHomeScreen(
+            visualState = homeCoreVisualState(
+                wakeState = wakeState,
+                voiceState = voiceState,
+                connected = connected,
+                connecting = connecting,
+                listeningAvailable = wakeListenerAvailable,
+                sleepRequested = sleepRequested
+            ),
+            onLiveActive = onLiveActiveClick ?: onVoiceClick,
+            onSleep = onSleepClick,
+            onCoreClick = onCoreClick ?: onVoiceClick
+        )
+        return
+    }
     // 0.2.50: the swaying flat picture is gone — it was all the user saw
     // in 0.2.49 ("একটি ছবি ঢুলছে"), and a swaying picture is not a 3D
     // avatar. The picture now shows only as a still poster while the face
@@ -1000,6 +1025,12 @@ fun ChatPopupDialog(
     val context = LocalContext.current
     val listState = rememberLazyListState()
 
+    // Closing/hiding chat, opening Settings, or Sleeping disposes this dialog and must also
+    // release a one-shot chat recognizer that is still holding the microphone.
+    DisposableEffect(Unit) {
+        onDispose { SpeechToText.cancelAll() }
+    }
+
     LaunchedEffect(messages.size) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
@@ -1026,7 +1057,13 @@ fun ChatPopupDialog(
                 listening = false
                 micRetries = 0
                 onChatMicEnd()
-                input = if (input.isBlank()) heard else "$input $heard"
+                // HOME commands are actions, not dictation. Ordinary speech still fills the
+                // input and requires the existing Send button, preserving chat behavior.
+                if (HomeCommandParser.parse(heard) != null) {
+                    onSend(heard)
+                } else {
+                    input = if (input.isBlank()) heard else "$input $heard"
+                }
             },
             onError = { error ->
                 if (error.retryable && micRetries < 1) {

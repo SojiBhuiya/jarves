@@ -183,6 +183,8 @@ import com.sojibhuiya.jarves.ui.home.AvatarVoiceState
 import com.sojibhuiya.jarves.ui.home.avatarDiagnosticsText
 import com.sojibhuiya.jarves.ui.home.ChatMicLanguage
 import com.sojibhuiya.jarves.ui.home.ChatPopupDialog
+import com.sojibhuiya.jarves.ui.home.HomeCommand
+import com.sojibhuiya.jarves.ui.home.HomeCommandParser
 import com.sojibhuiya.jarves.ui.home.HomePopup
 import com.sojibhuiya.jarves.ui.home.JarvesHomeScreen
 import com.sojibhuiya.jarves.ui.home.MemoryScreen
@@ -285,6 +287,9 @@ private fun AgiApp() {
     // awake), and text typed in the chat popup that is still waiting for a
     // live session to send it into.
     var homePopup by remember { mutableStateOf(HomePopup.NONE) }
+    // Explicit user sleep is separate from lifecycle SLEEPING: leaving the app must not be
+    // confused with the user asking Jarves to stay asleep, and the wake effect must not undo it.
+    var homeSleepRequested by remember { mutableStateOf(false) }
     val wakeMachine = remember { WakeWordStateMachine() }
     var wakeState by remember { mutableStateOf(wakeMachine.state) }
     var wakeListenerAvailable by remember { mutableStateOf(true) }
@@ -339,6 +344,15 @@ private fun AgiApp() {
     /** Keeps the Compose-visible wake state in sync with the state machine. */
     fun refreshWakeState() {
         wakeState = wakeMachine.state
+    }
+
+    /** Wakes only the name listener; Live Active separately starts the live session. */
+    fun resumeHomeListening() {
+        homeSleepRequested = false
+        // An explicit wake is also a retry after a previous recogniser-unavailable report.
+        wakeListenerAvailable = true
+        if (wakeMachine.state == WakeWordState.SLEEPING) wakeMachine.onAppOpened()
+        refreshWakeState()
     }
 
     // ---- 0.2.40: plugin + skill toggles, read from the same DataStore as the
@@ -531,6 +545,8 @@ private fun AgiApp() {
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var engine by remember { mutableStateOf<GeminiLiveVoice?>(null) }
+    // Invalidates asynchronous credential/start work when Sleep or another explicit stop wins.
+    var liveSessionGeneration by remember { mutableStateOf(0) }
 
     // 0.2.49: the avatar's voice — about 7 times a second, read the real
     // audio level and the speech timestamps from the engine, derive the
@@ -798,7 +814,15 @@ private fun AgiApp() {
      * local functions cannot be called before their declaration.
      */
     fun stopLive(initiator: CloseInitiator) {
-        val live = engine ?: return
+        // Also invalidate a credential/start coroutine which has not created its engine yet.
+        liveSessionGeneration++
+        val live = engine
+        if (live == null) {
+            connecting = false
+            LiveSessionService.stop(context.applicationContext)
+            pendingChatText = null
+            return
+        }
         live.stop(initiator)
         if (engine === live) lastEndDiagnostics = live.endDiagnostics()
         status = "ভয়েস সেশন বন্ধ হয়েছে।"
@@ -811,9 +835,63 @@ private fun AgiApp() {
         pendingChatText = null
     }
 
+    /** Shared deterministic HOME actions for spoken and typed commands. */
+    fun handleHomeCommand(command: HomeCommand) {
+        when (command) {
+            HomeCommand.OPEN_CHAT -> {
+                screen = JarvesNavigation.HOME
+                homePopup = HomePopup.CHAT
+                // The chat popup owns the microphone while it is visible.
+                wakeListenerRef?.stop()
+            }
+            HomeCommand.HIDE_CHAT -> {
+                chatMicActive = false
+                homePopup = HomePopup.NONE
+                screen = JarvesNavigation.HOME
+            }
+            HomeCommand.OPEN_SETTINGS -> {
+                chatMicActive = false
+                homePopup = HomePopup.NONE
+                settingsChildReturnToSettings = false
+                screen = JarvesNavigation.SETTINGS
+                wakeListenerRef?.stop()
+            }
+            HomeCommand.SLEEP -> {
+                homeSleepRequested = true
+                chatMicActive = false
+                homePopup = HomePopup.NONE
+                screen = JarvesNavigation.HOME
+                wakeListenerRef?.stop()
+                // Change the state before stopping the engine: an ENDED callback must not turn
+                // an explicit sleep back into LISTENING.
+                wakeMachine.onAppExited()
+                refreshWakeState()
+                stopLive(CloseInitiator.USER_STOP)
+                LiveSessionService.stop(context.applicationContext)
+                status = "Jarves ঘুমে — Live Active বা core-এ ট্যাপ করে জাগাও।"
+            }
+        }
+    }
+
     /** Live chunks arrive incrementally: accumulate per speaker and flush when they switch/idle. */
     fun onTranscriptChunk(text: String, isAssistant: Boolean) {
         if (text.isBlank()) return
+        // New HOME commands are deterministic and must never be answered by the model. The
+        // accumulated buffer handles a phrase split across incremental recogniser chunks.
+        if (!isAssistant) {
+            val buffered = userBuffer.toString()
+            // Try both concatenation (a word split across deltas) and a space (separate
+            // utterance chunks). The parser still rejects ordinary sentences in either form.
+            val homeCommand = HomeCommandParser.parse(buffered + text)
+                ?: HomeCommandParser.parse("$buffered $text")
+            if (homeCommand != null) {
+                userBuffer.append(text)
+                flushTranscript(fromUser = true)
+                flushTranscript(fromUser = false)
+                handleHomeCommand(homeCommand)
+                return
+            }
+        }
         // 0.2.47: the user told Jarves to be quiet — stop the session at once
         // and stay silent until the name is heard again. Silence wins over
         // the name, so "Jarves, চুপ থাকো" is an order to be quiet.
@@ -1142,14 +1220,23 @@ private fun AgiApp() {
         // slow. Waiting for `engine` to become non-null left the mic
         // contested for the whole credential-resolution window.
         wakeListenerRef?.stop()
+        if (homeSleepRequested) return
         if (engine != null || connecting) return
+        // Every explicit start is also a wake action, including a typed chat turn or a
+        // permission result. Sleep remains sticky until one of those actions is taken.
+        resumeHomeListening()
         if (!geminiEnabled) { status = "API Providers থেকে Gemini চালু করুন"; return }
         if (!hasKey) { status = "API Providers থেকে Gemini Key যোগ করুন"; return }
         connecting = true
+        val generation = ++liveSessionGeneration
         scope.launch {
             val credentialKey = when (val credential = repository.resolveGeminiLiveCredential()) {
                 is CredentialResult.Success -> credential.apiKey
                 is CredentialResult.Failure -> legacyFallbackKey()
+            }
+            if (generation != liveSessionGeneration || homeSleepRequested) {
+                if (generation == liveSessionGeneration) connecting = false
+                return@launch
             }
             if (credentialKey.isNullOrBlank()) {
                 status = "সংরক্ষিত API Key পড়া যায়নি। নতুন Key দিন।"
@@ -1439,6 +1526,10 @@ private fun AgiApp() {
                     shopifyDemoWanted = false
                 )
             )
+            if (generation != liveSessionGeneration || homeSleepRequested) {
+                runCatching { live.stop(CloseInitiator.USER_STOP) }
+                return@launch
+            }
             created = live
             engine = live
             // 0.2.9: keep the process alive for the whole conversation (microphone foreground
@@ -1451,6 +1542,36 @@ private fun AgiApp() {
 
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startLive() else status = "Live Voice ব্যবহারের জন্য Microphone permission দিন"
+    }
+
+    /** The Live Active button always starts/resumes the live voice session. */
+    fun liveActiveHome() {
+        resumeHomeListening()
+        if (engine != null || connecting) return
+        if (micPermissionGranted) startLive() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    /**
+     * Core tap preserves the old tap-to-talk toggle, but from an explicit Sleep it only wakes
+     * the name listener. A second tap can then start Live, just like the old avatar path.
+     */
+    fun coreHomeClick() {
+        if (homeSleepRequested) {
+            resumeHomeListening()
+            if (!micPermissionGranted) micPermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (engine != null) {
+            flushTranscript(fromUser = true)
+            flushTranscript(fromUser = false)
+            stopLive(CloseInitiator.USER_STOP)
+            wakeMachine.onSessionEnded()
+            refreshWakeState()
+        } else if (micPermissionGranted) {
+            startLive()
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     /**
@@ -1566,6 +1687,12 @@ private fun AgiApp() {
     }
 
     fun sendChatText(text: String) {
+        // Typed HOME commands use the same actions as spoken commands and are not saved as
+        // ordinary model turns. All other text continues through the existing chat pipeline.
+        HomeCommandParser.parse(text)?.let { command ->
+            handleHomeCommand(command)
+            return
+        }
         val conversationId = activeConversationId ?: return
         scope.launch {
             conversationRepository.appendMessage(conversationId, text, fromUser = true)
@@ -1708,14 +1835,26 @@ private fun AgiApp() {
         WakeWordListener(
             context = context.applicationContext,
             onWakeWord = {
-                // The name was heard: wake up and start the live session.
-                wakeMachine.onNameHeard()
-                refreshWakeState()
-                startLive()
+                // A delayed recogniser result must not undo an explicit Sleep or a screen change.
+                if (!homeSleepRequested && screen == JarvesNavigation.HOME && isForeground) {
+                    // The name was heard: wake up and start the live session.
+                    wakeMachine.onNameHeard()
+                    refreshWakeState()
+                    startLive()
+                }
             },
             onUnavailable = { message ->
                 wakeListenerAvailable = false
                 status = message
+            },
+            onSpeech = { text ->
+                val command = HomeCommandParser.parse(text)
+                if (command != null) {
+                    handleHomeCommand(command)
+                    true
+                } else {
+                    false
+                }
             }
         ).also { wakeListenerRef = it }
     }
@@ -1740,15 +1879,36 @@ private fun AgiApp() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(screen, engine, wakeState, isForeground, micPermissionGranted, chatMicActive, connecting) {
-        // 0.2.67: wake-word / always-listening is intentionally disabled for now.
-        // The SpeechRecognizer restart loop repeatedly opens the microphone
-        // and can produce Android's start/stop beep. Keep it stopped in every
-        // screen/session state; the user starts Live by tapping the avatar.
-        wakeListener.stop()
-        if (wakeState != WakeWordState.SLEEPING) {
-            wakeMachine.onAppExited()
+    LaunchedEffect(
+        screen, engine, wakeState, isForeground, micPermissionGranted, chatMicActive,
+        connecting, homePopup, homeSleepRequested, wakeListenerAvailable
+    ) {
+        // A stale AWAKE value can remain briefly while an engine is being released. Return to
+        // LISTENING before starting the recogniser again; an explicit Sleep is never reset here.
+        if (screen == JarvesNavigation.HOME && isForeground && engine == null && !connecting &&
+            wakeState == WakeWordState.AWAKE && !homeSleepRequested
+        ) {
+            wakeMachine.onSessionEnded()
             refreshWakeState()
+            return@LaunchedEffect
+        }
+        val canListen = screen == JarvesNavigation.HOME && isForeground && micPermissionGranted &&
+            wakeListenerAvailable && !homeSleepRequested && engine == null && !connecting &&
+            homePopup != HomePopup.CHAT && !chatMicActive && wakeState != WakeWordState.AWAKE
+        if (canListen) {
+            if (wakeState == WakeWordState.SLEEPING) wakeMachine.onAppOpened()
+            refreshWakeState()
+            wakeListener.start()
+        } else {
+            wakeListener.stop()
+            // Leaving Home/foreground turns the microphone off only when there is no live
+            // session. A chat popup merely pauses the listener; it is not a Sleep command.
+            if ((!isForeground || screen != JarvesNavigation.HOME) && engine == null &&
+                !homeSleepRequested && wakeState != WakeWordState.SLEEPING
+            ) {
+                wakeMachine.onAppExited()
+                refreshWakeState()
+            }
         }
     }
     // 0.2.47: a chat-popup message waiting for a session is sent as the first
@@ -2007,11 +2167,20 @@ private fun AgiApp() {
 
     val background = Brush.verticalGradient(listOf(Color(0xFF071321), Color(0xFF02060D)))
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF55D9FF), background = Color(0xFF02060D))) {
-        Surface(Modifier.fillMaxSize(), color = Color(0xFF02060D)) {
+        Surface(
+            Modifier.fillMaxSize(),
+            color = if (screen == JarvesNavigation.HOME) Color.Black else Color(0xFF02060D)
+        ) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(background)
+                        .background(
+                            if (screen == JarvesNavigation.HOME) {
+                                Brush.verticalGradient(listOf(Color.Black, Color.Black))
+                            } else {
+                                background
+                            }
+                        )
                         // 0.2.93: when did the user last touch this screen?
                         // Every volume write that ever moved the index on this
                         // phone followed a physical tap; every hands-free voice
@@ -2310,19 +2479,7 @@ private fun AgiApp() {
                                 avatar3dController.sendGesture(name)
                                 avatarGesture = name
                             },
-                            onVoiceClick = {
-                                if (engine != null) {
-                                    flushTranscript(fromUser = true)
-                                    flushTranscript(fromUser = false)
-                                    stopLive(CloseInitiator.USER_STOP)
-                                    // 0.2.47: stopping by hand is not a silence
-                                    // command — back to listening for the name.
-                                    wakeMachine.onSessionEnded()
-                                    refreshWakeState()
-                                } else if (micPermissionGranted) {
-                                    startLive()
-                                } else micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                            },
+                            onVoiceClick = { coreHomeClick() },
                             onOpenMemory = { screen = JarvesNavigation.MEMORY },
                             onOpenSkills = {
                                 settingsChildReturnToSettings = false
@@ -2334,12 +2491,13 @@ private fun AgiApp() {
                                 settingsChildReturnToSettings = false
                                 screen = JarvesNavigation.PROJECTS
                             },
-                            onOpenSettings = {
-                                settingsChildReturnToSettings = false
-                                screen = JarvesNavigation.SETTINGS
-                            },
-                            onOpenChat = { homePopup = HomePopup.CHAT },
-                            onOpenYourWorld = { homePopup = HomePopup.YOUR_WORLD }
+                            onOpenSettings = { handleHomeCommand(HomeCommand.OPEN_SETTINGS) },
+                            onOpenChat = { handleHomeCommand(HomeCommand.OPEN_CHAT) },
+                            onOpenYourWorld = { homePopup = HomePopup.YOUR_WORLD },
+                            sleepRequested = homeSleepRequested,
+                            onLiveActiveClick = { liveActiveHome() },
+                            onCoreClick = { coreHomeClick() },
+                            onSleepClick = { handleHomeCommand(HomeCommand.SLEEP) }
                             )
                         }
                     }
