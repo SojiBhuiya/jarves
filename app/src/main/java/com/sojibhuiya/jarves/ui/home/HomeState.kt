@@ -154,9 +154,11 @@ class WakeWordStateMachine(initial: WakeWordState = WakeWordState.SLEEPING) {
     companion object {
         private val WAKE_WORDS = listOf("jarves", "jarvis", "জার্ভিস", "জারভিস")
 
+        // 0.0.128: full phrases only. A bare substring "চুপ"/"থামো" inside
+        // other speech (or a song) must never silence Jarves.
         private val SILENCE_PHRASES = listOf(
-            "চুপ থাকো", "চুপ করো", "চুপ থাক", "চুপ কর", "চুপ",
-            "থামো", "কথা বলো না", "আর কথা বলো না", "আর বলো না",
+            "চুপ থাকো", "চুপ করো", "চুপ থাক", "চুপ কর",
+            "কথা বলো না", "আর কথা বলো না", "আর বলো না",
             "be quiet", "stay quiet", "stop talking", "quiet please", "please be quiet"
         )
 
@@ -180,7 +182,14 @@ class WakeWordStateMachine(initial: WakeWordState = WakeWordState.SLEEPING) {
         /** True when the text tells Jarves to be quiet. */
         fun containsSilenceCommand(text: String): Boolean {
             val lower = text.lowercase()
-            return SILENCE_PHRASES.any { phrase -> lower.contains(phrase) }
+                .replace(Regex("[\p{Punct}।?!]+"), " ")
+                .replace(Regex("\s+"), " ").trim()
+            // The phrase must end the utterance (allowing a trailing তো/please),
+            // so it is an order to Jarves, not a word inside a longer sentence.
+            return SILENCE_PHRASES.any { phrase ->
+                lower == phrase || lower.endsWith(" $phrase") ||
+                    lower.endsWith(" $phrase তো") || lower.endsWith(" $phrase please")
+            }
         }
 
         /**

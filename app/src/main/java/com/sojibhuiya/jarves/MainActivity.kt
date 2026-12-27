@@ -290,6 +290,7 @@ private fun AgiApp() {
     // Explicit user sleep is separate from lifecycle SLEEPING: leaving the app must not be
     // confused with the user asking Jarves to stay asleep, and the wake effect must not undo it.
     var homeSleepRequested by remember { mutableStateOf(false) }
+    var homeSilenced by remember { mutableStateOf(false) }
     val wakeMachine = remember { WakeWordStateMachine() }
     var wakeState by remember { mutableStateOf(wakeMachine.state) }
     var wakeListenerAvailable by remember { mutableStateOf(true) }
@@ -895,8 +896,8 @@ private fun AgiApp() {
             val buffered = userBuffer.toString()
             // Try both concatenation (a word split across deltas) and a space (separate
             // utterance chunks). The parser still rejects ordinary sentences in either form.
-            val homeCommand = HomeCommandParser.parse(buffered + text, assistantNameInput)
-                ?: HomeCommandParser.parse("$buffered $text", assistantNameInput)
+            val homeCommand = HomeCommandParser.parse(buffered + text, assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)
+                ?: HomeCommandParser.parse("$buffered $text", assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)
             if (homeCommand != null) {
                 userBuffer.append(text)
                 flushTranscript(fromUser = true)
@@ -908,16 +909,33 @@ private fun AgiApp() {
         // 0.2.47: the user told Jarves to be quiet — stop the session at once
         // and stay silent until the name is heard again. Silence wins over
         // the name, so "Jarves, চুপ থাকো" is an order to be quiet.
-        if (!isAssistant &&
-            WakeWordStateMachine.classifyUserSpeech(text) == WakeWordSpeech.SILENCE_COMMAND
-        ) {
-            scope.launch {
-                flushTranscript(fromUser = true)
-                flushTranscript(fromUser = false)
-                wakeMachine.onSilenceCommand()
+        // 0.0.128: while silenced, only calling the chosen name resumes
+        // talking. The session stays connected the whole time — silence is
+        // not offline, and nothing else he says is answered.
+        if (!isAssistant && homeSilenced) {
+            val called = listOf(assistantNameInput, assistantName, "Maya", "মায়া", "মায়া")
+                .filter { it.isNotBlank() }
+                .any { text.contains(it, ignoreCase = true) }
+            if (called) {
+                homeSilenced = false
+                engine?.setOutputMuted(false)
+                wakeMachine.onNameHeard()
                 refreshWakeState()
-                stopLive(CloseInitiator.USER_STOP)
+                status = ""
             }
+            return
+        }
+        if (!isAssistant &&
+            WakeWordStateMachine.classifyUserSpeech(userBuffer.toString() + text) == WakeWordSpeech.SILENCE_COMMAND
+        ) {
+            userBuffer.append(text)
+            flushTranscript(fromUser = true)
+            flushTranscript(fromUser = false)
+            homeSilenced = true
+            engine?.setOutputMuted(true)
+            wakeMachine.onSilenceCommand()
+            refreshWakeState()
+            status = "চুপ আছি — ${assistantNameInput.ifBlank { "Maya" }} বলে ডাকলেই আবার বলবো।"
             return
         }
         // 0.0.109: answer to the update prompt, in code.
@@ -1561,6 +1579,14 @@ private fun AgiApp() {
 
     /** The Live Active button always starts/resumes the live voice session. */
     fun liveActiveHome() {
+        if (homeSilenced) {
+            homeSilenced = false
+            engine?.setOutputMuted(false)
+            wakeMachine.onNameHeard()
+            refreshWakeState()
+            status = ""
+            return
+        }
         resumeHomeListening()
         if (engine != null || connecting) return
         if (micPermissionGranted) startLive() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -1719,7 +1745,7 @@ private fun AgiApp() {
     fun sendChatText(text: String) {
         // Typed HOME commands use the same actions as spoken commands and are not saved as
         // ordinary model turns. All other text continues through the existing chat pipeline.
-        HomeCommandParser.parse(text, assistantNameInput)?.let { command ->
+        HomeCommandParser.parse(text, assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)?.let { command ->
             handleHomeCommand(command)
             return
         }
@@ -1932,7 +1958,7 @@ private fun AgiApp() {
                 status = message
             },
             onSpeech = { text ->
-                val command = HomeCommandParser.parse(text, assistantNameInput)
+                val command = HomeCommandParser.parse(text, assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)
                 if (command != null) {
                     handleHomeCommand(command)
                     true

@@ -572,6 +572,18 @@ internal class GeminiLiveVoice(
     @Volatile private var recorder: LiveMicrophone? = null
 
     @Volatile private var player: AudioTrack? = null
+
+    // 0.0.128: "চুপ থাকো" mutes only the voice; the session stays connected
+    // so calling the assistant by name resumes talking (it is not offline).
+    @Volatile private var outputMuted: Boolean = false
+
+    fun setOutputMuted(muted: Boolean) {
+        outputMuted = muted
+        if (muted) {
+            lastPlaybackRms = 0f
+            runCatching { player?.pause(); player?.flush() }
+        }
+    }
     private val playbackQueue = LinkedBlockingQueue<ByteArray>()
     private val playbackActive = AtomicBoolean(false)
     @Volatile private var playbackThread: Thread? = null
@@ -2254,6 +2266,10 @@ internal class GeminiLiveVoice(
             try {
                 while (running.get() && playbackActive.get()) {
                     val pcm = playbackQueue.poll(100, TimeUnit.MILLISECONDS)
+                    if (pcm != null && outputMuted) {
+                        lastPlaybackRms = 0f
+                        continue
+                    }
                     if (pcm == null) {
                         // No audio right now — let the voice level fall back
                         // to idle so the avatar calms down between sentences.

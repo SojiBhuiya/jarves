@@ -829,6 +829,17 @@ class HomeStateTest {
         assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("সেটিং বন্ধ করো"))
         assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("chat box বন্ধ করো"))
         assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("close chat"))
+        // 0.0.128: bare close while the screen is open, and earlier buffer
+        // speech must not veto the command.
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("বন্ধ করো", chatOpen = true))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("এটা close করো", chatOpen = true))
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("বন্ধ করে দাও", settingsOpen = true))
+        assertEquals(null, HomeCommandParser.parse("বন্ধ করো"))
+        assertEquals(
+            HomeCommand.HIDE_CHAT,
+            HomeCommandParser.parse("না ওটা না chat box বন্ধ করো", chatOpen = true)
+        )
+        assertEquals(null, HomeCommandParser.parse("chat box বন্ধ করো না", chatOpen = true))
     }
 
     @Test

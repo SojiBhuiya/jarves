@@ -16,9 +16,23 @@ object HomeCommandParser {
      * English matching is case-insensitive and punctuation-insensitive; Bengali phrases are
      * matched as phrases because Java's \b regex boundaries do not work for Bengali text.
      */
-    fun parse(raw: String, assistantName: String = ""): HomeCommand? {
-        val text = normalize(raw)
+    fun parse(
+        raw: String,
+        assistantName: String = "",
+        chatOpen: Boolean = false,
+        settingsOpen: Boolean = false
+    ): HomeCommand? {
+        // 0.0.128: judge only the tail of the buffered utterance. Earlier
+        // speech in the buffer (e.g. a "না" two sentences ago) used to veto
+        // a clear close command, so the model answered "closed" aloud while
+        // nothing on screen changed.
+        val words = normalize(raw).split(" ").filter { it.isNotBlank() }
+        val text = words.takeLast(8).joinToString(" ")
         if (text.isBlank() || isNegated(text) || text.startsWith("how ") || text.contains("কীভাবে") || text.contains("কিভাবে")) return null
+        // 0.0.128: with chat/Settings already open, a bare "বন্ধ করো" /
+        // "close করো" / "এটা বন্ধ করো" clearly means that screen.
+        if (chatOpen && isBareClose(text)) return HomeCommand.HIDE_CHAT
+        if (settingsOpen && isBareClose(text)) return HomeCommand.CLOSE_SETTINGS
         return when {
             containsAny(text, HIDE_CHAT_PHRASES) || isHideChat(text) -> HomeCommand.HIDE_CHAT
             containsAny(text, OPEN_CHAT_PHRASES) || isOpenChat(text) -> HomeCommand.OPEN_CHAT
@@ -54,9 +68,17 @@ object HomeCommandParser {
     }
     private fun isHideChat(text: String): Boolean {
         val subject = text.contains("chat") || text.contains("চ্যাট")
-        val verb = listOf("hide", "close", "লুকাও", "লুকান", "বন্ধ", "lukao", "bondho")
+        val verb = listOf("hide", "close", "ক্লোজ", "লুকাও", "লুকান", "বন্ধ", "lukao", "bondho", "সরাও", "অফ করো")
             .any { text.contains(it) }
         return subject && verb
+    }
+
+    private fun isBareClose(text: String): Boolean {
+        val verbs = listOf(
+            "বন্ধ করো", "বন্ধ করে দাও", "বন্ধ করে", "বন্ধ", "close", "ক্লোজ",
+            "লুকাও", "সরাও", "সরিয়ে দাও", "অফ করো", "hide", "back", "ফিরে যাও", "বের হও"
+        )
+        return verbs.any { text == it || text.endsWith(" $it") || text.endsWith(" $it করো") }
     }
     private fun isOpenSettings(text: String): Boolean {
         val subject = text.contains("settings") || text.contains("setting") ||
@@ -69,7 +91,7 @@ object HomeCommandParser {
     private fun isCloseSettings(text: String): Boolean {
         val subject = text.contains("settings") || text.contains("setting") ||
             text.contains("সেটিংস") || text.contains("সেটিং")
-        val verb = listOf("close", "hide", "বন্ধ", "লুকাও", "লুকান", "bondho", "থেকে বের", "back", "ফিরে")
+        val verb = listOf("close", "ক্লোজ", "hide", "বন্ধ", "লুকাও", "লুকান", "bondho", "থেকে বের", "back", "ফিরে", "অফ করো")
             .any { text.contains(it) }
         return subject && verb
     }
@@ -146,9 +168,11 @@ object HomeCommandParser {
     }
 
     /** Do not turn a request such as "don't open chat" or "ঘুমাও না" into an action. */
-    private fun isNegated(text: String): Boolean =
-        text.contains(" না") || text.startsWith("না ") ||
-            Regex("""\b(not|no|dont|do not|don t)\b""").containsMatchIn(text)
+    private fun isNegated(text: String): Boolean {
+        if (Regex("""\b(not|dont|do not|don t)\b""").containsMatchIn(text)) return true
+        // "বন্ধ করো না" / "ঘুমাও না" negates; a leading "না, বন্ধ করো" does not.
+        return text.endsWith(" না") || text.contains(" করো না") || text.contains(" খোলো না")
+    }
 
     private fun normalize(raw: String): String = raw
         .lowercase()
