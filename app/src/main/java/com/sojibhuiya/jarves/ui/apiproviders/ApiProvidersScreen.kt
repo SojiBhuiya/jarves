@@ -41,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -57,18 +56,18 @@ import com.sojibhuiya.jarves.apiproviders.ApiProviderRecord
 import com.sojibhuiya.jarves.apiproviders.ApiProviderRepository
 import com.sojibhuiya.jarves.apiproviders.ApiProviderResult
 import com.sojibhuiya.jarves.apiproviders.IntegrationStatus
-import com.sojibhuiya.jarves.ui.components.CompactAddButton
-import com.sojibhuiya.jarves.ui.components.CompactSwitch
-import com.sojibhuiya.jarves.ui.components.IconAction
-import com.sojibhuiya.jarves.ui.components.JarvesBackRow
-import com.sojibhuiya.jarves.ui.components.JarvesCard
-import com.sojibhuiya.jarves.ui.components.JarvesPrimaryButton
-import com.sojibhuiya.jarves.ui.components.JarvesSecondaryButton
-import com.sojibhuiya.jarves.ui.components.JarvesTextAction
-import com.sojibhuiya.jarves.ui.components.JarvesTextField
+import com.sojibhuiya.jarves.ui.components.MuseAddButton
+import com.sojibhuiya.jarves.ui.components.MuseSwitch
+import com.sojibhuiya.jarves.ui.components.MuseIconAction
+import com.sojibhuiya.jarves.ui.components.MuseCard
+import com.sojibhuiya.jarves.ui.components.MuseTopBar
+import com.sojibhuiya.jarves.ui.components.MusePrimaryButton
+import com.sojibhuiya.jarves.ui.components.MuseSecondaryButton
+import com.sojibhuiya.jarves.ui.components.MuseTextAction
+import com.sojibhuiya.jarves.ui.components.MuseTextField
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
-import com.sojibhuiya.jarves.ui.theme.JarvesColors
-import com.sojibhuiya.jarves.ui.theme.JarvesDimens
+import com.sojibhuiya.jarves.ui.theme.MuseColors
+import com.sojibhuiya.jarves.ui.theme.MuseDimens
 import com.sojibhuiya.jarves.youtube.YouTubeApiKeyStore
 import kotlinx.coroutines.launch
 
@@ -77,7 +76,7 @@ import kotlinx.coroutines.launch
  *
  * Persistence is delegated to [ApiProviderRepository]: every action replaces the visible list
  * with the freshly persisted records, so list, counters and storage cannot disagree. The
- * provider's credential is only ever shown masked; the edit form never decrypts a stored key.
+ * provider's credential is never displayed in the list; the edit form never decrypts a stored key.
  */
 @Composable
 fun ApiProvidersScreen(
@@ -152,37 +151,38 @@ fun ApiProvidersScreen(
     Box(
         Modifier
             .fillMaxSize()
-            .background(JarvesColors.Background)
+            .background(MuseColors.Background)
     ) {
         Column(
             Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .navigationBarsPadding()
-                .padding(horizontal = JarvesDimens.ScreenPadding)
+                .padding(horizontal = MuseDimens.ScreenPadding)
         ) {
-            Spacer(Modifier.height(4.dp))
-            JarvesBackRow(onBack = onBack)
+            Spacer(Modifier.height(8.dp))
+            MuseTopBar(title = "API Keys", onBack = onBack)
 
-            // ---- Header: title + dynamic counts on the left, compact "+ Add" on the right ----
+            // ---- Section label + dynamic counts on the left, compact "+ Add" on the right ----
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp, bottom = 12.dp),
+                    .padding(top = 20.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "API Providers",
-                        color = JarvesColors.TextPrimary,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = "SAVED PROVIDERS",
+                        color = MuseColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.6.sp
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = totalLabel(records),
-                        color = JarvesColors.TextMuted,
-                        fontSize = 11.5.sp,
+                        color = MuseColors.TextSecondary,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -191,11 +191,11 @@ fun ApiProvidersScreen(
                     androidx.compose.material3.CircularProgressIndicator(
                         modifier = Modifier.size(13.dp),
                         strokeWidth = 1.5.dp,
-                        color = JarvesColors.TextMuted
+                        color = MuseColors.TextMuted
                     )
                     Spacer(Modifier.width(10.dp))
                 }
-                CompactAddButton(onClick = ::openAddForm)
+                MuseAddButton(onClick = ::openAddForm)
             }
 
             if (message != null) {
@@ -219,7 +219,7 @@ fun ApiProvidersScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(JarvesDimens.ItemGap)
+                        verticalArrangement = Arrangement.spacedBy(MuseDimens.ItemGap)
                     ) {
                         items(records.orEmpty(), key = { it.id }) { record ->
                             ProviderCard(
@@ -248,7 +248,7 @@ fun ApiProvidersScreen(
                             Text(
                                 text = "Keys are encrypted with Android Keystore (AES-GCM) before they are saved. " +
                                     "Only integrated providers can be used by Jarves today.",
-                                color = JarvesColors.TextMuted,
+                                color = MuseColors.TextMuted,
                                 fontSize = 10.5.sp,
                                 lineHeight = 15.sp
                             )
@@ -339,22 +339,22 @@ private fun MessageBanner(text: String, isError: Boolean, onDismiss: () -> Unit)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
-            .background(if (isError) JarvesColors.DangerSoft else JarvesColors.SuccessSoft)
+            .clip(RoundedCornerShape(MuseDimens.ControlRadius))
+            .background(if (isError) MuseColors.DangerSoft else MuseColors.SuccessSoft)
             .clickable(onClickLabel = "Dismiss message", onClick = onDismiss)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = text,
-            color = if (isError) JarvesColors.Danger else JarvesColors.Success,
+            color = if (isError) MuseColors.Danger else MuseColors.Success,
             fontSize = 11.5.sp,
             modifier = Modifier.weight(1f)
         )
         Icon(
             imageVector = JarvesIcons.X,
             contentDescription = null,
-            tint = JarvesColors.TextMuted,
+            tint = MuseColors.TextMuted,
             modifier = Modifier.size(12.dp)
         )
     }
@@ -372,27 +372,27 @@ private fun LoadingRow() {
         androidx.compose.material3.CircularProgressIndicator(
             modifier = Modifier.size(14.dp),
             strokeWidth = 1.5.dp,
-            color = JarvesColors.Accent
+            color = MuseColors.Accent
         )
         Spacer(Modifier.width(10.dp))
-        Text("Loading saved providers…", color = JarvesColors.TextMuted, fontSize = 11.5.sp)
+        Text("Loading saved providers…", color = MuseColors.TextMuted, fontSize = 11.5.sp)
     }
 }
 
 @Composable
 private fun LoadErrorCard(message: String, onRetry: () -> Unit) {
-    JarvesCard(modifier = Modifier.padding(top = 8.dp)) {
-        Column(Modifier.padding(JarvesDimens.CardPadding)) {
-            Text(message, color = JarvesColors.Danger, fontSize = 11.5.sp, lineHeight = 16.sp)
+    MuseCard(modifier = Modifier.padding(top = 8.dp)) {
+        Column(Modifier.padding(MuseDimens.CardPadding)) {
+            Text(message, color = MuseColors.Danger, fontSize = 11.5.sp, lineHeight = 16.sp)
             Spacer(Modifier.height(4.dp))
-            JarvesTextAction("Retry", onClick = onRetry, modifier = Modifier.align(Alignment.End))
+            MuseTextAction("Retry", onClick = onRetry, modifier = Modifier.align(Alignment.End))
         }
     }
 }
 
 @Composable
 private fun EmptyState(onAdd: () -> Unit) {
-    JarvesCard(modifier = Modifier.padding(top = 8.dp)) {
+    MuseCard(modifier = Modifier.padding(top = 8.dp)) {
         Column(
             Modifier
                 .fillMaxWidth()
@@ -402,24 +402,24 @@ private fun EmptyState(onAdd: () -> Unit) {
             Icon(
                 imageVector = JarvesIcons.KeyRound,
                 contentDescription = null,
-                tint = JarvesColors.TextMuted,
+                tint = MuseColors.TextMuted,
                 modifier = Modifier.size(22.dp)
             )
             Spacer(Modifier.height(10.dp))
             Text(
                 "No API providers added yet",
-                color = JarvesColors.TextSecondary,
+                color = MuseColors.TextSecondary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(3.dp))
             Text(
                 "Add a Voice API or General AI API to get started.",
-                color = JarvesColors.TextMuted,
+                color = MuseColors.TextMuted,
                 fontSize = 11.sp
             )
             Spacer(Modifier.height(14.dp))
-            CompactAddButton(onClick = onAdd, label = "Add")
+            MuseAddButton(onClick = onAdd, label = "Add")
         }
     }
 }
@@ -434,15 +434,15 @@ private fun ProviderCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    JarvesCard {
-        Column(Modifier.padding(JarvesDimens.CardPadding)) {
+    MuseCard {
+        Column(Modifier.padding(MuseDimens.CardPadding)) {
             // Row 1: icon · name · the single enable/disable control
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CategoryBadge(record.category)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = record.name,
-                    color = if (record.enabled) JarvesColors.TextPrimary else JarvesColors.TextSecondary,
+                    color = if (record.enabled) MuseColors.TextPrimary else MuseColors.TextSecondary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -450,7 +450,7 @@ private fun ProviderCard(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(8.dp))
-                CompactSwitch(
+                MuseSwitch(
                     checked = record.enabled,
                     onCheckedChange = onToggle,
                     contentDescription = if (record.enabled) {
@@ -465,14 +465,14 @@ private fun ProviderCard(
 
             // Row 2: category · integration status (state is conveyed by the switch, not text)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(record.category.label, color = JarvesColors.TextMuted, fontSize = 11.sp)
-                Text(" · ", color = JarvesColors.TextMuted, fontSize = 11.sp)
+                Text(record.category.label, color = MuseColors.TextMuted, fontSize = 11.sp)
+                Text(" · ", color = MuseColors.TextMuted, fontSize = 11.sp)
                 Text(
                     text = integration.label,
                     color = if (integration == IntegrationStatus.INTEGRATED) {
-                        JarvesColors.Success
+                        MuseColors.Success
                     } else {
-                        JarvesColors.TextMuted
+                        MuseColors.TextMuted
                     },
                     fontSize = 11.sp,
                     maxLines = 1,
@@ -483,28 +483,27 @@ private fun ProviderCard(
             // Row 3: masked key + compact icon actions
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = record.maskedApiKey(),
-                    color = JarvesColors.TextSecondary,
+                    text = "Key hidden · encrypted on this device",
+                    color = MuseColors.TextSecondary,
                     fontSize = 11.5.sp,
-                    fontFamily = FontFamily.Monospace,
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
-                IconAction(
+                MuseIconAction(
                     icon = JarvesIcons.Pencil,
                     contentDescription = "Edit ${record.name}",
                     onClick = onEdit,
-                    tint = JarvesColors.TextSecondary
+                    tint = MuseColors.TextSecondary
                 )
                 // Clear gap so the two 44 dp surfaces never touch or visually merge.
-                Spacer(Modifier.width(JarvesDimens.ButtonGap))
-                IconAction(
+                Spacer(Modifier.width(MuseDimens.ButtonGap))
+                MuseIconAction(
                     icon = JarvesIcons.Trash,
                     contentDescription = "Delete ${record.name}",
                     onClick = onDelete,
-                    tint = JarvesColors.Danger,
-                    background = JarvesColors.ButtonDanger,
-                    borderColor = JarvesColors.ButtonDangerBorder
+                    tint = MuseColors.Danger,
+                    background = MuseColors.ButtonDanger,
+                    borderColor = MuseColors.ButtonDangerBorder
                 )
             }
         }
@@ -517,14 +516,14 @@ private fun CategoryBadge(category: ApiCategory) {
         modifier = Modifier
             .size(26.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(JarvesColors.SurfaceMuted)
-            .border(1.dp, JarvesColors.Border, RoundedCornerShape(8.dp)),
+            .background(MuseColors.SurfaceMuted)
+            .border(1.dp, MuseColors.Border, RoundedCornerShape(8.dp)),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = category.icon(),
             contentDescription = null,
-            tint = if (category == ApiCategory.VOICE) JarvesColors.Accent else JarvesColors.TextSecondary,
+            tint = MuseColors.IconDefault,
             modifier = Modifier.size(14.dp)
         )
     }
@@ -542,21 +541,21 @@ private fun DeleteConfirmationDialog(
         Column(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(JarvesDimens.CardRadius))
-                .background(JarvesColors.Surface)
-                .border(1.dp, JarvesColors.Border, RoundedCornerShape(JarvesDimens.CardRadius))
+                .clip(RoundedCornerShape(MuseDimens.CardRadius))
+                .background(MuseColors.Surface)
+                .border(1.dp, MuseColors.Border, RoundedCornerShape(MuseDimens.CardRadius))
                 .padding(18.dp)
         ) {
             Text(
                 "Delete ${record.name}?",
-                color = JarvesColors.TextPrimary,
+                color = MuseColors.TextPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 "This removes the saved provider and its encrypted API key from this device. This cannot be undone.",
-                color = JarvesColors.TextSecondary,
+                color = MuseColors.TextSecondary,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
             )
@@ -566,19 +565,19 @@ private fun DeleteConfirmationDialog(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                JarvesTextAction("Cancel", onClick = onDismiss, color = JarvesColors.TextSecondary)
+                MuseTextAction("Cancel", onClick = onDismiss, color = MuseColors.TextSecondary)
                 Spacer(Modifier.width(4.dp))
                 Box(
                     modifier = Modifier
-                        .height(JarvesDimens.HeaderButtonHeight)
-                        .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
-                        .background(JarvesColors.DangerSoft)
-                        .border(1.dp, JarvesColors.Danger.copy(alpha = 0.45f), RoundedCornerShape(JarvesDimens.ControlRadius))
+                        .height(MuseDimens.HeaderButtonHeight)
+                        .clip(RoundedCornerShape(MuseDimens.ControlRadius))
+                        .background(MuseColors.DangerSoft)
+                        .border(1.dp, MuseColors.Danger.copy(alpha = 0.45f), RoundedCornerShape(MuseDimens.ControlRadius))
                         .clickable(onClickLabel = "Delete", onClick = onConfirm)
                         .padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Delete", color = JarvesColors.Danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Delete", color = MuseColors.Danger, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -622,29 +621,29 @@ private fun ApiProviderFormDialog(
                 .padding(horizontal = 16.dp)
                 .imePadding()
                 .heightIn(max = 580.dp)
-                .clip(RoundedCornerShape(JarvesDimens.CardRadius))
-                .background(JarvesColors.Surface)
-                .border(1.dp, JarvesColors.Border, RoundedCornerShape(JarvesDimens.CardRadius))
+                .clip(RoundedCornerShape(MuseDimens.CardRadius))
+                .background(MuseColors.Surface)
+                .border(1.dp, MuseColors.Border, RoundedCornerShape(MuseDimens.CardRadius))
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
             Text(
                 text = if (isEdit) "Edit API" else "Add API",
-                color = JarvesColors.TextPrimary,
+                color = MuseColors.TextPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(2.dp))
             Text(
                 text = if (isEdit) "Update the name, type or key." else "Connect a voice or general AI provider.",
-                color = JarvesColors.TextMuted,
+                color = MuseColors.TextMuted,
                 fontSize = 11.sp
             )
 
             Spacer(Modifier.height(16.dp))
             FieldLabel("API NAME")
             Spacer(Modifier.height(6.dp))
-            JarvesTextField(
+            MuseTextField(
                 value = name,
                 onValueChange = {
                     name = it.take(ApiProviderLimits.MAX_NAME_LENGTH)
@@ -658,7 +657,7 @@ private fun ApiProviderFormDialog(
             Spacer(Modifier.height(12.dp))
             FieldLabel(if (isEdit) "REPLACE API KEY" else "API KEY")
             Spacer(Modifier.height(6.dp))
-            JarvesTextField(
+            MuseTextField(
                 value = apiKey,
                 onValueChange = {
                     apiKey = it
@@ -673,7 +672,7 @@ private fun ApiProviderFormDialog(
                     PasswordVisualTransformation()
                 },
                 trailing = {
-                    JarvesTextAction(
+                    MuseTextAction(
                         text = if (keyVisible) "Hide" else "Show",
                         onClick = { keyVisible = !keyVisible }
                     )
@@ -694,7 +693,7 @@ private fun ApiProviderFormDialog(
 
             formError?.let {
                 Spacer(Modifier.height(2.dp))
-                Text(it, color = JarvesColors.Danger, fontSize = 11.sp)
+                Text(it, color = MuseColors.Danger, fontSize = 11.sp)
             }
 
             Spacer(Modifier.height(16.dp))
@@ -703,12 +702,12 @@ private fun ApiProviderFormDialog(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                JarvesSecondaryButton(
+                MuseSecondaryButton(
                     text = "Cancel",
                     onClick = { if (!saving) onDismiss() }
                 )
                 Spacer(Modifier.width(8.dp))
-                JarvesPrimaryButton(
+                MusePrimaryButton(
                     text = if (saving) "Saving…" else "Save",
                     enabled = !saving,
                     onClick = {
@@ -717,11 +716,11 @@ private fun ApiProviderFormDialog(
                         formError = null
                         if (name.trim().isEmpty()) {
                             nameError = "API Name is required"
-                            return@JarvesPrimaryButton
+                            return@MusePrimaryButton
                         }
                         if (!isEdit && apiKey.trim().isEmpty()) {
                             keyError = "API Key is required"
-                            return@JarvesPrimaryButton
+                            return@MusePrimaryButton
                         }
                         saving = true
                         onSave(name, apiKey, category) { error ->
@@ -742,7 +741,7 @@ private fun ApiProviderFormDialog(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "Keys are encrypted with Android Keystore (AES-GCM) and are never shown in full.",
-                color = JarvesColors.TextMuted,
+                color = MuseColors.TextMuted,
                 fontSize = 10.sp
             )
         }
@@ -753,7 +752,7 @@ private fun ApiProviderFormDialog(
 private fun FieldLabel(text: String) {
     Text(
         text = text,
-        color = JarvesColors.TextMuted,
+        color = MuseColors.TextMuted,
         fontSize = 10.sp,
         fontWeight = FontWeight.Medium,
         letterSpacing = 0.8.sp
@@ -765,12 +764,12 @@ private fun CategoryOptionRow(category: ApiCategory, selected: Boolean, onClick:
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(JarvesDimens.ControlRadius))
-            .background(if (selected) JarvesColors.AccentSoft else JarvesColors.ButtonNeutral)
+            .clip(RoundedCornerShape(MuseDimens.ControlRadius))
+            .background(if (selected) MuseColors.AccentSoft else MuseColors.ButtonNeutral)
             .border(
                 width = 1.dp,
-                color = if (selected) JarvesColors.Accent.copy(alpha = 0.55f) else JarvesColors.ButtonNeutralBorder,
-                shape = RoundedCornerShape(JarvesDimens.ControlRadius)
+                color = if (selected) MuseColors.Accent.copy(alpha = 0.55f) else MuseColors.ButtonNeutralBorder,
+                shape = RoundedCornerShape(MuseDimens.ControlRadius)
             )
             .clickable(onClickLabel = category.label, onClick = onClick)
             .semantics {
@@ -782,21 +781,21 @@ private fun CategoryOptionRow(category: ApiCategory, selected: Boolean, onClick:
         Icon(
             imageVector = category.icon(),
             contentDescription = null,
-            tint = if (selected) JarvesColors.Accent else JarvesColors.TextSecondary,
-            modifier = Modifier.size(JarvesDimens.IconSmall)
+            tint = if (selected) MuseColors.Accent else MuseColors.TextSecondary,
+            modifier = Modifier.size(MuseDimens.IconSmall)
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 text = category.label,
-                color = if (selected) JarvesColors.Accent else JarvesColors.TextPrimary,
+                color = if (selected) MuseColors.Accent else MuseColors.TextPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(1.dp))
             Text(
                 text = category.description,
-                color = JarvesColors.TextMuted,
+                color = MuseColors.TextMuted,
                 fontSize = 10.5.sp,
                 lineHeight = 14.sp
             )
@@ -806,7 +805,7 @@ private fun CategoryOptionRow(category: ApiCategory, selected: Boolean, onClick:
                 Modifier
                     .size(6.dp)
                     .clip(RoundedCornerShape(3.dp))
-                    .background(JarvesColors.Accent)
+                    .background(MuseColors.Accent)
             )
         }
     }
@@ -826,7 +825,7 @@ private fun YouTubeKeyCard(store: YouTubeApiKeyStore) {
 
     LaunchedEffect(Unit) { saved = store.hasKey() }
 
-    JarvesCard {
+    MuseCard {
         Column(Modifier.padding(16.dp)) {
             Text(
                 "YouTube",
@@ -837,7 +836,7 @@ private fun YouTubeKeyCard(store: YouTubeApiKeyStore) {
             Spacer(Modifier.height(4.dp))
             Text(
                 "ভিডিও খোঁজার জন্য YouTube Data API key লাগে। Google Cloud থেকে ফ্রি key বানিয়ে এখানে দিন।",
-                color = JarvesColors.TextMuted,
+                color = MuseColors.TextMuted,
                 fontSize = 12.sp,
                 lineHeight = 17.sp
             )
@@ -845,19 +844,19 @@ private fun YouTubeKeyCard(store: YouTubeApiKeyStore) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Key সংরক্ষিত আছে",
-                    color = JarvesColors.Accent,
+                    color = MuseColors.Accent,
                     fontSize = 12.sp
                 )
             }
             Spacer(Modifier.height(10.dp))
-            JarvesTextField(
+            MuseTextField(
                 value = keyInput,
                 onValueChange = { keyInput = it; message = null },
                 placeholder = "YouTube API key",
                 visualTransformation = PasswordVisualTransformation()
             )
             Spacer(Modifier.height(10.dp))
-            JarvesPrimaryButton(
+            MusePrimaryButton(
                 text = if (saving) "সংরক্ষণ হচ্ছে…" else "সংরক্ষণ করুন",
                 onClick = {
                     scope.launch {
@@ -876,7 +875,7 @@ private fun YouTubeKeyCard(store: YouTubeApiKeyStore) {
             )
             message?.let {
                 Spacer(Modifier.height(8.dp))
-                Text(it, color = JarvesColors.TextMuted, fontSize = 12.sp)
+                Text(it, color = MuseColors.TextMuted, fontSize = 12.sp)
             }
         }
     }

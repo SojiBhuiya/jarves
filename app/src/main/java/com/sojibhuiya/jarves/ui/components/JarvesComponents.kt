@@ -849,7 +849,8 @@ fun NavigationDrawer(
                     icon = JarvesIcons.Settings,
                     label = "Settings",
                     selected = currentRoute == JarvesNavigation.SETTINGS ||
-                        currentRoute == JarvesNavigation.API_PROVIDERS,
+                        currentRoute == JarvesNavigation.API_PROVIDERS ||
+                        currentRoute == JarvesNavigation.SKILLS,
                     onClick = { onNavigate(JarvesNavigation.SETTINGS) }
                 )
             }
@@ -1014,6 +1015,8 @@ object JarvesNavigation {
     const val API_PROVIDERS = "api_providers"
     // 0.2.40: Plugins is a separate screen, opened from the drawer — NOT inside Settings.
     const val PLUGINS = "plugins"
+    /** Skills has its own destination and never depends on the Plugins screen. */
+    const val SKILLS = "skills"
     // 0.2.43: Projects is a separate screen, opened from the drawer sidebar.
     const val PROJECTS = "projects"
     // 0.2.47: Memory is a separate screen, opened from the home page's

@@ -157,6 +157,7 @@ import com.sojibhuiya.jarves.plugins.PluginRegistry
 import com.sojibhuiya.jarves.plugins.PluginRunners
 import com.sojibhuiya.jarves.plugins.SkillRegistry
 import com.sojibhuiya.jarves.ui.plugins.PluginsScreen
+import com.sojibhuiya.jarves.ui.plugins.SkillsScreen
 import com.sojibhuiya.jarves.noor.NoorLinkClient
 import com.sojibhuiya.jarves.noor.NoorMessage
 import com.sojibhuiya.jarves.ui.projects.ProjectsScreen
@@ -170,6 +171,7 @@ import com.sojibhuiya.jarves.ui.components.JarvesIconTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesNavigation
 import com.sojibhuiya.jarves.ui.components.JarvesTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesTextField
+import com.sojibhuiya.jarves.ui.components.MuseTopBar
 import com.sojibhuiya.jarves.ui.components.SectionLabel
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.home.Avatar3dController
@@ -191,6 +193,8 @@ import com.sojibhuiya.jarves.ui.home.YourWorldDialog
 import com.sojibhuiya.jarves.ui.home.demoYourWorldItems
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
 import com.sojibhuiya.jarves.ui.theme.JarvesDimens
+import com.sojibhuiya.jarves.ui.theme.MuseColors
+import com.sojibhuiya.jarves.ui.theme.MuseDimens
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -255,25 +259,21 @@ private fun AgiApp() {
     // Settings-owned child screens return to Settings; Home-owned ones keep
     // returning Home. The flag is reset whenever Home is entered.
     var settingsChildReturnToSettings by remember { mutableStateOf(false) }
-    var pluginsSkillsOnly by remember { mutableStateOf(false) }
 
-    fun openSettingsChild(route: String, skillsOnly: Boolean = false) {
+    fun openSettingsChild(route: String) {
         settingsChildReturnToSettings = true
-        pluginsSkillsOnly = skillsOnly
         screen = route
     }
 
     fun returnFromSettingsChild() {
         val returnToSettings = settingsChildReturnToSettings
         settingsChildReturnToSettings = false
-        pluginsSkillsOnly = false
         screen = if (returnToSettings) JarvesNavigation.SETTINGS else JarvesNavigation.HOME
     }
 
     LaunchedEffect(screen) {
         if (screen == JarvesNavigation.HOME) {
             settingsChildReturnToSettings = false
-            pluginsSkillsOnly = false
         }
     }
 
@@ -756,12 +756,9 @@ private fun AgiApp() {
             }
             screen == JarvesNavigation.PROJECTS && selectedProjectId != null ->
                 selectedProjectId = null
-            screen == JarvesNavigation.API_PROVIDERS -> {
-                settingsChildReturnToSettings = false
-                pluginsSkillsOnly = false
-                screen = JarvesNavigation.SETTINGS
-            }
-            screen == JarvesNavigation.PLUGINS -> returnFromSettingsChild()
+            screen == JarvesNavigation.API_PROVIDERS ||
+                screen == JarvesNavigation.PLUGINS ||
+                screen == JarvesNavigation.SKILLS -> returnFromSettingsChild()
             screen == JarvesNavigation.PROJECTS -> returnFromSettingsChild()
             else -> screen = JarvesNavigation.HOME
         }
@@ -2037,11 +2034,7 @@ private fun AgiApp() {
                         )
                         screen == JarvesNavigation.API_PROVIDERS -> ApiProvidersScreen(
                             repository = repository,
-                            onBack = {
-                                settingsChildReturnToSettings = false
-                                pluginsSkillsOnly = false
-                                screen = JarvesNavigation.SETTINGS
-                            },
+                            onBack = { returnFromSettingsChild() },
                             youTubeKeyStore = youTubeKeyStore,
                             onRecordsChanged = { updated ->
                                 providers = updated
@@ -2120,6 +2113,11 @@ private fun AgiApp() {
                                     context.jarvesDataStore.edit { it[PrefKeys.PLUGIN_ENABLED_IDS] = next.joinToString(",") }
                                 }
                             },
+                            connectedIds = connectedPluginIds,
+                            onConnected = { ids -> connectedPluginIds = connectedPluginIds + ids },
+                            onBack = { returnFromSettingsChild() }
+                        )
+                        screen == JarvesNavigation.SKILLS -> SkillsScreen(
                             skills = SkillRegistry.allSkills(),
                             enabledSkillIds = enabledSkillIds,
                             onToggleSkill = { id, checked ->
@@ -2129,9 +2127,7 @@ private fun AgiApp() {
                                     context.jarvesDataStore.edit { it[PrefKeys.SKILL_ENABLED_IDS] = next.joinToString(",") }
                                 }
                             },
-                            onConnected = { ids -> connectedPluginIds = connectedPluginIds + ids },
-                            onBack = { returnFromSettingsChild() },
-                            skillsOnly = pluginsSkillsOnly
+                            onBack = { returnFromSettingsChild() }
                         )
                         screen == JarvesNavigation.MEMORY -> MemoryScreen(
                             conversations = conversations,
@@ -2211,7 +2207,7 @@ private fun AgiApp() {
                             onBack = { screen = JarvesNavigation.HOME },
                             onOpenApiProviders = { openSettingsChild(JarvesNavigation.API_PROVIDERS) },
                             onOpenProjects = { openSettingsChild(JarvesNavigation.PROJECTS) },
-                            onOpenSkills = { openSettingsChild(JarvesNavigation.PLUGINS, skillsOnly = true) },
+                            onOpenSkills = { openSettingsChild(JarvesNavigation.SKILLS) },
                             onOpenPlugins = { openSettingsChild(JarvesNavigation.PLUGINS) },
                             voiceMode = voiceMode,
                             liveVoice = liveVoice,
@@ -2327,19 +2323,16 @@ private fun AgiApp() {
                             onOpenMemory = { screen = JarvesNavigation.MEMORY },
                             onOpenSkills = {
                                 settingsChildReturnToSettings = false
-                                pluginsSkillsOnly = false
-                                screen = JarvesNavigation.PLUGINS
+                                screen = JarvesNavigation.SKILLS
                             },
                             // 0.2.49: PROJECTS sits directly below SKILLS in
                             // the SYSTEM MODULES box — no separate nav box.
                             onOpenProjects = {
                                 settingsChildReturnToSettings = false
-                                pluginsSkillsOnly = false
                                 screen = JarvesNavigation.PROJECTS
                             },
                             onOpenSettings = {
                                 settingsChildReturnToSettings = false
-                                pluginsSkillsOnly = false
                                 screen = JarvesNavigation.SETTINGS
                             },
                             onOpenChat = { homePopup = HomePopup.CHAT },
@@ -2464,27 +2457,27 @@ private fun NameSetup(value: String, onChange: (String) -> Unit, onSave: () -> U
     }
 }
 
-private val SettingsUiBackground = Color(0xFFF6F6F8)
-private val SettingsUiCard = Color(0xFFFFFFFF)
-private val SettingsUiIconBackground = Color(0xFFF1F1F3)
-private val SettingsUiText = Color(0xFF111111)
-private val SettingsUiSubtitle = Color(0xFF6E6E73)
-private val SettingsUiMuted = Color(0xFF8E8E93)
-private val SettingsUiSection = Color(0xFF8A8A8E)
-private val SettingsUiBorder = Color(0xFFE5E5E7)
-private val SettingsUiDivider = Color(0xFFE5E5E7)
-private val SettingsUiChevron = Color(0xFFB0B0B5)
-private val SettingsUiIcon = Color(0xFF1C1C1E)
+private val SettingsUiBackground = MuseColors.Background
+private val SettingsUiCard = MuseColors.Card
+private val SettingsUiIconBackground = MuseColors.IconBackground
+private val SettingsUiText = MuseColors.TextPrimary
+private val SettingsUiSubtitle = MuseColors.TextSecondary
+private val SettingsUiMuted = MuseColors.TextMuted
+private val SettingsUiSection = MuseColors.TextMuted
+private val SettingsUiBorder = MuseColors.Border
+private val SettingsUiDivider = MuseColors.Divider
+private val SettingsUiChevron = MuseColors.Chevron
+private val SettingsUiIcon = MuseColors.IconDefault
 
-/** A white grouped list surface used only by the light Settings redesign. */
+/** Rounded dark-grey grouped list surface used by the Muse-style Settings screen. */
 @Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(MuseDimens.CardRadius))
             .background(SettingsUiCard)
-            .border(1.dp, SettingsUiBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, SettingsUiBorder, RoundedCornerShape(MuseDimens.CardRadius))
     ) {
         content()
     }
@@ -2493,11 +2486,11 @@ private fun SettingsCard(content: @Composable () -> Unit) {
 @Composable
 private fun SettingsSectionLabel(text: String) {
     Text(
-        text = text,
+        text = text.uppercase(),
         color = SettingsUiSection,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 0.4.sp,
+        letterSpacing = 0.6.sp,
         modifier = Modifier.padding(bottom = 8.dp)
     )
 }
@@ -2551,7 +2544,7 @@ private fun SettingsRow(
                         text = title,
                         color = if (enabled) SettingsUiText else SettingsUiMuted,
                         fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
@@ -2702,11 +2695,15 @@ private fun SettingsScreen(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
     ) {
+        Spacer(Modifier.height(8.dp))
+        MuseTopBar(
+            title = if (aboutOpen) "About" else "Settings",
+            onBack = { if (aboutOpen) aboutOpen = false else onBack() }
+        )
         if (aboutOpen) {
             SettingsAboutContent(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(top = 20.dp),
                 versionName = displayVersion,
-                onBack = { aboutOpen = false },
                 onOpenDeveloper = {
                     aboutOpen = false
                     developerPopupOpen = true
@@ -2718,16 +2715,8 @@ private fun SettingsScreen(
                 Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
+                    .padding(top = 20.dp)
             ) {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    text = "Settings",
-                    color = SettingsUiText,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 24.dp)
-                )
-
                 SettingsSectionLabel("WORKSPACE")
                 SettingsCard {
                     if (editingName) {
@@ -2959,11 +2948,10 @@ private fun SettingsScreen(
     }
 }
 
-/** About is a light panel so the main Settings list can stay exactly like the reference. */
+/** About content keeps the existing version, battery and developer controls in the dark style. */
 @Composable
 private fun SettingsAboutContent(
     versionName: String,
-    onBack: () -> Unit,
     onOpenDeveloper: () -> Unit,
     onVersionTap: () -> Unit,
     modifier: Modifier = Modifier
@@ -2973,17 +2961,6 @@ private fun SettingsAboutContent(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
     ) {
-        Spacer(Modifier.height(12.dp))
-        TextButton(onClick = onBack) {
-            Text("Back", color = SettingsUiText, fontSize = 14.sp)
-        }
-        Text(
-            text = "About",
-            color = SettingsUiText,
-            fontSize = 34.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
-        )
         Text(
             text = "Version, privacy and terms",
             color = SettingsUiSubtitle,
@@ -3043,13 +3020,7 @@ private fun BatteryOptimizationOption(light: Boolean = false, forceShow: Boolean
 
     Spacer(Modifier.height(JarvesDimens.SectionGap))
     if (light) {
-        Text(
-            text = "Battery optimization",
-            color = SettingsUiSection,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+        SettingsSectionLabel("BATTERY OPTIMIZATION")
     } else {
         SectionLabel("ব্যাটারি অপ্টিমাইজেশন")
     }
@@ -3057,12 +3028,12 @@ private fun BatteryOptimizationOption(light: Boolean = false, forceShow: Boolean
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(if (light) 16.dp else JarvesDimens.CardRadius))
+            .clip(RoundedCornerShape(if (light) MuseDimens.CardRadius else JarvesDimens.CardRadius))
             .background(if (light) SettingsUiCard else JarvesColors.Surface)
             .border(
                 1.dp,
                 if (light) SettingsUiBorder else JarvesColors.Border,
-                RoundedCornerShape(if (light) 16.dp else JarvesDimens.CardRadius)
+                RoundedCornerShape(if (light) MuseDimens.CardRadius else JarvesDimens.CardRadius)
             )
     ) {
         Column(Modifier.padding(JarvesDimens.CardPadding)) {

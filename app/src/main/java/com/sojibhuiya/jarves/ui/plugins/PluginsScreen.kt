@@ -1,6 +1,7 @@
 package com.sojibhuiya.jarves.ui.plugins
 
-import androidx.compose.foundation.clickable
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,133 +9,200 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.annotation.DrawableRes
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.sojibhuiya.jarves.noor.NoorLinkClient
+import com.sojibhuiya.jarves.noor.NoorLinkConnection
 import com.sojibhuiya.jarves.plugins.PluginDisplay
 import com.sojibhuiya.jarves.plugins.PluginManifest
 import com.sojibhuiya.jarves.plugins.PluginStatus
-import com.sojibhuiya.jarves.plugins.SkillDefinition
-import com.sojibhuiya.jarves.plugins.SkillDisplay
 import com.sojibhuiya.jarves.plugins.iconResForPlugin
-import com.sojibhuiya.jarves.plugins.iconResForSkill
 import com.sojibhuiya.jarves.plugins.pluginDisplay
-import com.sojibhuiya.jarves.plugins.skillDisplay
+import com.sojibhuiya.jarves.ui.components.MuseAlertDialog
+import com.sojibhuiya.jarves.ui.components.MuseCard
+import com.sojibhuiya.jarves.ui.components.MuseRow
+import com.sojibhuiya.jarves.ui.components.MuseSectionLabel
+import com.sojibhuiya.jarves.ui.components.MuseSearchField
+import com.sojibhuiya.jarves.ui.components.MuseSegmentedControl
+import com.sojibhuiya.jarves.ui.components.MuseSwitch
+import com.sojibhuiya.jarves.ui.components.MuseTopBar
+import com.sojibhuiya.jarves.ui.icons.JarvesIcons
+import com.sojibhuiya.jarves.ui.theme.MuseColors
 
 /**
- * 0.2.42 — Plugins screen, clean English store-style list.
+ * Connector-style Plugins page. Skills deliberately live on their own [SkillsScreen].
  *
- * The list shows one short line per plugin or skill: its own brand icon,
- * the name, one line, a status chip and a toggle. The full overview lives
- * in the detail view, opened by tapping a card. All text on this screen
- * is English. The Saree Seller skill itself still talks to customers in
- * Bengali — that is the skill wording, not this screen.
- *
- * 0.2.42: the Connect button works — it opens the Connect flow, where the
- * user signs in to the service itself. A connection is shown only after
- * the provider really granted it; tokens are stored as ciphertext only.
- *
- * A SEPARATE screen, opened from the main screen — NOT inside Settings.
- * The blocked Settings redesign (0.2.20) is not touched.
- *
- * The screen itself holds no state except which detail is open: the
- * caller passes the plugins, the skills and the enabled sets, and gets
- * the toggles back.
+ * The list keeps the existing enable switches and detail dialogs. A Connect action opens the
+ * real [PluginConnectDialog]; it never marks a plugin connected by itself. Blocked plugins open
+ * their details instead of offering a connection action that cannot complete.
  */
 @Composable
 fun PluginsScreen(
     plugins: List<PluginManifest>,
     enabledIds: Set<String>,
     onTogglePlugin: (String, Boolean) -> Unit,
-    skills: List<SkillDefinition>,
-    enabledSkillIds: Set<String>,
-    onToggleSkill: (String, Boolean) -> Unit,
+    connectedIds: Set<String> = emptySet(),
     onConnected: (Set<String>) -> Unit,
-    onBack: () -> Unit,
-    /** Open only the existing Skills section when Settings' Skills row is used. */
-    skillsOnly: Boolean = false
+    onBack: () -> Unit
 ) {
+    val context = LocalContext.current.applicationContext
+    val noorClient = remember { NoorLinkClient(context) }
+    val noorConnection by NoorLinkConnection.status.collectAsState()
+    var noorConnected by remember { mutableStateOf(false) }
+    var noorLoaded by remember { mutableStateOf(false) }
+    var noorDetailsOpen by remember { mutableStateOf(false) }
     var selectedPlugin by remember { mutableStateOf<PluginManifest?>(null) }
-    var selectedSkill by remember { mutableStateOf<SkillDefinition?>(null) }
     var connectPlugin by remember { mutableStateOf<PluginManifest?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedTab by remember { mutableStateOf(0) }
+
+    LaunchedEffect(noorClient) {
+        val token = runCatching { noorClient.savedToken() }.getOrNull()
+        noorConnected = token != null
+        noorLoaded = true
+    }
+
+    val query = searchQuery.trim().lowercase()
+    val connectedOnly = selectedTab == 1
+    val visiblePlugins = plugins.filter { plugin ->
+        val display = pluginDisplay(plugin)
+        val matchesQuery = query.isEmpty() ||
+            display.name.lowercase().contains(query) ||
+            display.tagline.lowercase().contains(query)
+        matchesQuery && (!connectedOnly || isPluginConnected(plugin, connectedIds))
+    }
+    val noorMatchesQuery = query.isEmpty() ||
+        "noor link".contains(query) ||
+        "connect this app to noor mcp and receive messages".contains(query)
+    val showNoor = noorMatchesQuery && (!connectedOnly || noorConnected)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .background(MuseColors.Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp)
     ) {
-        Text(
-            text = if (skillsOnly) "Skills" else "Plugins",
-            style = MaterialTheme.typography.headlineMedium
-        )
-        Text(
-            text = if (skillsOnly) "Custom instructions and capabilities." else "Only enabled plugins can act.",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        if (!skillsOnly) {
-            NoorLinkCard()
-            for (plugin in plugins) {
-                PluginRow(
-                    plugin = plugin,
-                    enabled = plugin.id in enabledIds,
-                    onToggle = { checked -> onTogglePlugin(plugin.id, checked) },
-                    onOpen = { selectedPlugin = plugin }
-                )
+        Spacer(Modifier.height(8.dp))
+        MuseTopBar(title = "Plugins", onBack = onBack)
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 20.dp)
+        ) {
+            Text(
+                text = "Only enabled plugins can act.",
+                color = MuseColors.TextSecondary,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(bottom = 16.dp)
+            )
+            MuseSearchField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(14.dp))
+            MuseSegmentedControl(
+                options = listOf("Available", "Connected"),
+                selectedIndex = selectedTab,
+                onSelect = { selectedTab = it }
+            )
+            Spacer(Modifier.height(22.dp))
+            MuseSectionLabel("CONNECTIONS")
+            MuseCard {
+                if (showNoor) {
+                    NoorLinkPluginRow(
+                        connected = noorConnected,
+                        loaded = noorLoaded,
+                        connection = noorConnection,
+                        onOpen = { noorDetailsOpen = true },
+                        divider = visiblePlugins.isNotEmpty()
+                    )
+                }
+                visiblePlugins.forEachIndexed { index, plugin ->
+                    val display = pluginDisplay(plugin)
+                    val connected = isPluginConnected(plugin, connectedIds)
+                    val blocked = plugin.status == PluginStatus.BLOCKED
+                    val action = if (connected || blocked) "View" else "Connect"
+                    val statusPrefix = when {
+                        connected -> "Connected · "
+                        blocked -> "Blocked · "
+                        else -> ""
+                    }
+                    PluginRow(
+                        plugin = plugin,
+                        display = display,
+                        subtitle = statusPrefix + display.tagline,
+                        action = action,
+                        enabled = plugin.id in enabledIds,
+                        onToggle = { checked -> onTogglePlugin(plugin.id, checked) },
+                        onOpen = { selectedPlugin = plugin },
+                        onAction = {
+                            if (action == "Connect") connectPlugin = plugin
+                            else selectedPlugin = plugin
+                        },
+                        divider = index < visiblePlugins.lastIndex
+                    )
+                }
+                if (!showNoor && visiblePlugins.isEmpty()) {
+                    Text(
+                        text = "No connectors found",
+                        color = MuseColors.TextSecondary,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(20.dp)
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Skills",
-                style = MaterialTheme.typography.headlineMedium
-            )
-            Text(
-                text = "Skills are instructions. No account needed.",
-                style = MaterialTheme.typography.bodyMedium
-            )
+            Spacer(Modifier.height(20.dp))
         }
-        for (skill in skills) {
-            SkillRow(
-                skill = skill,
-                enabled = skill.id in enabledSkillIds,
-                onToggle = { checked -> onToggleSkill(skill.id, checked) },
-                onOpen = { selectedSkill = skill }
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Button(onClick = onBack, modifier = Modifier.fillMaxWidth()) {
-            Text(text = "Back")
-        }
+    }
+
+    if (noorDetailsOpen) {
+        NoorLinkDetailsDialog(
+            client = noorClient,
+            connected = noorConnected,
+            onDismiss = { noorDetailsOpen = false },
+            onConnectionChanged = {
+                noorConnected = it
+                noorLoaded = true
+            }
+        )
     }
     selectedPlugin?.let { plugin ->
         PluginDetailDialog(
             plugin = plugin,
+            connected = isPluginConnected(plugin, connectedIds),
             enabled = plugin.id in enabledIds,
             onToggle = { checked -> onTogglePlugin(plugin.id, checked) },
-            onConnect = { connectPlugin = plugin },
+            onConnect = {
+                selectedPlugin = null
+                connectPlugin = plugin
+            },
             onDismiss = { selectedPlugin = null }
         )
     }
@@ -148,90 +216,76 @@ fun PluginsScreen(
             }
         )
     }
-    selectedSkill?.let { skill ->
-        SkillDetailDialog(
-            skill = skill,
-            enabled = skill.id in enabledSkillIds,
-            onToggle = { checked -> onToggleSkill(skill.id, checked) },
-            onDismiss = { selectedSkill = null }
-        )
-    }
 }
 
-/** One clean list card: icon, name, one line, status chip, toggle. */
+/** Noor Link is a connector row; its details contain the real pairing and disconnect controls. */
+@Composable
+private fun NoorLinkPluginRow(
+    connected: Boolean,
+    loaded: Boolean,
+    connection: com.sojibhuiya.jarves.noor.NoorConnectionStatus,
+    onOpen: () -> Unit,
+    divider: Boolean
+) {
+    val subtitle = when {
+        !loaded -> "Checking saved pairing…"
+        !connected -> "Connect this app to Noor MCP and receive messages."
+        connection.online -> "Connected · receiving messages"
+        else -> "Paired · waiting for connection"
+    }
+    MuseRow(
+        title = "Noor Link",
+        subtitle = subtitle,
+        icon = JarvesIcons.Link,
+        onClick = onOpen,
+        trailing = if (connected) "View" else "Connect",
+        onTrailingClick = onOpen,
+        showChevron = false,
+        divider = divider
+    )
+}
+
+/** One connector row with the existing enable switch and a real View/Connect action. */
 @Composable
 private fun PluginRow(
     plugin: PluginManifest,
+    display: PluginDisplay,
+    subtitle: String,
+    action: String,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
-    onOpen: () -> Unit
+    onOpen: () -> Unit,
+    onAction: () -> Unit,
+    divider: Boolean
 ) {
-    val display = pluginDisplay(plugin)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconTile(iconRes = iconResForPlugin(plugin.id), label = display.name)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = display.name, style = MaterialTheme.typography.titleMedium)
-                Text(text = display.tagline, style = MaterialTheme.typography.bodySmall)
-                Spacer(modifier = Modifier.height(6.dp))
-                StatusChip(status = plugin.status)
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(checked = enabled, onCheckedChange = onToggle)
+    MuseRow(
+        title = display.name,
+        subtitle = subtitle,
+        iconRes = iconResForPlugin(plugin.id),
+        onClick = onOpen,
+        trailing = action,
+        onTrailingClick = onAction,
+        showChevron = false,
+        divider = divider,
+        trailingContent = {
+            MuseSwitch(
+                checked = enabled,
+                onCheckedChange = onToggle,
+                contentDescription = if (enabled) "Disable ${display.name}" else "Enable ${display.name}"
+            )
         }
-    }
+    )
 }
 
-/** One clean list card for a skill: icon, name, one line, toggle. */
-@Composable
-private fun SkillRow(
-    skill: SkillDefinition,
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onOpen: () -> Unit
-) {
-    val display = skillDisplay(skill)
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconTile(iconRes = iconResForSkill(skill.id), label = display.name)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = display.name, style = MaterialTheme.typography.titleMedium)
-                Text(text = display.tagline, style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(checked = enabled, onCheckedChange = onToggle)
-        }
-    }
-}
+private fun isPluginConnected(plugin: PluginManifest, connectedIds: Set<String>): Boolean =
+    plugin.status == PluginStatus.CONNECTED || plugin.id in connectedIds
 
-/**
- * Small rounded white tile holding one brand icon in its own colours —
- * the Facebook logo, the Messenger logo, the Shopify logo, the Jarves
- * logo, the Saree Seller shop mark. The tile is always white so the
- * brand colours show true, like a store listing.
- */
+/** Small brand tile retained for the plugin detail dialog. */
 @Composable
 private fun IconTile(
     @DrawableRes iconRes: Int,
     label: String,
-    size: Dp = 48.dp,
-    iconPadding: Dp = 8.dp
+    size: androidx.compose.ui.unit.Dp = 56.dp
 ) {
     Surface(
         modifier = Modifier.size(size),
@@ -242,53 +296,26 @@ private fun IconTile(
             painter = painterResource(id = iconRes),
             contentDescription = label,
             tint = Color.Unspecified,
-            modifier = Modifier.padding(iconPadding)
+            modifier = Modifier.padding(9.dp)
         )
     }
 }
 
-/** Small status chip: Connected / Not connected / Blocked. */
-@Composable
-private fun StatusChip(status: PluginStatus) {
-    val colors = MaterialTheme.colorScheme
-    val (background, foreground) = when (status) {
-        PluginStatus.CONNECTED -> colors.primaryContainer to colors.onPrimaryContainer
-        PluginStatus.NOT_CONNECTED -> colors.surfaceVariant to colors.onSurfaceVariant
-        PluginStatus.BLOCKED -> colors.errorContainer to colors.onErrorContainer
-    }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = background
-    ) {
-        Text(
-            text = when (status) {
-                PluginStatus.CONNECTED -> "Connected"
-                PluginStatus.NOT_CONNECTED -> "Not connected"
-                PluginStatus.BLOCKED -> "Blocked"
-            },
-            color = foreground,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-        )
-    }
-}
-
-/** Detail view for a plugin: overview, status, permissions, what it needs. */
+/** Detail view for a plugin, including its real enable and connect controls. */
 @Composable
 private fun PluginDetailDialog(
     plugin: PluginManifest,
+    connected: Boolean,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     onConnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val display: PluginDisplay = pluginDisplay(plugin)
-    AlertDialog(
+    val blocked = plugin.status == PluginStatus.BLOCKED
+    MuseAlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(text = "Close") }
-        },
-        title = { Text(text = display.name) },
+        title = display.name,
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -297,20 +324,28 @@ private fun PluginDetailDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconTile(
                         iconRes = iconResForPlugin(plugin.id),
-                        label = display.name,
-                        size = 64.dp,
-                        iconPadding = 10.dp
+                        label = display.name
                     )
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(text = display.tagline, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = display.tagline,
+                        color = MuseColors.TextSecondary,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-                Text(text = display.overview, style = MaterialTheme.typography.bodyMedium)
-                DetailSection(
-                    heading = "Status",
-                    lines = listOf(display.statusLabel + " — " + display.statusReason)
+                Text(text = display.overview, color = MuseColors.TextSecondary, fontSize = 14.sp)
+                Text(
+                    text = "Status: " + when {
+                        connected -> "Connected"
+                        blocked -> "Blocked"
+                        else -> "Not connected"
+                    },
+                    color = if (connected) MuseColors.Success else MuseColors.TextMuted,
+                    fontSize = 13.sp
                 )
                 display.demoNote?.let { note ->
-                    Text(text = note, style = MaterialTheme.typography.bodyMedium)
+                    Text(text = note, color = MuseColors.TextSecondary, fontSize = 13.sp)
                 }
                 if (display.permissions.isNotEmpty()) {
                     DetailSection(heading = "Permissions", lines = display.permissions)
@@ -327,82 +362,51 @@ private fun PluginDetailDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "Enabled",
-                        style = MaterialTheme.typography.bodyMedium,
+                        color = MuseColors.TextPrimary,
+                        fontSize = 14.sp,
                         modifier = Modifier.weight(1f)
                     )
-                    Switch(checked = enabled, onCheckedChange = onToggle)
+                    MuseSwitch(
+                        checked = enabled,
+                        onCheckedChange = onToggle,
+                        contentDescription = if (enabled) "Disable ${display.name}" else "Enable ${display.name}"
+                    )
                 }
-                if (plugin.status != PluginStatus.CONNECTED) {
-                    Button(onClick = onConnect, modifier = Modifier.fillMaxWidth()) {
-                        Text(text = "Connect")
-                    }
+                if (!connected && !blocked) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(2.dp))
+                    com.sojibhuiya.jarves.ui.components.MusePrimaryButton(
+                        text = "Connect",
+                        onClick = onConnect,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Text(
                         text = "Sign in to the service itself — no token to paste by hand.",
-                        style = MaterialTheme.typography.bodySmall
+                        color = MuseColors.TextMuted,
+                        fontSize = 12.sp
                     )
-                }
-            }
-        }
-    )
-}
-
-/** Detail view for a skill: overview and its toggle. */
-@Composable
-private fun SkillDetailDialog(
-    skill: SkillDefinition,
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val display: SkillDisplay = skillDisplay(skill)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(text = "Close") }
-        },
-        title = { Text(text = display.name) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconTile(
-                        iconRes = iconResForSkill(skill.id),
-                        label = display.name,
-                        size = 64.dp,
-                        iconPadding = 10.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Text(text = display.tagline, style = MaterialTheme.typography.bodyMedium)
-                }
-                Text(text = display.overview, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    text = "Talks to customers in Bengali.",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                } else if (blocked) {
                     Text(
-                        text = "Enabled",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
+                        text = display.statusReason,
+                        color = MuseColors.TextMuted,
+                        fontSize = 12.sp
                     )
-                    Switch(checked = enabled, onCheckedChange = onToggle)
                 }
             }
         }
     )
 }
 
-/** One labelled block inside a detail view. */
 @Composable
 private fun DetailSection(heading: String, lines: List<String>) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = heading, style = MaterialTheme.typography.titleSmall)
+        Text(text = heading, color = MuseColors.TextPrimary, fontSize = 14.sp)
         for (line in lines) {
-            Text(text = "• " + line, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = "• $line",
+                color = MuseColors.TextSecondary,
+                fontSize = 13.sp
+            )
         }
     }
 }
-
 
