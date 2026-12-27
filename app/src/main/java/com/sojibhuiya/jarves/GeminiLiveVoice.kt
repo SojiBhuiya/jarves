@@ -577,6 +577,27 @@ internal class GeminiLiveVoice(
     // so calling the assistant by name resumes talking (it is not offline).
     @Volatile private var outputMuted: Boolean = false
 
+    // 0.0.129: a deterministic UI command (chat/settings open/close, sleep)
+    // is handled in code. The audio already streamed to the model, so it
+    // would still answer aloud — claiming "closed" or refusing "I cannot
+    // open settings" while the app does the real action. Suppress that one
+    // model turn: drop its audio and transcript until turnComplete.
+    @Volatile private var suppressModelTurn: Boolean = false
+    @Volatile private var suppressModelTurnAt: Long = 0L
+
+    // Safety expiry: if that turn already ended before detection, never
+    // swallow a later genuine answer.
+    private fun modelTurnSuppressed(): Boolean =
+        suppressModelTurn && System.currentTimeMillis() - suppressModelTurnAt < 8000L
+
+    fun suppressCurrentModelTurn() {
+        suppressModelTurn = true
+        suppressModelTurnAt = System.currentTimeMillis()
+        playbackQueue.clear()
+        lastPlaybackRms = 0f
+        runCatching { player?.pause(); player?.flush(); player?.play() }
+    }
+
     fun setOutputMuted(muted: Boolean) {
         outputMuted = muted
         if (muted) {
@@ -954,6 +975,7 @@ internal class GeminiLiveVoice(
                     val serverContent = root.optJSONObject("serverContent")
                     if (serverContent != null) {
                         if (serverContent.optBoolean("interrupted", false)) {
+                            suppressModelTurn = false
                             // Rule 5: an interruption is a real turn end as well.
                             flushAssistantTurn()
                             runCatching { onTurnComplete() }
@@ -989,7 +1011,7 @@ internal class GeminiLiveVoice(
                             }
 
                         serverContent.optJSONObject("outputTranscription")?.optString("text")
-                            ?.takeIf { it.isNotBlank() }?.let { chunk ->
+                            ?.takeIf { it.isNotBlank() && !modelTurnSuppressed() }?.let { chunk ->
                                 // 0.2.15 (rule 5): accumulated, NOT emitted. 0.2.14 handed every
                                 // chunk to the UI, so a pause longer than the UI's 1.2 s flush timer
                                 // turned one answer into several chat bubbles ("দেখে" / "নিচ্ছি।…").
@@ -1004,7 +1026,7 @@ internal class GeminiLiveVoice(
                             for (i in 0 until parts.length()) {
                                 val inline = parts.optJSONObject(i)?.optJSONObject("inlineData")
                                 val encoded = inline?.optString("data").orEmpty()
-                                if (encoded.isNotBlank()) {
+                                if (encoded.isNotBlank() && !modelTurnSuppressed()) {
                                     playbackQueue.offer(Base64.decode(encoded, Base64.DEFAULT))
                                     audioSeen = true
                                 }
@@ -1041,6 +1063,7 @@ internal class GeminiLiveVoice(
                             }
                         }
                         if (serverContent.optBoolean("turnComplete", false)) {
+                            suppressModelTurn = false
                             // Rule 5: the turn really ended — this is the one place the answer is
                             // handed to the chat.
                             flushAssistantTurn()

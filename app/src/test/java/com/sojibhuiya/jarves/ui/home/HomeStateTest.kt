@@ -961,4 +961,34 @@ class HomeStateTest {
         assertTrue(listening.coreColor != speaking.coreColor)
         assertTrue(speaking.pillText != sleep.pillText)
     }
+
+    @Test
+    fun `0 0 129 settings and chat commands parse in his exact words`() {
+        // His words: app Settings, not phone Settings — deterministic, no refusal path.
+        assertEquals(HomeCommand.OPEN_SETTINGS, HomeCommandParser.parse("সেটিং ওপেন করো"))
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("সেটিং ক্লোজ করো", settingsOpen = true))
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("settings close করো", settingsOpen = true))
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("বন্ধ করো", settingsOpen = true))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("চ্যাটবক্স বন্ধ করো", chatOpen = true))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("চ্যাট ক্লোজ করো", chatOpen = true))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("বন্ধ করো", chatOpen = true))
+        assertEquals(HomeCommand.OPEN_CHAT, HomeCommandParser.parse("চ্যাটবক্স ওপেন করো"))
+        // Negation never closes.
+        assertEquals(null, HomeCommandParser.parse("বন্ধ করো না", chatOpen = true))
+        assertEquals(null, HomeCommandParser.parse("বন্ধ করো না", settingsOpen = true))
+        assertEquals(null, HomeCommandParser.parse("সেটিং বন্ধ করো না", settingsOpen = true))
+    }
+
+    @Test
+    fun `0 0 129 wake call uses the chosen name`() {
+        assertTrue(HomeCommandParser.isWakeCall("Hello Maya", "Maya"))
+        assertTrue(HomeCommandParser.isWakeCall("হ্যালো মায়া", "Maya"))
+        assertTrue(HomeCommandParser.isWakeCall("মায়া", "Maya"))
+        assertTrue(HomeCommandParser.isWakeCall("Maya", "মায়া"))
+        assertTrue(HomeCommandParser.isWakeCall("Hello Riya", "Riya"))
+        assertFalse(HomeCommandParser.isWakeCall("Hello Maya", "Riya"))
+        assertFalse(HomeCommandParser.isWakeCall("Bye Maya", "Maya"))
+        assertFalse(HomeCommandParser.isWakeCall("Maya ঘুমাও", "Maya"))
+        assertTrue(homeCoreVisualSpec(HomeCoreVisualState.SLEEP_OFF, "Maya").helperText.contains("Hello Maya"))
+    }
 }

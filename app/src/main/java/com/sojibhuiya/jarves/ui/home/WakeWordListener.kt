@@ -68,6 +68,9 @@ import android.speech.SpeechRecognizer
  */
 class WakeWordListener(
     context: Context,
+    // 0.0.129: the user-chosen assistant name, read fresh each utterance
+    // so renaming her changes the wake call ("Hello <name>") at once.
+    private val assistantName: () -> String = { "" },
     private val onWakeWord: () -> Unit,
     private val onUnavailable: (String) -> Unit,
     /** Return true when the caller consumed an utterance as a deterministic command. */
@@ -300,7 +303,7 @@ class WakeWordListener(
             if (onSpeech(text)) commandHandled = true
         }
         if (!running || commandHandled) return
-        if (heard.any { WakeWordStateMachine.containsWakeWord(it) }) {
+        if (heard.any { HomeCommandParser.isWakeCall(it, assistantName()) }) {
             stop()
             onWakeWord()
         }

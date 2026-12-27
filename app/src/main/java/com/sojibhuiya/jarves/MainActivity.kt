@@ -587,7 +587,7 @@ private fun AgiApp() {
                     lastResponseAudioMillis = 0L
                 )
             }
-            kotlinx.coroutines.delay(150)
+            kotlinx.coroutines.delay(60)
         }
     }
     var providers by remember { mutableStateOf<List<ApiProviderRecord>>(emptyList()) }
@@ -851,11 +851,13 @@ private fun AgiApp() {
                 screen = JarvesNavigation.HOME
                 homePopup = HomePopup.CHAT
                 wakeListenerRef?.stop()
+                status = "চ্যাটবক্স খুলেছি।"
             }
             HomeCommand.HIDE_CHAT -> {
                 chatMicActive = false
                 homePopup = HomePopup.NONE
                 screen = JarvesNavigation.HOME
+                status = "চ্যাটবক্স বন্ধ করেছি।"
             }
             HomeCommand.OPEN_SETTINGS -> {
                 // 0.0.127: keep live connected in Settings too, so "settings বন্ধ করো"
@@ -865,13 +867,16 @@ private fun AgiApp() {
                 settingsChildReturnToSettings = false
                 screen = JarvesNavigation.SETTINGS
                 wakeListenerRef?.stop()
+                status = "Settings খুলেছি।"
             }
             HomeCommand.CLOSE_SETTINGS -> {
                 settingsChildReturnToSettings = false
                 screen = JarvesNavigation.HOME
+                status = "Settings বন্ধ করেছি।"
             }
             HomeCommand.SLEEP -> {
                 homeSleepRequested = true
+                wakeListenerAvailable = true
                 chatMicActive = false
                 homePopup = HomePopup.NONE
                 screen = JarvesNavigation.HOME
@@ -882,7 +887,7 @@ private fun AgiApp() {
                 refreshWakeState()
                 stopLive(CloseInitiator.USER_STOP)
                 LiveSessionService.stop(context.applicationContext)
-                status = "${assistantNameInput.ifBlank { "Maya" }} ঘুমে — Live Active বা core-এ ট্যাপ করে জাগাও।"
+                status = "${assistantNameInput.ifBlank { "Maya" }} ঘুমে — Hello ${assistantNameInput.ifBlank { "Maya" }} বললেই জাগবে।"
             }
         }
     }
@@ -899,10 +904,14 @@ private fun AgiApp() {
             val homeCommand = HomeCommandParser.parse(buffered + text, assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)
                 ?: HomeCommandParser.parse("$buffered $text", assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)
             if (homeCommand != null) {
+                // 0.0.129: the command audio already reached the model, so
+                // silence its reply for this turn (it claimed "closed" /
+                // refused settings aloud), then do the real UI action on
+                // the main thread with a truthful status confirmation.
+                engine?.suppressCurrentModelTurn()
                 userBuffer.append(text)
                 flushTranscript(fromUser = true)
-                flushTranscript(fromUser = false)
-                handleHomeCommand(homeCommand)
+                scope.launch { handleHomeCommand(homeCommand) }
                 return
             }
         }
@@ -1944,12 +1953,15 @@ private fun AgiApp() {
     val wakeListener = remember {
         WakeWordListener(
             context = context.applicationContext,
+            assistantName = { assistantNameInput.ifBlank { "Maya" } },
             onWakeWord = {
-                // A delayed recogniser result must not undo an explicit Sleep or a screen change.
-                if (!homeSleepRequested && screen == JarvesNavigation.HOME && isForeground) {
-                    // The name was heard: wake up and start the live session.
+                // 0.0.129: in in-app sleep, calling the chosen name
+                // ("Hello Maya") wakes her and starts the live session.
+                if (screen == JarvesNavigation.HOME && isForeground) {
+                    resumeHomeListening()
                     wakeMachine.onNameHeard()
                     refreshWakeState()
+                    status = ""
                     startLive()
                 }
             },
@@ -2002,11 +2014,15 @@ private fun AgiApp() {
             refreshWakeState()
             return@LaunchedEffect
         }
-        // 0.0.124: core HOME never runs the name-listener recogniser loop.
-        // That loop was the mic switching on/off (and beeping) while Jarves
-        // said nothing; the auto-started live session owns the mic instead,
-        // and sleep/chat/settings commands arrive through its transcript.
-        val canListen = false
+        // 0.0.124: core HOME never runs the name-listener recogniser loop
+        // while awake — the live session owns the mic instead.
+        // 0.0.129: the ONE exception is in-app sleep on core Home: a
+        // lightweight name listener (beep-muted) so "Hello <name>" wakes
+        // her without tapping Live Active. Scoped to sleep only; the
+        // general wake-word listener stays off.
+        val canListen = homeSleepRequested && screen == JarvesNavigation.HOME &&
+            isForeground && engine == null && !connecting && micPermissionGranted &&
+            !chatMicActive && wakeListenerAvailable
         if (canListen) {
             if (wakeState == WakeWordState.SLEEPING) wakeMachine.onAppOpened()
             refreshWakeState()

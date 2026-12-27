@@ -68,7 +68,7 @@ object HomeCommandParser {
     }
     private fun isHideChat(text: String): Boolean {
         val subject = text.contains("chat") || text.contains("চ্যাট")
-        val verb = listOf("hide", "close", "ক্লোজ", "লুকাও", "লুকান", "বন্ধ", "lukao", "bondho", "সরাও", "অফ করো")
+        val verb = listOf("hide", "close", "ক্লোজ", "লুকাও", "লুকান", "বন্ধ", "lukao", "bondho", "সরাও", "অফ করো", "off করো", "বন্ধ করে")
             .any { text.contains(it) }
         return subject && verb
     }
@@ -91,7 +91,7 @@ object HomeCommandParser {
     private fun isCloseSettings(text: String): Boolean {
         val subject = text.contains("settings") || text.contains("setting") ||
             text.contains("সেটিংস") || text.contains("সেটিং")
-        val verb = listOf("close", "ক্লোজ", "hide", "বন্ধ", "লুকাও", "লুকান", "bondho", "থেকে বের", "back", "ফিরে", "অফ করো")
+        val verb = listOf("close", "ক্লোজ", "hide", "বন্ধ", "লুকাও", "লুকান", "bondho", "থেকে বের", "back", "ফিরে", "অফ করো", "off করো", "বন্ধ করে")
             .any { text.contains(it) }
         return subject && verb
     }
@@ -131,6 +131,28 @@ object HomeCommandParser {
         return text.contains("sleep mode এ যাও") ||
             text.contains("sleep mode e jao") || text.contains("sleep mode e jawa") ||
             text.contains("sleep mode-এ যাও")
+    }
+
+    /**
+     * 0.0.129: waking from in-app sleep by calling the user-chosen name:
+     * "Hello Maya", "হ্যালো মায়া", "Hi Maya", or the name alone. The name is
+     * dynamic — whatever Sojeeb set — with Maya/মায়া aliases when it is Maya,
+     * because the recogniser may transcribe the Bengali name either way.
+     */
+    fun isWakeCall(raw: String, assistantName: String = ""): Boolean {
+        val text = normalize(raw)
+        if (text.isBlank() || isNegated(text)) return false
+        val name = normalize(assistantName).ifBlank { "maya" }
+        val names = mutableSetOf(name)
+        if (name == "maya" || name == "মায়া" || name == "মায়া") {
+            names += listOf("maya", "মায়া", "মায়া", "মাইয়া")
+        }
+        val greetings = listOf("hello", "hi", "hey", "হ্যালো", "হেলো", "হাই")
+        return names.any { n ->
+            text == n || text.endsWith(" $n") &&
+                greetings.any { g -> text == "$g $n" || text.endsWith(" $g $n") } ||
+                greetings.any { g -> text == "$g $n" }
+        }
     }
 
     private fun containsAny(text: String, phrases: List<String>): Boolean = phrases.any { phrase ->
@@ -255,7 +277,7 @@ fun homeCoreVisualSpec(state: HomeCoreVisualState, assistantName: String = ""): 
     HomeCoreVisualState.SLEEP_OFF -> HomeCoreVisualSpec(
         coreColor = 0xFF33414DL, glowColor = 0xFF1B252DL,
         pillColor = 0xFF707780L, pillTextColor = 0xFF9AA3ADL,
-        pillText = "SLEEP", helperText = "ঘুমিয়ে আছি • Live Active চাপলেই জাগবো",
+        pillText = "SLEEP", helperText = "ঘুমিয়ে আছি • Hello $displayName বললেই জাগবো",
         animatedPulse = false, pulseMillis = 1000
     )
 }

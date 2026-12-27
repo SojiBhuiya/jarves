@@ -92,7 +92,7 @@ fun JarvesCoreHomeScreen(
         label = "busyRotation"
     )
     // Real playback RMS is small; normalise so the wave/glow visibly follow the voice.
-    val voiceLevel = if (speaking) kotlin.math.sqrt(talkLevel.coerceIn(0f, 1f) * 4f).coerceIn(0f, 1f) else 0f
+    val voiceLevel = if (speaking) (talkLevel.coerceIn(0f, 1f) * 2.4f).coerceIn(0f, 1f) else 0f
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF010807)), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val c = Offset(size.width / 2f, size.height * 0.44f)
@@ -137,7 +137,7 @@ fun JarvesCoreHomeScreen(
                         center = Offset(center.x - orbR * 0.25f, center.y - orbR * 0.25f), radius = orbR * 1.25f),
                         radius = orbR, center = center)
                     drawCircle(color = Color.White.copy(alpha = 0.55f), radius = orbR * 0.68f, center = center, style = Stroke(unit * 0.004f))
-                    val amp = if (speaking) orbR * (0.10f + 0.55f * voiceLevel) else orbR * 0.07f
+                    val amp = if (speaking) orbR * (0.04f + 0.75f * voiceLevel) else orbR * 0.07f
                     val wave = Path(); val steps = 64
                     for (i in 0..steps) {
                         val x = center.x - orbR * 1.15f + (orbR * 2.3f) * i / steps
@@ -173,9 +173,10 @@ fun JarvesCoreHomeScreen(
                 }
             }
             Spacer(Modifier.height(6.dp))
+            val searching = busy && visualState != HomeCoreVisualState.SLEEP_OFF
             Box(modifier = Modifier.clip(PillShape).background(Color.Black.copy(alpha = 0.55f))
-                .border(1.dp, pill.copy(alpha = 0.85f), PillShape).padding(horizontal = 16.dp, vertical = 5.dp)) {
-                Text(spec.pillText, color = Color(spec.pillTextColor), fontSize = 10.sp,
+                .border(1.dp, (if (searching) Color(0xFF7DD7FF) else pill).copy(alpha = 0.85f), PillShape).padding(horizontal = 16.dp, vertical = 5.dp)) {
+                Text(if (searching) "SEARCHING" else spec.pillText, color = if (searching) Color(0xFFBFE9FF) else Color(spec.pillTextColor), fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp, textAlign = TextAlign.Center)
             }
             Spacer(Modifier.height(8.dp))
@@ -188,17 +189,24 @@ fun JarvesCoreHomeScreen(
             }
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(modifier = Modifier.clip(PillShape).background(Color(0xFF2EE6C8))
+                // 0.0.129: Live Active shows state only — bright mint while
+                // awake, dim grey while asleep, so sleep is clear at a glance.
+                val asleep = visualState == HomeCoreVisualState.SLEEP_OFF
+                Box(modifier = Modifier.clip(PillShape)
+                    .background(if (asleep) Color(0xFF2B3136) else Color(0xFF2EE6C8))
                     .clickable(onClickLabel = "Live Active", onClick = onLiveActive)
                     .padding(horizontal = 22.dp, vertical = 10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF04332B)))
+                        Box(Modifier.size(7.dp).clip(CircleShape)
+                            .background(if (asleep) Color(0xFF6B757D) else Color(0xFF04332B)))
                         Spacer(Modifier.size(7.dp))
-                        Text("Live Active", color = Color(0xFF04332B), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Live Active", color = if (asleep) Color(0xFF9AA3AD) else Color(0xFF04332B),
+                            fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Box(modifier = Modifier.clip(PillShape).background(Color(0xFF2A2114))
-                    .border(1.dp, Color(0xFF6B4E1F), PillShape)
+                Box(modifier = Modifier.clip(PillShape)
+                    .background(if (asleep) Color(0xFF4A3517) else Color(0xFF2A2114))
+                    .border(1.dp, if (asleep) Color(0xFFFF9A3D) else Color(0xFF6B4E1F), PillShape)
                     .clickable(onClickLabel = "Sleep", onClick = onSleep)
                     .padding(horizontal = 22.dp, vertical = 10.dp)) {
                     Text("Sleep", color = Color(0xFFFF9A3D), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
