@@ -147,7 +147,7 @@ class NoorLinkClient(private val context: Context) {
 
     suspend fun heartbeat(token: String) = withContext(Dispatchers.IO) {
         try {
-            request("/heartbeat", token, JSONObject().put("version", "0.0.120").toString())
+            request("/heartbeat", token, JSONObject().put("version", "0.0.121").toString())
             NoorLinkConnection.onHeartbeatSuccess()
         } catch (error: Exception) {
             NoorLinkConnection.onHeartbeatFailure(error.message ?: "Heartbeat failed.")

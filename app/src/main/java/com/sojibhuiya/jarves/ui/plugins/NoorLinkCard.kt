@@ -2,17 +2,13 @@ package com.sojibhuiya.jarves.ui.plugins
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
@@ -22,44 +18,56 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.sojibhuiya.jarves.noor.NoorLinkClient
 import com.sojibhuiya.jarves.noor.NoorLinkConnection
-import com.sojibhuiya.jarves.noor.NoorLinkException
+import com.sojibhuiya.jarves.ui.components.MuseAlertDialog
+import com.sojibhuiya.jarves.ui.components.MusePrimaryButton
+import com.sojibhuiya.jarves.ui.components.MuseSecondaryButton
+import com.sojibhuiya.jarves.ui.components.MuseTextField
+import com.sojibhuiya.jarves.ui.theme.MuseColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
+/**
+ * Noor Link details, reached from its connector row.
+ *
+ * The old pairing card is intentionally retained as a dialog rather than as a separate card on
+ * the Plugins page. The token stays in memory only for the existing heartbeat operation; it is
+ * never put into a Text composable, a log statement, or an error message.
+ */
 @Composable
-internal fun NoorLinkCard() {
-    val context = LocalContext.current.applicationContext
-    val client = remember { NoorLinkClient(context) }
+internal fun NoorLinkDetailsDialog(
+    client: NoorLinkClient,
+    connected: Boolean,
+    onDismiss: () -> Unit,
+    onConnectionChanged: (Boolean) -> Unit
+) {
     val scope = rememberCoroutineScope()
+    val connection by NoorLinkConnection.status.collectAsState()
     var code by remember { mutableStateOf("") }
     var token by remember { mutableStateOf<String?>(null) }
     var tokenLoaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    val connection by NoorLinkConnection.status.collectAsState()
-    var status by remember { mutableStateOf("Checking Noor connection…") }
     var error by remember { mutableStateOf("") }
     var lastSync by remember { mutableStateOf("Never") }
 
-    LaunchedEffect(Unit) {
-        token = client.savedToken()
+    LaunchedEffect(client) {
+        val saved = runCatching { client.savedToken() }.getOrNull()
+        token = saved
         tokenLoaded = true
-        if (token != null) {
-            status = if (connection.online) "Online · v0.0.102" else "Checking Noor connection…"
-            val lastSuccessMillis = connection.lastSuccessMillis
-            if (lastSuccessMillis != null) {
-                lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
-                    .format(Date(lastSuccessMillis))
-            }
-        } else status = "Not connected"
+        if (saved == null) onConnectionChanged(false)
+        connection.lastSuccessMillis?.let { successMillis ->
+            lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
+                .format(Date(successMillis))
+        }
     }
 
+    // Preserve the pairing card's heartbeat while its details are open. The app-level Noor
+    // inbox/heartbeat loop remains independent and continues when this dialog is closed.
     LaunchedEffect(token) {
         val activeToken = token ?: return@LaunchedEffect
         while (true) {
@@ -68,75 +76,115 @@ internal fun NoorLinkCard() {
         }
     }
 
-    LaunchedEffect(token, connection) {
-        status = when {
-            token == null -> "Not connected"
-            connection.online && connection.lastInboxMillis != null -> "Online · v0.0.102"
-            connection.online -> "Online · waiting for inbox sync"
-            connection.lastSuccessMillis != null -> "Recently online · checking"
-            else -> "Checking Noor connection…"
+    LaunchedEffect(tokenLoaded, token, connection) {
+        lastSync = when {
+            connection.lastInboxMillis != null -> DateFormat.getDateTimeInstance(
+                DateFormat.SHORT,
+                DateFormat.MEDIUM
+            ).format(Date(connection.lastInboxMillis!!))
+            connection.lastSuccessMillis != null -> DateFormat.getDateTimeInstance(
+                DateFormat.SHORT,
+                DateFormat.MEDIUM
+            ).format(Date(connection.lastSuccessMillis!!))
+            else -> "Never"
         }
         error = connection.error.orEmpty()
-        connection.lastSuccessMillis?.let { successMillis ->
-            lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
-                .format(Date(successMillis))
-        }
-        connection.lastInboxMillis?.let { inboxMillis ->
-            lastSync = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
-                .format(Date(inboxMillis))
-        }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text("Noor Link", style = MaterialTheme.typography.titleLarge)
-            Text("Connect this app to Noor MCP and receive messages.", style = MaterialTheme.typography.bodyMedium)
-            Text(status, style = MaterialTheme.typography.titleSmall)
-            if (!tokenLoaded) {
-                Text("Checking saved pairing…", style = MaterialTheme.typography.bodySmall)
-            } else if (token == null) {
-                OutlinedTextField(
-                    value = code,
-                    onValueChange = { code = it.filter(Char::isLetterOrDigit).take(8).uppercase() },
-                    label = { Text("8-character pairing code") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+    val status = when {
+        !tokenLoaded -> "Checking saved pairing…"
+        token == null -> "Not connected"
+        connection.online && connection.lastInboxMillis != null -> "Online · receiving messages"
+        connection.online -> "Online · waiting for inbox sync"
+        connection.lastSuccessMillis != null -> "Recently online · checking"
+        else -> "Checking Noor connection…"
+    }
+
+    MuseAlertDialog(
+        onDismissRequest = onDismiss,
+        title = "Noor Link",
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Connect this app to Noor MCP and receive messages.",
+                    color = MuseColors.TextSecondary,
+                    fontSize = 14.sp
                 )
-                Button(
-                    enabled = code.length == 8 && !busy,
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            error = ""
-                            try {
-                                token = client.pair(code)
-                                code = ""
-                                status = "Paired — syncing"
-                            } catch (e: Exception) {
-                                status = "Not connected"
-                                error = e.message ?: "Pairing failed. Check the code and try again."
-                            } finally { busy = false }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (busy) "Pairing…" else "Pair with Noor") }
-            } else {
-                Text("Last sync: $lastSync", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = {
-                    scope.launch {
-                        client.clearToken()
-                        token = null
-                        status = "Not connected"
-                        lastSync = "Never"
-                    }
-                }) { Text("Disconnect") }
+                Text(
+                    text = status,
+                    color = if (token != null && connection.online) MuseColors.Success else MuseColors.TextMuted,
+                    fontSize = 13.sp
+                )
+                if (!tokenLoaded) {
+                    Text(
+                        text = "Checking saved pairing…",
+                        color = MuseColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                } else if (token == null) {
+                    MuseTextField(
+                        value = code,
+                        onValueChange = { code = it.filter(Char::isLetterOrDigit).take(8).uppercase() },
+                        placeholder = "8-character pairing code",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    MusePrimaryButton(
+                        text = if (busy) "Pairing…" else "Pair with Noor",
+                        enabled = code.length == 8 && !busy,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                error = ""
+                                try {
+                                    token = client.pair(code)
+                                    code = ""
+                                    onConnectionChanged(true)
+                                } catch (e: Exception) {
+                                    error = e.message ?: "Pairing failed. Check the code and try again."
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Enter the code shown in Noor. Your pairing token is never displayed.",
+                        color = MuseColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                } else {
+                    Text(
+                        text = "Last sync: $lastSync",
+                        color = MuseColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                    MuseSecondaryButton(
+                        text = "Disconnect",
+                        onClick = {
+                            scope.launch {
+                                client.clearToken()
+                                token = null
+                                lastSync = "Never"
+                                onConnectionChanged(false)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (error.isNotBlank()) {
+                    Text(text = error, color = MuseColors.Danger, fontSize = 12.sp)
+                }
+                if (connected && token == null && tokenLoaded) {
+                    // The parent will receive the honest disconnected state from the load above.
+                    Spacer(Modifier.height(1.dp))
+                }
             }
-            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-
         }
-    }
+    )
 }
-
