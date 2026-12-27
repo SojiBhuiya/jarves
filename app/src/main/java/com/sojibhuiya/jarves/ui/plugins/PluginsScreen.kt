@@ -22,7 +22,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,7 +34,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sojibhuiya.jarves.noor.NoorLinkClient
-import com.sojibhuiya.jarves.noor.NoorLinkConnection
 import com.sojibhuiya.jarves.plugins.PluginDisplay
 import com.sojibhuiya.jarves.plugins.PluginManifest
 import com.sojibhuiya.jarves.plugins.PluginStatus
@@ -70,9 +68,7 @@ fun PluginsScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val noorClient = remember { NoorLinkClient(context) }
-    val noorConnection by NoorLinkConnection.status.collectAsState()
     var noorConnected by remember { mutableStateOf(false) }
-    var noorLoaded by remember { mutableStateOf(false) }
     var noorDetailsOpen by remember { mutableStateOf(false) }
     var selectedPlugin by remember { mutableStateOf<PluginManifest?>(null) }
     var connectPlugin by remember { mutableStateOf<PluginManifest?>(null) }
@@ -82,7 +78,6 @@ fun PluginsScreen(
     LaunchedEffect(noorClient) {
         val token = runCatching { noorClient.savedToken() }.getOrNull()
         noorConnected = token != null
-        noorLoaded = true
     }
 
     val query = searchQuery.trim().lowercase()
@@ -105,7 +100,7 @@ fun PluginsScreen(
             .background(MuseColors.Background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp)
     ) {
         Spacer(Modifier.height(8.dp))
         MuseTopBar(title = "Plugins", onBack = onBack)
@@ -115,12 +110,6 @@ fun PluginsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(top = 20.dp)
         ) {
-            Text(
-                text = "Only enabled plugins can act.",
-                color = MuseColors.TextSecondary,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(bottom = 16.dp)
-            )
             MuseSearchField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
@@ -138,8 +127,6 @@ fun PluginsScreen(
                 if (showNoor) {
                     NoorLinkPluginRow(
                         connected = noorConnected,
-                        loaded = noorLoaded,
-                        connection = noorConnection,
                         onOpen = { noorDetailsOpen = true },
                         divider = visiblePlugins.isNotEmpty()
                     )
@@ -149,15 +136,9 @@ fun PluginsScreen(
                     val connected = isPluginConnected(plugin, connectedIds)
                     val blocked = plugin.status == PluginStatus.BLOCKED
                     val action = if (connected || blocked) "View" else "Connect"
-                    val statusPrefix = when {
-                        connected -> "Connected · "
-                        blocked -> "Blocked · "
-                        else -> ""
-                    }
                     PluginRow(
                         plugin = plugin,
                         display = display,
-                        subtitle = statusPrefix + display.tagline,
                         action = action,
                         enabled = plugin.id in enabledIds,
                         onToggle = { checked -> onTogglePlugin(plugin.id, checked) },
@@ -187,10 +168,7 @@ fun PluginsScreen(
             client = noorClient,
             connected = noorConnected,
             onDismiss = { noorDetailsOpen = false },
-            onConnectionChanged = {
-                noorConnected = it
-                noorLoaded = true
-            }
+            onConnectionChanged = { noorConnected = it }
         )
     }
     selectedPlugin?.let { plugin ->
@@ -222,20 +200,11 @@ fun PluginsScreen(
 @Composable
 private fun NoorLinkPluginRow(
     connected: Boolean,
-    loaded: Boolean,
-    connection: com.sojibhuiya.jarves.noor.NoorConnectionStatus,
     onOpen: () -> Unit,
     divider: Boolean
 ) {
-    val subtitle = when {
-        !loaded -> "Checking saved pairing…"
-        !connected -> "Connect this app to Noor MCP and receive messages."
-        connection.online -> "Connected · receiving messages"
-        else -> "Paired · waiting for connection"
-    }
     MuseRow(
         title = "Noor Link",
-        subtitle = subtitle,
         icon = JarvesIcons.Link,
         onClick = onOpen,
         trailing = if (connected) "View" else "Connect",
@@ -250,7 +219,6 @@ private fun NoorLinkPluginRow(
 private fun PluginRow(
     plugin: PluginManifest,
     display: PluginDisplay,
-    subtitle: String,
     action: String,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
@@ -260,7 +228,6 @@ private fun PluginRow(
 ) {
     MuseRow(
         title = display.name,
-        subtitle = subtitle,
         iconRes = iconResForPlugin(plugin.id),
         onClick = onOpen,
         trailing = action,

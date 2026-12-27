@@ -171,6 +171,9 @@ import com.sojibhuiya.jarves.ui.components.JarvesIconTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesNavigation
 import com.sojibhuiya.jarves.ui.components.JarvesTextAction
 import com.sojibhuiya.jarves.ui.components.JarvesTextField
+import com.sojibhuiya.jarves.ui.components.MuseCard
+import com.sojibhuiya.jarves.ui.components.MuseRow
+import com.sojibhuiya.jarves.ui.components.MuseSectionLabel
 import com.sojibhuiya.jarves.ui.components.MuseTopBar
 import com.sojibhuiya.jarves.ui.components.SectionLabel
 import com.sojibhuiya.jarves.ui.icons.JarvesIcons
@@ -2459,48 +2462,27 @@ private fun NameSetup(value: String, onChange: (String) -> Unit, onSave: () -> U
 
 private val SettingsUiBackground = MuseColors.Background
 private val SettingsUiCard = MuseColors.Card
-private val SettingsUiIconBackground = MuseColors.IconBackground
 private val SettingsUiText = MuseColors.TextPrimary
 private val SettingsUiSubtitle = MuseColors.TextSecondary
 private val SettingsUiMuted = MuseColors.TextMuted
-private val SettingsUiSection = MuseColors.TextMuted
 private val SettingsUiBorder = MuseColors.Border
-private val SettingsUiDivider = MuseColors.Divider
-private val SettingsUiChevron = MuseColors.Chevron
-private val SettingsUiIcon = MuseColors.IconDefault
 
-/** Rounded dark-grey grouped list surface used by the Muse-style Settings screen. */
+/** Shared grouped list surface used by Settings and the About page. */
 @Composable
 private fun SettingsCard(content: @Composable () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(MuseDimens.CardRadius))
-            .background(SettingsUiCard)
-            .border(1.dp, SettingsUiBorder, RoundedCornerShape(MuseDimens.CardRadius))
-    ) {
-        content()
-    }
+    MuseCard { content() }
 }
 
 @Composable
 private fun SettingsSectionLabel(text: String) {
-    Text(
-        text = text.uppercase(),
-        color = SettingsUiSection,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        letterSpacing = 0.6.sp,
-        modifier = Modifier.padding(bottom = 8.dp)
-    )
+    MuseSectionLabel(text)
 }
 
-/** One icon + title + subtitle row from the Settings reference. */
+/** Compact Settings row; all navigation and trailing callbacks use the shared Muse row. */
 @Composable
 private fun SettingsRow(
     icon: ImageVector,
     title: String,
-    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: String? = null,
@@ -2509,85 +2491,17 @@ private fun SettingsRow(
     showChevron: Boolean = true,
     divider: Boolean = false
 ) {
-    Column(modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Keep the trailing version outside the row's clickable area so
-            // its three-tap developer shortcut never also runs the update.
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable(enabled = enabled, onClickLabel = title, onClick = onClick),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(SettingsUiIconBackground),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = SettingsUiIcon,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        color = if (enabled) SettingsUiText else SettingsUiMuted,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        color = SettingsUiSubtitle,
-                        fontSize = 14.sp,
-                        lineHeight = 19.sp
-                    )
-                }
-            }
-            if (trailing != null) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = trailing,
-                    color = SettingsUiMuted,
-                    fontSize = 14.sp,
-                    modifier = onTrailingClick?.let { click ->
-                        Modifier.clickable(onClickLabel = "Open developer options", onClick = click)
-                    } ?: Modifier
-                )
-            }
-            if (showChevron) {
-                Spacer(Modifier.width(8.dp))
-                Icon(
-                    imageVector = JarvesIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = SettingsUiChevron,
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clickable(enabled = enabled, onClickLabel = title, onClick = onClick)
-                )
-            }
-        }
-        if (divider) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 72.dp, end = 16.dp)
-                    .height(1.dp)
-                    .background(SettingsUiDivider)
-            )
-        }
-    }
+    MuseRow(
+        title = title,
+        onClick = onClick,
+        modifier = modifier,
+        icon = icon,
+        trailing = trailing,
+        onTrailingClick = onTrailingClick,
+        enabled = enabled,
+        showChevron = showChevron,
+        divider = divider
+    )
 }
 
 @Composable
@@ -2664,24 +2578,14 @@ private fun SettingsScreen(
         if (lastCrash != "none") append("Last crash: ").append(lastCrash).append('\n')
         if (status.isNotBlank()) append(status)
     }
-    val updateSubtitle = when (updateState) {
-        is UpdateUiState.Idle -> "Check for the latest version"
-        is UpdateUiState.Checking -> "Checking for updates…"
-        is UpdateUiState.UpToDate -> "You're on the latest version"
-        is UpdateUiState.Available -> "Update available — tap to download"
-        is UpdateUiState.Downloading -> "Downloading… ${(updateState.progress * 100).toInt()}%"
-        is UpdateUiState.ReadyToInstall -> "Verified — tap to install"
-        is UpdateUiState.Failed -> updateState.resultLine()
-        is UpdateUiState.Message -> updateState.text
-    }
+    // Keep active updater feedback available without adding a subtitle to the row.
+    val showUpdateStatus = updateState !is UpdateUiState.Idle && updateState !is UpdateUiState.UpToDate
     val updateAction: () -> Unit = when (updateState) {
         is UpdateUiState.Available -> onDownloadUpdate
         is UpdateUiState.ReadyToInstall -> onInstallUpdate
         else -> onCheckUpdate
     }
     val availableRelease = (updateState as? UpdateUiState.Available)?.release
-    val showUpdateDetails = updateState is UpdateUiState.Available ||
-        updateState is UpdateUiState.ReadyToInstall
 
     BackHandler(enabled = !developerPopupOpen) {
         if (aboutOpen) aboutOpen = false else onBack()
@@ -2693,7 +2597,7 @@ private fun SettingsScreen(
             .background(SettingsUiBackground)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = MuseDimens.ScreenPadding)
     ) {
         Spacer(Modifier.height(8.dp))
         MuseTopBar(
@@ -2724,7 +2628,7 @@ private fun SettingsScreen(
                             Text(
                                 text = "Assistant Name",
                                 color = SettingsUiText,
-                                fontSize = 18.sp,
+                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium
                             )
                             Spacer(Modifier.height(10.dp))
@@ -2775,7 +2679,7 @@ private fun SettingsScreen(
                         SettingsRow(
                             icon = JarvesIcons.User,
                             title = "Assistant Name",
-                            subtitle = assistantName.ifBlank { "Jarves" },
+                            trailing = assistantName.ifBlank { "Jarves" },
                             onClick = {
                                 draftName = assistantName
                                 editingName = true
@@ -2785,28 +2689,24 @@ private fun SettingsScreen(
                         SettingsRow(
                             icon = JarvesIcons.Folder,
                             title = "Projects",
-                            subtitle = "Organize chats and files by project",
                             onClick = onOpenProjects,
                             divider = true
                         )
                         SettingsRow(
                             icon = JarvesIcons.Sparkles,
                             title = "Skills",
-                            subtitle = "Custom instructions and capabilities",
                             onClick = onOpenSkills,
                             divider = true
                         )
                         SettingsRow(
                             icon = JarvesIcons.Puzzle,
                             title = "Plugins",
-                            subtitle = "Connect tools and third-party integrations",
                             onClick = onOpenPlugins,
                             divider = true
                         )
                         SettingsRow(
                             icon = JarvesIcons.KeyRound,
                             title = "API Keys",
-                            subtitle = "Manage keys for external access",
                             onClick = onOpenApiProviders
                         )
                     }
@@ -2818,7 +2718,6 @@ private fun SettingsScreen(
                     SettingsRow(
                         icon = JarvesIcons.Link,
                         title = "Check for Updates",
-                        subtitle = updateSubtitle,
                         onClick = updateAction,
                         trailing = displayVersion,
                         onTrailingClick = onVersionTap,
@@ -2834,7 +2733,7 @@ private fun SettingsScreen(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                         )
                     }
-                    if (showUpdateDetails) {
+                    if (showUpdateStatus) {
                         Text(
                             text = updateState.resultLine(),
                             color = SettingsUiSubtitle,
@@ -2846,7 +2745,6 @@ private fun SettingsScreen(
                     SettingsRow(
                         icon = JarvesIcons.Info,
                         title = "About",
-                        subtitle = "Version, privacy and terms",
                         onClick = { aboutOpen = true }
                     )
                 }
@@ -2961,17 +2859,11 @@ private fun SettingsAboutContent(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
     ) {
-        Text(
-            text = "Version, privacy and terms",
-            color = SettingsUiSubtitle,
-            fontSize = 15.sp
-        )
-        Spacer(Modifier.height(24.dp))
         SettingsCard {
             SettingsRow(
                 icon = JarvesIcons.Settings,
                 title = "Version",
-                subtitle = "Jarves $versionName",
+                trailing = versionName,
                 onClick = onVersionTap,
                 showChevron = false,
                 divider = true
@@ -3134,52 +3026,17 @@ private fun ApiProvidersRow(
     loaded: Boolean,
     onClick: () -> Unit
 ) {
-    val subtitle = when {
+    val trailing = when {
         !loaded -> "Loading…"
-        providerCount == 0 -> "No providers added"
+        providerCount == 0 -> "No providers"
         else -> "$providerCount saved · $enabledCount enabled"
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = "Open API Providers", onClick = onClick)
-            .heightIn(min = JarvesDimens.RowMinHeight)
-            .padding(horizontal = JarvesDimens.CardPadding, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(JarvesColors.SurfaceMuted)
-                .border(1.dp, JarvesColors.Border, RoundedCornerShape(8.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = JarvesIcons.KeyRound,
-                contentDescription = null,
-                tint = JarvesColors.Accent,
-                modifier = Modifier.size(JarvesDimens.IconSmall)
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = "API Providers",
-                color = JarvesColors.TextPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Spacer(Modifier.height(1.dp))
-            Text(text = subtitle, color = JarvesColors.TextMuted, fontSize = 11.sp)
-        }
-        Icon(
-            imageVector = JarvesIcons.ChevronRight,
-            contentDescription = "Open API Providers",
-            tint = JarvesColors.TextMuted,
-            modifier = Modifier.size(16.dp)
-        )
-    }
+    MuseRow(
+        title = "API Providers",
+        icon = JarvesIcons.KeyRound,
+        onClick = onClick,
+        trailing = trailing
+    )
 }
 
 /**

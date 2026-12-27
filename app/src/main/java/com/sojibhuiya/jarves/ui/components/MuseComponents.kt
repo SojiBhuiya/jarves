@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,7 +23,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -46,7 +46,7 @@ import com.sojibhuiya.jarves.ui.icons.JarvesIcons
 import com.sojibhuiya.jarves.ui.theme.MuseColors
 import com.sojibhuiya.jarves.ui.theme.MuseDimens
 
-/** Dark, rounded top bar shared by Settings and its child pages. */
+/** Plain top bar shared by Settings and its child pages, with only a circular back button. */
 @Composable
 fun MuseTopBar(
     title: String,
@@ -56,9 +56,7 @@ fun MuseTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(MuseColors.Card)
-            .padding(8.dp),
+            .height(MuseDimens.RowMinHeight),
         verticalAlignment = Alignment.CenterVertically
     ) {
         MuseIconButton(
@@ -147,21 +145,20 @@ fun MuseSectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text.uppercase(),
         color = MuseColors.TextMuted,
-        fontSize = 12.sp,
+        fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
-        letterSpacing = 0.6.sp,
+        letterSpacing = 1.2.sp,
         modifier = modifier.padding(bottom = 8.dp)
     )
 }
 
 /**
- * A grouped row with either a monochrome vector or a brand drawable. The optional trailing
- * content keeps existing switches available without making the row's navigation action disappear.
+ * Compact grouped row with an unboxed 22dp icon, one title line, optional grey value/action,
+ * and an inset hairline divider. Trailing controls retain their existing callbacks.
  */
 @Composable
 fun MuseRow(
     title: String,
-    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
@@ -169,6 +166,7 @@ fun MuseRow(
     trailing: String? = null,
     onTrailingClick: (() -> Unit)? = null,
     enabled: Boolean = true,
+    titleColor: Color? = null,
     showChevron: Boolean = true,
     divider: Boolean = false,
     trailingContent: (@Composable RowScope.() -> Unit)? = null
@@ -177,43 +175,57 @@ fun MuseRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .height(MuseDimens.RowMinHeight)
+                .padding(horizontal = MuseDimens.CardPadding),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .clickable(enabled = enabled, onClickLabel = title, onClick = onClick),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MuseIconTile(icon = icon, iconRes = iconRes, label = title)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        color = if (enabled) MuseColors.TextPrimary else MuseColors.TextMuted,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold
+                if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(id = iconRes),
+                        contentDescription = null,
+                        tint = MuseColors.IconDefault,
+                        modifier = Modifier.size(MuseDimens.IconSize)
                     )
-                    if (subtitle.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = subtitle,
-                            color = MuseColors.TextSecondary,
-                            fontSize = 14.sp,
-                            lineHeight = 19.sp
-                        )
-                    }
+                } else {
+                    Icon(
+                        imageVector = icon ?: JarvesIcons.Blocks,
+                        contentDescription = null,
+                        tint = MuseColors.IconDefault,
+                        modifier = Modifier.size(MuseDimens.IconSize)
+                    )
                 }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = title,
+                    color = titleColor ?: if (enabled) MuseColors.TextPrimary else MuseColors.TextMuted,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
-            trailingContent?.invoke(this)
+            if (trailingContent != null) {
+                Spacer(Modifier.width(8.dp))
+                trailingContent?.invoke(this)
+            }
             if (trailing != null) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = trailing,
                     color = if (onTrailingClick == null) MuseColors.TextMuted else MuseColors.Action,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = if (onTrailingClick != null) {
                         Modifier.clickable(onClickLabel = trailing, onClick = onTrailingClick)
                     } else {
@@ -228,7 +240,7 @@ fun MuseRow(
                     contentDescription = null,
                     tint = MuseColors.Chevron,
                     modifier = Modifier
-                        .size(20.dp)
+                        .size(MuseDimens.ChevronSize)
                         .clickable(enabled = enabled, onClickLabel = title, onClick = onClick)
                 )
             }
@@ -237,47 +249,9 @@ fun MuseRow(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 72.dp, end = 16.dp)
+                    .padding(start = 50.dp, end = MuseDimens.CardPadding)
                     .height(1.dp)
                     .background(MuseColors.Divider)
-            )
-        }
-    }
-}
-
-/** White brand tile for connector logos; dark tile with a white line glyph otherwise. */
-@Composable
-private fun MuseIconTile(
-    icon: ImageVector?,
-    @DrawableRes iconRes: Int?,
-    label: String
-) {
-    if (iconRes != null) {
-        Surface(
-            modifier = Modifier.size(44.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = Color.White
-        ) {
-            Icon(
-                painter = painterResource(id = iconRes),
-                contentDescription = label,
-                tint = Color.Unspecified,
-                modifier = Modifier.padding(8.dp)
-            )
-        }
-    } else {
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MuseColors.IconBackground),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon ?: JarvesIcons.Blocks,
-                contentDescription = null,
-                tint = MuseColors.IconDefault,
-                modifier = Modifier.size(24.dp)
             )
         }
     }
@@ -379,6 +353,30 @@ fun MuseIconAction(
         background = background,
         borderColor = borderColor
     )
+}
+
+/** Invisible-touch-target icon action for compact rows; deliberately has no visible tile. */
+@Composable
+fun MusePlainIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    tint: Color = MuseColors.TextMuted,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(MuseDimens.IconActionSize)
+            .clickable(onClickLabel = contentDescription, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(MuseDimens.IconSize)
+        )
+    }
 }
 
 @Composable
