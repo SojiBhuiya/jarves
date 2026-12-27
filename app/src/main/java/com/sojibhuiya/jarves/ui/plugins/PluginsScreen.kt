@@ -208,6 +208,7 @@ private fun NoorLinkPluginRow(
         icon = JarvesIcons.Link,
         onClick = onOpen,
         trailing = if (connected) "View" else "Connect",
+        trailingColor = MuseColors.TextMuted,
         onTrailingClick = onOpen,
         showChevron = false,
         divider = divider
@@ -231,6 +232,7 @@ private fun PluginRow(
         iconRes = iconResForPlugin(plugin.id),
         onClick = onOpen,
         trailing = action,
+        trailingColor = MuseColors.TextMuted,
         onTrailingClick = onAction,
         showChevron = false,
         divider = divider,
