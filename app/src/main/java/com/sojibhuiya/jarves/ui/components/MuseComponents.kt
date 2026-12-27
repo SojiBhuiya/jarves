@@ -167,6 +167,8 @@ fun MuseRow(
     onTrailingClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     titleColor: Color? = null,
+    trailingColor: Color? = null,
+    clickLabel: String? = null,
     showChevron: Boolean = true,
     divider: Boolean = false,
     trailingContent: (@Composable RowScope.() -> Unit)? = null
@@ -183,7 +185,7 @@ fun MuseRow(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clickable(enabled = enabled, onClickLabel = title, onClick = onClick),
+                    .clickable(enabled = enabled, onClickLabel = clickLabel ?: title, onClick = onClick),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (iconRes != null) {
@@ -220,7 +222,7 @@ fun MuseRow(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = trailing,
-                    color = if (onTrailingClick == null) MuseColors.TextMuted else MuseColors.Action,
+                    color = trailingColor ?: if (onTrailingClick == null) MuseColors.TextMuted else MuseColors.Action,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.End,
@@ -241,7 +243,7 @@ fun MuseRow(
                     tint = MuseColors.Chevron,
                     modifier = Modifier
                         .size(MuseDimens.ChevronSize)
-                        .clickable(enabled = enabled, onClickLabel = title, onClick = onClick)
+                        .clickable(enabled = enabled, onClickLabel = clickLabel ?: title, onClick = onClick)
                 )
             }
         }

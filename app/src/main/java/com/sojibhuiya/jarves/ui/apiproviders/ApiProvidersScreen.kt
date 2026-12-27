@@ -450,19 +450,14 @@ private fun ProviderRow(
         icon = record.category.icon(),
         onClick = onEdit,
         titleColor = if (record.enabled) MuseColors.TextPrimary else MuseColors.TextSecondary,
-        showChevron = false,
+        clickLabel = "Edit ${record.name}",
+        showChevron = true,
         divider = divider,
         trailingContent = {
             MuseSwitch(
                 checked = record.enabled,
                 onCheckedChange = onToggle,
                 contentDescription = toggleDescription + integrationDescription
-            )
-            MusePlainIconAction(
-                icon = JarvesIcons.Pencil,
-                contentDescription = "Edit ${record.name}",
-                onClick = onEdit,
-                tint = MuseColors.TextSecondary
             )
             MusePlainIconAction(
                 icon = JarvesIcons.Trash,

@@ -2497,6 +2497,7 @@ private fun SettingsRow(
         modifier = modifier,
         icon = icon,
         trailing = trailing,
+        trailingColor = SettingsUiMuted,
         onTrailingClick = onTrailingClick,
         enabled = enabled,
         showChevron = showChevron,
