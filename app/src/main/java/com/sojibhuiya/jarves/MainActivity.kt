@@ -879,7 +879,11 @@ private fun AgiApp() {
         // New HOME commands are deterministic and must never be answered by the model. The
         // accumulated buffer handles a phrase split across incremental recogniser chunks.
         if (!isAssistant) {
-            val homeCommand = HomeCommandParser.parse(userBuffer.toString() + text)
+            val buffered = userBuffer.toString()
+            // Try both concatenation (a word split across deltas) and a space (separate
+            // utterance chunks). The parser still rejects ordinary sentences in either form.
+            val homeCommand = HomeCommandParser.parse(buffered + text)
+                ?: HomeCommandParser.parse("$buffered $text")
             if (homeCommand != null) {
                 userBuffer.append(text)
                 flushTranscript(fromUser = true)
