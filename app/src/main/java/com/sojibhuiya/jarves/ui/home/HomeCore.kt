@@ -17,7 +17,7 @@ object HomeCommandParser {
      */
     fun parse(raw: String): HomeCommand? {
         val text = normalize(raw)
-        if (text.isBlank() || isNegated(text)) return null
+        if (text.isBlank() || isNegated(text) || text.startsWith("how ") || text.contains("কীভাবে") || text.contains("কিভাবে")) return null
         return when {
             containsAny(text, HIDE_CHAT_PHRASES) || isHideChat(text) -> HomeCommand.HIDE_CHAT
             containsAny(text, OPEN_CHAT_PHRASES) || isOpenChat(text) -> HomeCommand.OPEN_CHAT
