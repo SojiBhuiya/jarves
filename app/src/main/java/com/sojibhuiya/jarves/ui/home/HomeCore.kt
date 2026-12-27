@@ -19,9 +19,9 @@ object HomeCommandParser {
         val text = normalize(raw)
         if (text.isBlank() || isNegated(text)) return null
         return when {
-            containsAny(text, HIDE_CHAT_PHRASES) -> HomeCommand.HIDE_CHAT
-            containsAny(text, OPEN_CHAT_PHRASES) -> HomeCommand.OPEN_CHAT
-            containsAny(text, OPEN_SETTINGS_PHRASES) -> HomeCommand.OPEN_SETTINGS
+            containsAny(text, HIDE_CHAT_PHRASES) || isHideChat(text) -> HomeCommand.HIDE_CHAT
+            containsAny(text, OPEN_CHAT_PHRASES) || isOpenChat(text) -> HomeCommand.OPEN_CHAT
+            containsAny(text, OPEN_SETTINGS_PHRASES) || isOpenSettings(text) -> HomeCommand.OPEN_SETTINGS
             isSleepCommand(text) -> HomeCommand.SLEEP
             else -> null
         }
@@ -41,6 +41,28 @@ object HomeCommandParser {
         "settings খোলো", "settings খুলুন", "সেটিংস খোলো", "সেটিংস খুলুন",
         "settings kholo", "settings khulen", "open settings"
     )
+
+    // 0.0.125: Sojeeb says it mixed, e.g. "chat open করো" / "settings open করো",
+    // and plain "চ্যাট খোলো" / "সেটিং খোলো" — token match, not exact phrases.
+    private fun isOpenChat(text: String): Boolean {
+        val subject = text.contains("chat") || text.contains("চ্যাট")
+        val verb = listOf("open", "খোলো", "খুলো", "খুলুন", "kholo", "khulo", "on করো", "চালু")
+            .any { text.contains(it) }
+        return subject && verb
+    }
+    private fun isHideChat(text: String): Boolean {
+        val subject = text.contains("chat") || text.contains("চ্যাট")
+        val verb = listOf("hide", "close", "লুকাও", "লুকান", "বন্ধ", "lukao", "bondho")
+            .any { text.contains(it) }
+        return subject && verb
+    }
+    private fun isOpenSettings(text: String): Boolean {
+        val subject = text.contains("settings") || text.contains("setting") ||
+            text.contains("সেটিংস") || text.contains("সেটিং")
+        val verb = listOf("open", "খোলো", "খুলো", "খুলুন", "kholo", "khulo", "on করো", "চালু", "দেখাও")
+            .any { text.contains(it) }
+        return subject && verb
+    }
 
     private fun isSleepCommand(text: String): Boolean {
         val exactSleep = setOf(
@@ -111,6 +133,7 @@ object HomeCommandParser {
 
 /** The three visual states used by the new HOME core. */
 enum class HomeCoreVisualState {
+    CONNECTING,
     LISTENING,
     SPEAKING,
     SLEEP_OFF
@@ -123,6 +146,7 @@ data class HomeCoreVisualSpec(
     val pillColor: Long,
     val pillTextColor: Long,
     val pillText: String,
+    val helperText: String,
     val animatedPulse: Boolean,
     val pulseMillis: Int
 )
@@ -149,35 +173,37 @@ fun homeCoreVisualState(
     if (connected && voiceState == AvatarVoiceState.SPEAKING) {
         return HomeCoreVisualState.SPEAKING
     }
+    if (connecting && !connected) return HomeCoreVisualState.CONNECTING
     return HomeCoreVisualState.LISTENING
 }
 
 fun homeCoreVisualSpec(state: HomeCoreVisualState): HomeCoreVisualSpec = when (state) {
-    HomeCoreVisualState.LISTENING -> HomeCoreVisualSpec(
-        coreColor = 0xFF35D6FFL,
-        glowColor = 0xFF159DFFL,
-        pillColor = 0xFF55BFFFL,
-        pillTextColor = 0xFF55BFFFL,
-        pillText = "LISTENING",
-        animatedPulse = true,
-        pulseMillis = 1800
+    // Techshutter video: mint/teal while connecting and listening.
+    HomeCoreVisualState.CONNECTING -> HomeCoreVisualSpec(
+        coreColor = 0xFF2EE6C8L, glowColor = 0xFF0FBFA8L,
+        pillColor = 0xFF7A5A2EL, pillTextColor = 0xFFE8DCC8L,
+        pillText = "CONNECTING", helperText = "সংযোগ হচ্ছে..",
+        animatedPulse = true, pulseMillis = 1400
     )
+    HomeCoreVisualState.LISTENING -> HomeCoreVisualSpec(
+        coreColor = 0xFF2EE6C8L, glowColor = 0xFF0FBFA8L,
+        pillColor = 0xFF2EE6C8L, pillTextColor = 0xFFD8FFF6L,
+        pillText = "LISTENING",
+        helperText = "আমি শুনছি • Bye Jarves বললেই ঘুমিয়ে যাবো",
+        animatedPulse = true, pulseMillis = 1800
+    )
+    // Speaking shifts everything gold/amber/orange, as in the video.
     HomeCoreVisualState.SPEAKING -> HomeCoreVisualSpec(
-        coreColor = 0xFF66F2C2L,
-        glowColor = 0xFF00C8A0L,
-        pillColor = 0xFF66F2C2L,
-        pillTextColor = 0xFF66F2C2L,
+        coreColor = 0xFFFFB84DL, glowColor = 0xFFFF8A00L,
+        pillColor = 0xFFB07A2EL, pillTextColor = 0xFFFFE8C8L,
         pillText = "SPEAKING",
-        animatedPulse = true,
-        pulseMillis = 1200
+        helperText = "Jarves বলছে - মাঝে বলে থামাতে পারো",
+        animatedPulse = true, pulseMillis = 1100
     )
     HomeCoreVisualState.SLEEP_OFF -> HomeCoreVisualSpec(
-        coreColor = 0xFF33414DL,
-        glowColor = 0xFF1B252DL,
-        pillColor = 0xFF707780L,
-        pillTextColor = 0xFF707780L,
-        pillText = "SLEEP",
-        animatedPulse = false,
-        pulseMillis = 1000
+        coreColor = 0xFF33414DL, glowColor = 0xFF1B252DL,
+        pillColor = 0xFF707780L, pillTextColor = 0xFF9AA3ADL,
+        pillText = "SLEEP", helperText = "ঘুমিয়ে আছি • Live Active চাপলেই জাগবো",
+        animatedPulse = false, pulseMillis = 1000
     )
 }
