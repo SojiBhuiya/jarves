@@ -60,7 +60,7 @@ fun SkillsScreen(
             .background(MuseColors.Background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp)
     ) {
         Spacer(Modifier.height(8.dp))
         MuseTopBar(title = "Skills", onBack = onBack)
@@ -70,12 +70,6 @@ fun SkillsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(top = 20.dp)
         ) {
-            Text(
-                text = "Custom instructions and capabilities.",
-                color = MuseColors.TextSecondary,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(bottom = 22.dp)
-            )
             MuseSectionLabel("AVAILABLE SKILLS")
             MuseCard {
                 if (skills.isEmpty()) {
@@ -91,7 +85,6 @@ fun SkillsScreen(
                         val enabled = skill.id in enabledSkillIds
                         MuseRow(
                             title = display.name,
-                            subtitle = display.tagline,
                             iconRes = iconResForSkill(skill.id),
                             onClick = { selectedSkill = skill },
                             divider = index < skills.lastIndex,

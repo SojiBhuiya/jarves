@@ -10,14 +10,14 @@ import androidx.compose.ui.unit.dp
  */
 object MuseColors {
     val Background = Color(0xFF000000)
-    val Card = Color(0xFF1C1C1E)
-    val CardElevated = Color(0xFF2C2C2E)
+    val Card = Color(0xFF181818)
+    val CardElevated = Color(0xFF242424)
     val Surface = Card
-    val SurfaceMuted = Color(0xFF111113)
-    val IconBackground = Color(0xFF2C2C2E)
-    val Border = Color(0xFF3A3A3C)
+    val SurfaceMuted = Color(0xFF141414)
+    val IconBackground = Color(0xFF1A1A1A)
+    val Border = Color(0xFF2A2A2A)
     val Divider = Border
-    val BorderFocused = Color(0xFF5A5A5E)
+    val BorderFocused = Color(0xFF4A4A4A)
 
     val TextPrimary = Color(0xFFFFFFFF)
     val TextSecondary = Color(0xFFB0B0B5)
@@ -47,24 +47,25 @@ object MuseColors {
 
 /** Compact dimensions for the dark settings/connector surfaces. */
 object MuseDimens {
-    val ScreenPadding: Dp = 20.dp
+    val ScreenPadding: Dp = 16.dp
     val CardPadding: Dp = 16.dp
     val CardRadius: Dp = 20.dp
     val ControlRadius: Dp = 14.dp
     val FieldRadius: Dp = 14.dp
-    val SectionGap: Dp = 24.dp
-    val ItemGap: Dp = 10.dp
+    val SectionGap: Dp = 20.dp
+    val ItemGap: Dp = 12.dp
 
     val IconSize: Dp = 22.dp
     val IconSmall: Dp = 18.dp
-    val IconLarge: Dp = 24.dp
+    val IconLarge: Dp = 22.dp
+    val ChevronSize: Dp = 18.dp
     val TouchTarget: Dp = 48.dp
-    val IconActionSize: Dp = 44.dp
+    val IconActionSize: Dp = 40.dp
     val HeaderButtonHeight: Dp = 40.dp
     val ButtonHeight: Dp = 44.dp
     val CompactButtonHeight: Dp = 40.dp
     val ButtonGap: Dp = 8.dp
-    val RowMinHeight: Dp = 64.dp
+    val RowMinHeight: Dp = 56.dp
     val NavRowHeight: Dp = 48.dp
     val IconButtonSize: Dp = 44.dp
 }

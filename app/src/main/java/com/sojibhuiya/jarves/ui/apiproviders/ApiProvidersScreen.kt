@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -58,7 +57,9 @@ import com.sojibhuiya.jarves.apiproviders.ApiProviderResult
 import com.sojibhuiya.jarves.apiproviders.IntegrationStatus
 import com.sojibhuiya.jarves.ui.components.MuseAddButton
 import com.sojibhuiya.jarves.ui.components.MuseSwitch
-import com.sojibhuiya.jarves.ui.components.MuseIconAction
+import com.sojibhuiya.jarves.ui.components.MusePlainIconAction
+import com.sojibhuiya.jarves.ui.components.MuseRow
+import com.sojibhuiya.jarves.ui.components.MuseSectionLabel
 import com.sojibhuiya.jarves.ui.components.MuseCard
 import com.sojibhuiya.jarves.ui.components.MuseTopBar
 import com.sojibhuiya.jarves.ui.components.MusePrimaryButton
@@ -171,18 +172,11 @@ fun ApiProvidersScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(
-                        text = "SAVED PROVIDERS",
-                        color = MuseColors.TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        letterSpacing = 0.6.sp
-                    )
-                    Spacer(Modifier.height(3.dp))
+                    MuseSectionLabel("SAVED PROVIDERS")
                     Text(
                         text = totalLabel(records),
-                        color = MuseColors.TextSecondary,
-                        fontSize = 13.sp,
+                        color = MuseColors.TextMuted,
+                        fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -215,33 +209,39 @@ fun ApiProvidersScreen(
                 )
                 records.orEmpty().isEmpty() -> EmptyState(onAdd = ::openAddForm)
                 else -> {
+                    val providers = records.orEmpty()
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                         verticalArrangement = Arrangement.spacedBy(MuseDimens.ItemGap)
                     ) {
-                        items(records.orEmpty(), key = { it.id }) { record ->
-                            ProviderCard(
-                                record = record,
-                                integration = repository.integrationStatus(record),
-                                onToggle = { enabled ->
-                                    scope.launch {
-                                        busy = true
-                                        val result = repository.setEnabled(record.id, enabled)
-                                        busy = false
-                                        handle(
-                                            result,
-                                            if (enabled) "${record.name} enabled" else "${record.name} disabled"
-                                        )
-                                    }
-                                },
-                                onEdit = {
-                                    editing = record
-                                    showForm = true
-                                },
-                                onDelete = { pendingDelete = record }
-                            )
+                        item {
+                            MuseCard {
+                                providers.forEachIndexed { index, record ->
+                                    ProviderRow(
+                                        record = record,
+                                        integration = repository.integrationStatus(record),
+                                        onToggle = { enabled ->
+                                            scope.launch {
+                                                busy = true
+                                                val result = repository.setEnabled(record.id, enabled)
+                                                busy = false
+                                                handle(
+                                                    result,
+                                                    if (enabled) "${record.name} enabled" else "${record.name} disabled"
+                                                )
+                                            }
+                                        },
+                                        onEdit = {
+                                            editing = record
+                                            showForm = true
+                                        },
+                                        onDelete = { pendingDelete = record },
+                                        divider = index < providers.lastIndex
+                                    )
+                                }
+                            }
                         }
                         item {
                             Spacer(Modifier.height(4.dp))
@@ -424,109 +424,49 @@ private fun EmptyState(onAdd: () -> Unit) {
     }
 }
 
-// ---------------------------------------------------------------------------- card
+// ---------------------------------------------------------------------------- rows
 
 @Composable
-private fun ProviderCard(
+private fun ProviderRow(
     record: ApiProviderRecord,
     integration: IntegrationStatus,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    divider: Boolean
 ) {
-    MuseCard {
-        Column(Modifier.padding(MuseDimens.CardPadding)) {
-            // Row 1: icon · name · the single enable/disable control
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CategoryBadge(record.category)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = record.name,
-                    color = if (record.enabled) MuseColors.TextPrimary else MuseColors.TextSecondary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
-                MuseSwitch(
-                    checked = record.enabled,
-                    onCheckedChange = onToggle,
-                    contentDescription = if (record.enabled) {
-                        "Disable ${record.name}"
-                    } else {
-                        "Enable ${record.name}"
-                    },
-                )
-            }
-
-            Spacer(Modifier.height(5.dp))
-
-            // Row 2: category · integration status (state is conveyed by the switch, not text)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(record.category.label, color = MuseColors.TextMuted, fontSize = 11.sp)
-                Text(" · ", color = MuseColors.TextMuted, fontSize = 11.sp)
-                Text(
-                    text = integration.label,
-                    color = if (integration == IntegrationStatus.INTEGRATED) {
-                        MuseColors.Success
-                    } else {
-                        MuseColors.TextMuted
-                    },
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Row 3: masked key + compact icon actions
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Key hidden · encrypted on this device",
-                    color = MuseColors.TextSecondary,
-                    fontSize = 11.5.sp,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f)
-                )
-                MuseIconAction(
-                    icon = JarvesIcons.Pencil,
-                    contentDescription = "Edit ${record.name}",
-                    onClick = onEdit,
-                    tint = MuseColors.TextSecondary
-                )
-                // Clear gap so the two 44 dp surfaces never touch or visually merge.
-                Spacer(Modifier.width(MuseDimens.ButtonGap))
-                MuseIconAction(
-                    icon = JarvesIcons.Trash,
-                    contentDescription = "Delete ${record.name}",
-                    onClick = onDelete,
-                    tint = MuseColors.Danger,
-                    background = MuseColors.ButtonDanger,
-                    borderColor = MuseColors.ButtonDangerBorder
-                )
-            }
+    val toggleDescription = if (record.enabled) {
+        "Disable ${record.name}"
+    } else {
+        "Enable ${record.name}"
+    }
+    val integrationDescription = if (integration == IntegrationStatus.INTEGRATED) {
+        ", integrated"
+    } else {
+        ", not integrated"
+    }
+    MuseRow(
+        title = record.name,
+        icon = record.category.icon(),
+        onClick = onEdit,
+        titleColor = if (record.enabled) MuseColors.TextPrimary else MuseColors.TextSecondary,
+        clickLabel = "Edit ${record.name}",
+        showChevron = true,
+        divider = divider,
+        trailingContent = {
+            MuseSwitch(
+                checked = record.enabled,
+                onCheckedChange = onToggle,
+                contentDescription = toggleDescription + integrationDescription
+            )
+            MusePlainIconAction(
+                icon = JarvesIcons.Trash,
+                contentDescription = "Delete ${record.name}",
+                onClick = onDelete,
+                tint = MuseColors.Danger
+            )
         }
-    }
-}
-
-@Composable
-private fun CategoryBadge(category: ApiCategory) {
-    Box(
-        modifier = Modifier
-            .size(26.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MuseColors.SurfaceMuted)
-            .border(1.dp, MuseColors.Border, RoundedCornerShape(8.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = category.icon(),
-            contentDescription = null,
-            tint = MuseColors.IconDefault,
-            modifier = Modifier.size(14.dp)
-        )
-    }
+    )
 }
 
 // ---------------------------------------------------------------------------- dialogs
@@ -827,26 +767,21 @@ private fun YouTubeKeyCard(store: YouTubeApiKeyStore) {
 
     MuseCard {
         Column(Modifier.padding(16.dp)) {
-            Text(
-                "YouTube",
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "ভিডিও খোঁজার জন্য YouTube Data API key লাগে। Google Cloud থেকে ফ্রি key বানিয়ে এখানে দিন।",
-                color = MuseColors.TextMuted,
-                fontSize = 12.sp,
-                lineHeight = 17.sp
-            )
-            if (saved == true) {
-                Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Key সংরক্ষিত আছে",
-                    color = MuseColors.Accent,
-                    fontSize = 12.sp
+                    "YouTube",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
                 )
+                if (saved == true) {
+                    Text(
+                        "Key saved",
+                        color = MuseColors.TextMuted,
+                        fontSize = 14.sp
+                    )
+                }
             }
             Spacer(Modifier.height(10.dp))
             MuseTextField(
