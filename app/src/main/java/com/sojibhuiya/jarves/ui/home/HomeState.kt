@@ -182,8 +182,8 @@ class WakeWordStateMachine(initial: WakeWordState = WakeWordState.SLEEPING) {
         /** True when the text tells Jarves to be quiet. */
         fun containsSilenceCommand(text: String): Boolean {
             val lower = text.lowercase()
-                .replace(Regex("[\p{Punct}।?!]+"), " ")
-                .replace(Regex("\s+"), " ").trim()
+                .replace(Regex("[\\p{Punct}।?!]+"), " ")
+                .replace(Regex("\\s+"), " ").trim()
             // The phrase must end the utterance (allowing a trailing তো/please),
             // so it is an order to Jarves, not a word inside a longer sentence.
             return SILENCE_PHRASES.any { phrase ->

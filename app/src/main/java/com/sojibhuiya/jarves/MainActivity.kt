@@ -913,7 +913,7 @@ private fun AgiApp() {
         // talking. The session stays connected the whole time — silence is
         // not offline, and nothing else he says is answered.
         if (!isAssistant && homeSilenced) {
-            val called = listOf(assistantNameInput, assistantName, "Maya", "মায়া", "মায়া")
+            val called = listOf(assistantNameInput, "Maya", "মায়া", "মায়া")
                 .filter { it.isNotBlank() }
                 .any { text.contains(it, ignoreCase = true) }
             if (called) {
