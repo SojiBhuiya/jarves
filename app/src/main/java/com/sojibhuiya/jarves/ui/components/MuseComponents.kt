@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -590,10 +589,8 @@ fun MuseAlertDialog(
                 Text(confirmText, color = MuseColors.Action)
             }
         },
-        colors = AlertDialogDefaults.colors(
-            containerColor = MuseColors.Card,
-            titleContentColor = MuseColors.TextPrimary,
-            textContentColor = MuseColors.TextSecondary
-        )
+        containerColor = MuseColors.Card,
+        titleContentColor = MuseColors.TextPrimary,
+        textContentColor = MuseColors.TextSecondary
     )
 }
