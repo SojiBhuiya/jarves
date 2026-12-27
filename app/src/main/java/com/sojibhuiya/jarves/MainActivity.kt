@@ -403,7 +403,7 @@ private fun AgiApp() {
     val installer = remember { UpdateInstaller(context.applicationContext) }
     val appVersionName = remember { appReader.installedVersion().name }
     var updateState by remember { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
-    var status by remember { mutableStateOf("মাঝের বাটনে চাপ দিয়ে Live Voice চালু করুন") }
+    var status by remember { mutableStateOf("") }
     // The system's verdict arrives here; success is never assumed before it does.
     val installOutcome by InstallResultBus.outcome.collectAsState()
     LaunchedEffect(installOutcome) {
@@ -1228,6 +1228,7 @@ private fun AgiApp() {
         if (!geminiEnabled) { status = "API Providers থেকে Gemini চালু করুন"; return }
         if (!hasKey) { status = "API Providers থেকে Gemini Key যোগ করুন"; return }
         connecting = true
+        status = "সংযোগ হচ্ছে…"
         val generation = ++liveSessionGeneration
         scope.launch {
             val credentialKey = when (val credential = repository.resolveGeminiLiveCredential()) {
@@ -1453,6 +1454,7 @@ private fun AgiApp() {
                         connecting = next.connecting
                         // 0.2.47: a connected session is awake, however it started.
                         if (next.connected) {
+                            status = ""
                             wakeMachine.onSessionStarted()
                             refreshWakeState()
                             // A chat-popup message was waiting for a session —
@@ -1571,6 +1573,21 @@ private fun AgiApp() {
             startLive()
         } else {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // 0.0.124: the core HOME is Live Active by default (Techshutter-style):
+    // opening Home starts the live session itself, so Jarves actually talks.
+    // Before this, Home only ran the name-listener recogniser loop — the mic
+    // switched on/off and Jarves said nothing until the name or a tap.
+    // Keys deliberately exclude engine/connecting: if a session ends or the
+    // user stops it, this does not restart it in a loop; returning to Home,
+    // waking from Sleep, or tapping Live Active starts it again.
+    LaunchedEffect(screen, isForeground, homeSleepRequested, geminiEnabled, hasKey, micPermissionGranted) {
+        if (screen == JarvesNavigation.HOME && isForeground && !homeSleepRequested &&
+            geminiEnabled && hasKey && micPermissionGranted && engine == null && !connecting
+        ) {
+            startLive()
         }
     }
 
@@ -1892,9 +1909,11 @@ private fun AgiApp() {
             refreshWakeState()
             return@LaunchedEffect
         }
-        val canListen = screen == JarvesNavigation.HOME && isForeground && micPermissionGranted &&
-            wakeListenerAvailable && !homeSleepRequested && engine == null && !connecting &&
-            homePopup != HomePopup.CHAT && !chatMicActive && wakeState != WakeWordState.AWAKE
+        // 0.0.124: core HOME never runs the name-listener recogniser loop.
+        // That loop was the mic switching on/off (and beeping) while Jarves
+        // said nothing; the auto-started live session owns the mic instead,
+        // and sleep/chat/settings commands arrive through its transcript.
+        val canListen = false
         if (canListen) {
             if (wakeState == WakeWordState.SLEEPING) wakeMachine.onAppOpened()
             refreshWakeState()
@@ -1931,10 +1950,8 @@ private fun AgiApp() {
         noorPendingMessages.addAll(noor.loadPendingInbox())
         noorPendingReports.addAll(noor.loadPendingReports())
         while (true) {
-            if (!conversationsReady) {
-                delay(500)
-                continue
-            }
+            // 0.0.124: heartbeat + inbox fetch must not wait for chat loading;
+            // only message processing below needs conversationsReady.
             val token = noor.savedToken()
             if (token != null) {
                 try {
@@ -1967,7 +1984,7 @@ private fun AgiApp() {
                     }
                 }
 
-                if (activeNoorMessageId == null && noorPendingMessages.isNotEmpty()) {
+                if (conversationsReady && activeNoorMessageId == null && noorPendingMessages.isNotEmpty()) {
                     val message = noorPendingMessages.first()
                     var targetChat = activeConversationId?.takeIf { id ->
                         conversations.any { it.id == id }

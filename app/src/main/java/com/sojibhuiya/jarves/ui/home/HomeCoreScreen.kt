@@ -46,6 +46,7 @@ import kotlin.math.sin
 @Composable
 fun JarvesCoreHomeScreen(
     visualState: HomeCoreVisualState,
+    statusText: String = "",
     onLiveActive: () -> Unit,
     onSleep: () -> Unit,
     onCoreClick: () -> Unit,
@@ -175,6 +176,19 @@ fun JarvesCoreHomeScreen(
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.4.sp,
                 textAlign = TextAlign.Center
+            )
+        }
+
+        // 0.0.124: connection/setup problems were invisible on core HOME
+        // (status went nowhere), so a dead session looked like silence.
+        if (statusText.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = statusText,
+                color = Color(0xFF9AA3AD),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 32.dp)
             )
         }
 
