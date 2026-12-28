@@ -991,4 +991,28 @@ class HomeStateTest {
         assertFalse(HomeCommandParser.isWakeCall("Maya ঘুমাও", "Maya"))
         assertTrue(homeCoreVisualSpec(HomeCoreVisualState.SLEEP_OFF, "Maya").helperText.contains("Hello Maya"))
     }
+
+    @Test
+    fun `0 0 130 plain close closes the front window`() {
+        // His rule: plain "close করো" = the window in front; named = named.
+        for (phrase in listOf("close করো", "ক্লোজ করে দাও", "close করে দাও", "বন্ধ করো তো", "close it", "বন্ধ করে ফেলো")) {
+            assertEquals(phrase, HomeCommand.HIDE_CHAT, HomeCommandParser.parse(phrase, chatOpen = true))
+            assertEquals(phrase, HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse(phrase, settingsOpen = true))
+            assertEquals(phrase, null, HomeCommandParser.parse(phrase))
+        }
+        // Settings is the front screen if both flags are set.
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("close করো", chatOpen = true, settingsOpen = true))
+        // Named close still wins for its own screen.
+        assertEquals(HomeCommand.CLOSE_SETTINGS, HomeCommandParser.parse("settings close করো", chatOpen = true))
+        assertEquals(HomeCommand.HIDE_CHAT, HomeCommandParser.parse("চ্যাটবক্স close করো", settingsOpen = true))
+        assertEquals(null, HomeCommandParser.parse("close করো না", chatOpen = true))
+    }
+
+    @Test
+    fun `0 0 130 bye variants sleep every time`() {
+        for (phrase in listOf("Bye Maya", "Bye bye Maya", "বাই মায়া", "বাই বাই মায়া", "Maya bye bye", "মায়া ঘুমিয়ে যাও", "sleep mode এ যাও", "স্লিপ মোডে যাও")) {
+            assertEquals(phrase, HomeCommand.SLEEP, HomeCommandParser.parse(phrase, "Maya"))
+        }
+        assertEquals(null, HomeCommandParser.parse("Bye Maya না", "Maya"))
+    }
 }

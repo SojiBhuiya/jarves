@@ -27,12 +27,21 @@ object HomeCommandParser {
         // a clear close command, so the model answered "closed" aloud while
         // nothing on screen changed.
         val words = normalize(raw).split(" ").filter { it.isNotBlank() }
-        val text = words.takeLast(8).joinToString(" ")
+        // 0.0.130: trailing particles ("বন্ধ করো তো", "close করো please") must
+        // not defeat the command — strip them before matching.
+        val trimmed = words.dropLastWhile { it in setOf("তো", "please", "প্লিজ", "pls") }
+        val text = trimmed.takeLast(8).joinToString(" ")
         if (text.isBlank() || isNegated(text) || text.startsWith("how ") || text.contains("কীভাবে") || text.contains("কিভাবে")) return null
         // 0.0.128: with chat/Settings already open, a bare "বন্ধ করো" /
         // "close করো" / "এটা বন্ধ করো" clearly means that screen.
-        if (chatOpen && isBareClose(text)) return HomeCommand.HIDE_CHAT
+        // Named close wins for its own screen ("settings close করো" while
+        // chat is open still closes Settings, not the front window).
+        if (isCloseSettings(text)) return HomeCommand.CLOSE_SETTINGS
+        if (containsAny(text, HIDE_CHAT_PHRASES) || isHideChat(text)) return HomeCommand.HIDE_CHAT
+        // Plain "close করো" closes the window in front: Settings is a full
+        // screen over Home, so it wins if both flags are somehow set.
         if (settingsOpen && isBareClose(text)) return HomeCommand.CLOSE_SETTINGS
+        if (chatOpen && isBareClose(text)) return HomeCommand.HIDE_CHAT
         return when {
             containsAny(text, HIDE_CHAT_PHRASES) || isHideChat(text) -> HomeCommand.HIDE_CHAT
             containsAny(text, OPEN_CHAT_PHRASES) || isOpenChat(text) -> HomeCommand.OPEN_CHAT
@@ -74,11 +83,17 @@ object HomeCommandParser {
     }
 
     private fun isBareClose(text: String): Boolean {
+        // 0.0.130: his plain forms — "close করো", "ক্লোজ করে দাও",
+        // "close করে দাও", "বন্ধ করে ফেলো", "close it" — all mean the
+        // front window. 0.0.129 only matched some, so the model answered.
         val verbs = listOf(
-            "বন্ধ করো", "বন্ধ করে দাও", "বন্ধ করে", "বন্ধ", "close", "ক্লোজ",
-            "লুকাও", "সরাও", "সরিয়ে দাও", "অফ করো", "hide", "back", "ফিরে যাও", "বের হও"
+            "বন্ধ করো", "বন্ধ করে দাও", "বন্ধ করে ফেলো", "বন্ধ করে", "বন্ধ",
+            "close করো", "close করে দাও", "close করে ফেলো", "close it", "close this", "close",
+            "ক্লোজ করো", "ক্লোজ করে দাও", "ক্লোজ করে ফেলো", "ক্লোজ",
+            "লুকাও", "সরাও", "সরিয়ে দাও", "অফ করো", "off করো", "hide", "back",
+            "ফিরে যাও", "বের হও", "বের করে দাও", "হটাও"
         )
-        return verbs.any { text == it || text.endsWith(" $it") || text.endsWith(" $it করো") }
+        return verbs.any { text == it || text.endsWith(" $it") }
     }
     private fun isOpenSettings(text: String): Boolean {
         val subject = text.contains("settings") || text.contains("setting") ||
@@ -101,10 +116,15 @@ object HomeCommandParser {
         // "বাই মায়া", "Maya ঘুমাও") as well as the old Jarves/Jarvis forms.
         val name = normalize(assistantName)
         if (name.isNotBlank()) {
-            val named = listOf(
-                "bye $name", "goodbye $name", "$name bye", "sleep $name", "$name sleep",
-                "বাই $name", "$name ঘুমাও", "ঘুমাও $name"
-            )
+            // 0.0.130: "Bye bye Maya" / "বাই বাই মায়া" sometimes slept,
+            // sometimes not — cover doubled bye and Bengali sleep verbs,
+            // with Maya/মায়া aliases either way the name was typed.
+            val aliases = if (name in setOf("maya", "মায়া", "মায়া")) listOf("maya", "মায়া", "মায়া") else listOf(name)
+            val named = aliases.flatMap { n -> listOf(
+                "bye $n", "bye bye $n", "goodbye $n", "good bye $n", "$n bye", "$n bye bye",
+                "sleep $n", "$n sleep", "বাই $n", "বাই বাই $n", "$n বাই",
+                "$n ঘুমাও", "ঘুমাও $n", "$n ঘুমিয়ে যাও", "$n ঘুমাতে যাও", "ঘুমিয়ে যাও $n"
+            ) }
             if (named.any { text == it || text.endsWith(" $it") || text.startsWith("$it ") }) return true
         }
         val exactSleep = setOf(
@@ -125,7 +145,8 @@ object HomeCommandParser {
         val byeNames = listOf("bye jarves", "bye jarvis", "বাই জার্ভিস", "বাই জারভিস", "বাই জার্ভেস",
             "বাই জার্ভিস", "goodbye jarves", "goodbye jarvis")
         if (byeNames.any { text == it || text.endsWith(" $it") }) return true
-        if (listOf("sleep mode", "স্লিপ মোড").any { text.contains(it) }) return true
+        if (listOf("sleep mode", "স্লিপ মোড", "ঘুমিয়ে যাও", "ঘুমাতে যাও", "ঘুমিয়ে পড়ো").any { text.contains(it) }) return true
+        if (listOf("bye bye jarves", "bye bye jarvis", "বাই বাই জার্ভিস", "বাই বাই জারভিস").any { text == it || text.endsWith(" $it") }) return true
         // The Bengali hyphen is removed by normalize(), so both spellings arrive as
         // "sleep mode এ যাও". Also accept the common Banglish transliteration.
         return text.contains("sleep mode এ যাও") ||

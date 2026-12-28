@@ -890,6 +890,12 @@ private fun AgiApp() {
                 status = "${assistantNameInput.ifBlank { "Maya" }} ঘুমে — Hello ${assistantNameInput.ifBlank { "Maya" }} বললেই জাগবে।"
             }
         }
+        // 0.0.130: truthful confirmation he can SEE on every screen —
+        // the status line is not shown inside Settings, so opening it
+        // looked silent. The model turn is suppressed; this is the reply.
+        runCatching {
+            android.widget.Toast.makeText(context, status, android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** Live chunks arrive incrementally: accumulate per speaker and flush when they switch/idle. */

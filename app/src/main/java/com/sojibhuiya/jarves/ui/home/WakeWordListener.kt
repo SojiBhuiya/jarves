@@ -2,7 +2,10 @@ package com.sojibhuiya.jarves.ui.home
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -102,6 +105,15 @@ class WakeWordListener(
     fun beepMuteStatus(): String =
         "beep mute: ${if (beepMute.isMuted) "held" else "released"} | $lastMuteCheck"
     private var recognizer: SpeechRecognizer? = null
+    // 0.0.130: ONE continuous mic session in sleep. The old
+    // SpeechRecognizer restart loop turned the phone mic on-off-on-off
+    // every few seconds in a quiet room. Now a single AudioRecord session
+    // stays open and only watches loudness (VAD); recognition runs once,
+    // only after actual speech is heard. Quiet room = mic stays steadily
+    // on, no flicker, no beep, and the loudness check is a few arithmetic
+    // ops per 100 ms, so battery cost is the mic itself, not a model.
+    @Volatile private var vadRecord: AudioRecord? = null
+    @Volatile private var vadThread: Thread? = null
     private var running = false
     private var reportedUnavailable = false
     private var consecutiveErrors = 0
@@ -115,12 +127,78 @@ class WakeWordListener(
         }
         running = true
         consecutiveErrors = 0
-        startListening()
+        startVad()
+    }
+
+    /** Continuous loudness watch; triggers one recognition on speech. */
+    private fun startVad() {
+        if (!running || vadThread?.isAlive == true) return
+        val thread = Thread {
+            val rate = 16000
+            val minBuf = AudioRecord.getMinBufferSize(
+                rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuf <= 0) { mainHandler.post { reportUnavailableOnce("শোনা যাচ্ছে না — core-এ ট্যাপ করে কথা বলো") }; return@Thread }
+            val record = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION, rate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuf, rate / 5)
+                )
+            }.getOrNull()
+            if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { record?.release() }
+                mainHandler.post { if (running) startListening() }
+                return@Thread
+            }
+            vadRecord = record
+            runCatching { record.startRecording() }
+            val buf = ShortArray(rate / 10) // 100 ms frames
+            var noiseFloor = 120.0
+            var speechFrames = 0
+            while (running && vadRecord === record) {
+                val read = runCatching { record.read(buf, 0, buf.size) }.getOrDefault(-1)
+                if (read <= 0) break
+                var sum = 0.0
+                for (i in 0 until read) { val v = buf[i].toDouble(); sum += v * v }
+                val rms = kotlin.math.sqrt(sum / read)
+                val threshold = maxOf(noiseFloor * 3.0, 450.0)
+                if (rms > threshold) {
+                    speechFrames++
+                    if (speechFrames >= 3) {
+                        // Real speech: hand the mic to one recognition pass.
+                        vadRecord = null
+                        runCatching { record.stop() }
+                        runCatching { record.release() }
+                        mainHandler.post { if (running) startListening() }
+                        return@Thread
+                    }
+                } else {
+                    speechFrames = 0
+                    noiseFloor = noiseFloor * 0.95 + rms * 0.05
+                }
+            }
+            runCatching { record.stop() }
+            runCatching { record.release() }
+            if (vadRecord === record) vadRecord = null
+        }
+        thread.isDaemon = true
+        vadThread = thread
+        thread.start()
+    }
+
+    private fun stopVad() {
+        val record = vadRecord
+        vadRecord = null
+        runCatching { record?.stop() }
+        runCatching { record?.release() }
+        vadThread = null
     }
 
     /** Stops the loop and releases the recogniser. Safe to call when stopped. */
     fun stop() {
         running = false
+        stopVad()
         // 0.2.51: the beep streams are always restored here, before the
         // pending unmute callback is removed — otherwise a stop mid-listen
         // could leave them muted.
@@ -191,7 +269,10 @@ class WakeWordListener(
                     reportUnavailableOnce("শোনা যাচ্ছে না — core-এ ট্যাপ করে কথা বলো")
                     return
                 }
-                restartDelayed(if (quiet) 0L else RESTART_DELAY_MILLIS)
+                // 0.0.130: back to the continuous loudness watch — no
+                // recogniser restart loop, so no mic on-off flicker.
+                destroyCurrent()
+                startVad()
             }
 
             override fun onResults(results: Bundle?) {
@@ -207,7 +288,7 @@ class WakeWordListener(
                 }
                 consecutiveErrors = 0
                 checkResults(results)
-                if (running) restartDelayed(0L)
+                if (running) { destroyCurrent(); startVad() }
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
@@ -316,18 +397,8 @@ class WakeWordListener(
         recognizer = null
     }
 
-    private fun restartDelayed(delayMillis: Long) {
-        // 0.2.51: mute before destroying too — the service can beep when
-        // the recogniser stops as well as when it starts.
-        muteBeepStreams()
-        beepMuteHold.onListenStarted()
-        destroyCurrent()
-        if (!running) return
-        mainHandler.postDelayed({ if (running) startListening() }, delayMillis)
-    }
 
     companion object {
-        private const val RESTART_DELAY_MILLIS = 500L
         private const val MAX_CONSECUTIVE_ERRORS = 5
         /**
          * Fallback: how long the beep streams stay muted if
