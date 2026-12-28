@@ -120,7 +120,7 @@ class YouTubeToolRunner(
         // 0.2.79: official first — when an official version is in the
         // results, play it at once and do not show the version card or ask.
         // Only with no official version does the user get the list to pick.
-        val official = if (result.failure == null) officialPick(result.videos) else null
+        val official = if (result.failure == null) bestPick(result.videos, call.query) else null
         if (official != null) {
             runCatching { onBrowserPlay(official) }
         } else if (result.failure == null) {
@@ -512,7 +512,7 @@ class YouTubeToolRunner(
             val failure = result.failure
             if (failure != null) return when (failure) {
                 YouTubeFailure.NO_KEY -> "No YouTube API key is saved. Ask the user to add one in Settings, under API Providers."
-                YouTubeFailure.QUOTA -> "Today's YouTube searches are used up (100 per day). Try again tomorrow."
+                YouTubeFailure.QUOTA -> "আজকের YouTube search শেষ হয়ে গেছে, দিনে প্রায় ১০০ বার খোঁজা যায়। কাল আবার চেষ্টা করতে হবে। Tell the user exactly this in Bengali, and do not play a wrong song instead."
                 YouTubeFailure.EMPTY -> "No videos found for \"$query\"."
                 YouTubeFailure.NETWORK -> "The video search failed: no connection."
                 YouTubeFailure.AUTH -> "The YouTube API key was not accepted."
@@ -520,7 +520,7 @@ class YouTubeToolRunner(
                 YouTubeFailure.INTERNAL -> "The video search failed inside the app."
             }
             // 0.2.79: an official version plays at once — no asking.
-            officialPick(result.videos)?.let { official ->
+            bestPick(result.videos, query)?.let { official ->
                 return "Found the official version: ${official.title} — ${official.channelTitle} " +
                     "[videoId: ${official.videoId}]. It is opening in Jarves' in-app browser now. " +
                     "Tell the user the official version is playing. Do not ask which version they want."
@@ -540,13 +540,62 @@ class YouTubeToolRunner(
          * official/VEVO/Topic channel, or "official" in the title. The
          * first match wins (search order is relevance order).
          */
-        internal fun officialPick(videos: List<YouTubeVideo>): YouTubeVideo? =
-            videos.firstOrNull { video ->
-                val channel = video.channelTitle.lowercase()
-                val title = video.title.lowercase()
-                channel.contains("official") || channel.contains("vevo") ||
-                    channel.endsWith("- topic") || title.contains("official")
+        /**
+         * 0.0.131: official is scored from evidence, never the word alone —
+         * fake channels write "Official" in their name. Topic/VEVO channels,
+         * subscriber/view counts, label text in the description and a normal
+         * song length count for; cover/lyrics/karaoke/slowed and a tiny
+         * "official" channel count against.
+         */
+        internal fun officialScore(video: YouTubeVideo, query: String = ""): Int {
+            val channel = video.channelTitle.lowercase()
+            val title = video.title.lowercase()
+            val desc = video.description.lowercase()
+            val q = query.lowercase()
+            var score = 0
+            if (channel.endsWith("- topic")) score += 60
+            if (channel.contains("vevo")) score += 60
+            if (channel.contains("official")) {
+                score += 20
+                val subs = video.subscriberCount
+                if (subs != null && subs < 10_000) score -= 35 // fake-official tell
             }
+            if (title.contains("official audio") || title.contains("official video") ||
+                title.contains("official music video")) score += 15
+            else if (title.contains("official")) score += 8
+            if (desc.contains("provided to youtube") || desc.contains("℗") ||
+                desc.contains("copyright") || desc.contains("record label") ||
+                desc.contains("music label")) score += 20
+            video.subscriberCount?.let { score += when {
+                it >= 1_000_000 -> 25; it >= 100_000 -> 18; it >= 10_000 -> 10; else -> 0 } }
+            video.viewCount?.let { score += when {
+                it >= 10_000_000 -> 20; it >= 1_000_000 -> 14; it >= 100_000 -> 8
+                it < 1_000 -> -10; else -> 0 } }
+            video.durationSeconds?.let { score += when {
+                it in 90..600 -> 5; it < 60 -> -25; it > 900 -> -10; else -> 0 } }
+            val variants = listOf("cover", "lyrics", "karaoke", "slowed", "nightcore",
+                "8d audio", "bass boosted", "sped up")
+            for (v in variants) if (title.contains(v) && !q.contains(v)) score -= 45
+            return score
+        }
+
+        internal fun officialPick(videos: List<YouTubeVideo>): YouTubeVideo? =
+            videos.maxByOrNull { officialScore(it) }?.takeIf { officialScore(it) >= 20 }
+
+        /**
+         * 0.0.131: play directly, no list, unless truly ambiguous — the top
+         * scored result wins when it is official-looking or clearly ahead.
+         */
+        internal fun bestPick(videos: List<YouTubeVideo>, query: String = ""): YouTubeVideo? {
+            if (videos.isEmpty()) return null
+            val ranked = videos.mapIndexed { i, v -> v to (officialScore(v, query) + (10 - i).coerceAtLeast(0)) }
+                .sortedByDescending { it.second }
+            val (top, topScore) = ranked[0]
+            if (officialScore(top, query) < -20) return null
+            if (ranked.size == 1) return top
+            val secondScore = ranked[1].second
+            return if (officialScore(top, query) >= 20 || topScore - secondScore >= 8) top else null
+        }
 
         /** 0.2.85: "80% (12/15)" — the percent plus the real scale, for the status line. */
         internal fun describeVolume(state: MusicVolumeState?): String {

@@ -99,10 +99,13 @@ fun YouTubeBrowserPlayer(
     DisposableEffect(Unit) {
         onDispose {
             controller.detach()
+            // 0.0.131: keep the browser warm — pause and detach, do not
+            // destroy, so the next song starts fast instead of from zero.
             webViewHolder[0]?.let {
+                runCatching { it.evaluateJavascript(BROWSER_PAUSE_SCRIPT, null) }
                 (it.parent as? ViewGroup)?.removeView(it)
                 it.stopLoading()
-                it.destroy()
+                controller.warmWebView = it
             }
         }
     }
@@ -154,6 +157,21 @@ fun YouTubeBrowserPlayer(
                 },
                 factory = { ctx ->
                     val container = FrameLayout(ctx)
+                    // 0.0.131: reuse the warm WebView when there is one.
+                    val warm = controller.warmWebView
+                    if (warm != null) {
+                        controller.warmWebView = null
+                        (warm.parent as? ViewGroup)?.removeView(warm)
+                        controller.attach(warm)
+                        webViewHolder[0] = warm
+                        loadedIdHolder[0] = videoId
+                        container.addView(warm, ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT))
+                        runCatching { controller.syncUserAgent(warm, url) }
+                        warm.loadUrl(url)
+                        return@AndroidView container
+                    }
                     val wv = WebView(ctx).apply {
                         // 0.0.117: hardware-accelerated visible WebView. A
                         // cleaned Android UA is fine for YouTube/general pages,
@@ -171,6 +189,9 @@ fun YouTubeBrowserPlayer(
                         // Let the video start without a tap.
                         settings.mediaPlaybackRequiresUserGesture = false
                         settings.loadsImagesAutomatically = true
+                        settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+                        settings.setSupportZoom(true)
+                        settings.builtInZoomControls = false
                         settings.setSupportMultipleWindows(false)
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.allowFileAccess = false

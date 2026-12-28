@@ -38,7 +38,13 @@ data class YouTubeVideo(
     val publishedAt: String = "",
     val thumbnailUrl: String = "",
     /** Seconds, when known. */
-    val durationSeconds: Long? = null
+    val durationSeconds: Long? = null,
+    // 0.0.131: evidence for telling a real official upload from a fake
+    // "Official" channel — never the word alone.
+    val channelId: String = "",
+    val description: String = "",
+    val viewCount: Long? = null,
+    val subscriberCount: Long? = null
 )
 
 data class YouTubeSearchResult(

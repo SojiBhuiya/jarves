@@ -684,6 +684,27 @@ class YouTubeToolRunnerTest {
     }
 
     @Test
+    fun fakeOfficialChannelLosesToTopicChannel() {
+        // 0.0.131: "Official" in the name is not proof.
+        val fake = YouTubeVideo("fake1", "Song Official", "Song Official",
+            subscriberCount = 300, viewCount = 800, durationSeconds = 240)
+        val topic = YouTubeVideo("top1", "Song", "Singer - Topic",
+            subscriberCount = 2_000_000, viewCount = 5_000_000, durationSeconds = 245)
+        assertEquals(topic, YouTubeToolRunner.officialPick(listOf(fake, topic)))
+        assertEquals(topic, YouTubeToolRunner.bestPick(listOf(fake, topic), "song"))
+        val cover = YouTubeVideo("cov2", "Song (Cover)", "Covers", durationSeconds = 240)
+        assertEquals(topic, YouTubeToolRunner.bestPick(listOf(cover, topic), "song"))
+    }
+
+    @Test
+    fun quotaMessageIsClearBengali() {
+        val text = YouTubeToolRunner.formatSearchResult("song",
+            com.sojibhuiya.jarves.youtube.YouTubeSearchResult(
+                failure = com.sojibhuiya.jarves.youtube.YouTubeFailure.QUOTA))
+        assertTrue(text.contains("আজকের YouTube search শেষ"))
+    }
+
+    @Test
     fun parsePlaybackStateDecodesTheWebViewJson() {
         // The WebView returns the JSON object as a JSON-encoded string.
         assertEquals(

@@ -43,6 +43,9 @@ import android.webkit.WebView
  */
 class YouTubeBrowserController {
     private var webView: WebView? = null
+    // 0.0.131: warm browser — closing the window keeps the WebView alive
+    // (paused, detached) so the next song does not start from zero.
+    internal var warmWebView: WebView? = null
     // 0.0.115/0.0.116: network capture of CDN media requests
     // (fbcdn/scontent/cdninstagram .mp4/.mpd/.m4s/video_mp4) with the
     // request header NAMES (values, incl. any cookie, never recorded),
@@ -233,17 +236,38 @@ internal const val BROWSER_DUCK_SCRIPT =
 internal const val BROWSER_UNDUCK_SCRIPT =
     "var p=document.getElementById('movie_player');if(p&&p.setVolume&&window.__jarvesPrevVol!==undefined){p.setVolume(window.__jarvesPrevVol);window.__jarvesPrevVol=undefined;}"
 internal const val BROWSER_AD_LOOP_SCRIPT =
-    "setInterval(function(){var v=document.querySelector('video');if(v){" +
-        // 0.2.79: never loop the same song.
+    "(function(){if(window.__jarvesLoop){return;}window.__jarvesStartAt=Date.now();" +
+        // 0.0.131: light page — hide comments/related/merch so the phone
+        // only renders the player.
+        "try{var st=document.createElement('style');st.textContent=" +
+        "'#comments,#related,ytm-item-section-renderer,ytd-comments,ytd-watch-next-secondary-results-renderer,.ytp-endscreen-content{display:none!important}';" +
+        "document.head.appendChild(st);}catch(e){}" +
+        "window.__jarvesLoop=setInterval(function(){var v=document.querySelector('video');if(!v){return;}" +
         "v.loop=false;" +
+        // 0.0.131: a hand pause must stay paused. Watch the element itself:
+        // any pause (tap included) sets the flag, any play clears it, so the
+        // loop never undoes the user's tap.
+        "if(!v.__jarvesWatched){v.__jarvesWatched=true;" +
+        "v.addEventListener('pause',function(){if(!v.ended){window.__jarvesPaused=true;}});" +
+        "v.addEventListener('play',function(){window.__jarvesPaused=false;});}" +
         "var p=document.getElementById('movie_player');" +
-        "var s=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern');" +
-        "if(s){s.click();}" +
         "var ad=p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting'));" +
-        // 0.2.79: an unskippable ad is seeked to its end at once.
-        "if(ad&&isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.2){try{v.currentTime=v.duration-0.1;}catch(e){}}" +
-        // 0.2.39: mute and unmute through the player API, so the player's
-        // mute icon stays in sync; the raw element is only the fallback.
-        "if(ad){if(p&&p.isMuted&&p.mute){if(!p.isMuted()){p.mute();}}else if(!v.muted){v.muted=true;}}" +
-        "else if(!window.__jarvesMuted){if(p&&p.isMuted&&p.unMute){if(p.isMuted()){var u=document.querySelector('.ytp-unmute');if(u){u.click();}else{p.unMute();}}}else if(v.muted){v.muted=false;}if(!window.__jarvesPaused){if(p&&p.playVideo){var st=-1;try{st=p.getPlayerState();}catch(e){}if(st!==1&&st!==3&&st!==0){p.playVideo();}}else{var r=v.play();if(r&&r.catch){r.catch(function(){});}}}}" +
-        "}},1000);"
+        // 0.0.131: ads are skipped/ended, not just muted while they play.
+        "var s=document.querySelector('.ytp-ad-skip-button,.ytp-skip-ad-button,.ytp-ad-skip-button-modern,.ytp-ad-skip-button-text,button.ytp-ad-skip-button-modern');" +
+        "if(s){s.click();}" +
+        "if(ad){try{v.muted=true;}catch(e){}" +
+        "if(isFinite(v.duration)&&v.duration>0&&v.currentTime<v.duration-0.2){try{v.currentTime=v.duration-0.1;}catch(e){}}" +
+        "try{v.playbackRate=16;}catch(e){}" +
+        "var ov=document.querySelectorAll('.ytp-ad-overlay-container,.ytp-ad-image-overlay');" +
+        "for(var i=0;i<ov.length;i++){ov[i].style.display='none';}return;}" +
+        "try{v.playbackRate=1;}catch(e){}" +
+        // quality cap on a narrow window so playback does not stutter
+        "if(p&&p.setPlaybackQuality&&!window.__jarvesQualitySet){window.__jarvesQualitySet=true;" +
+        "try{p.setPlaybackQuality(window.innerWidth<600?'medium':'large');}catch(e){}}" +
+        "if(!window.__jarvesMuted){if(p&&p.isMuted&&p.unMute){if(p.isMuted()){var u=document.querySelector('.ytp-unmute');if(u){u.click();}else{p.unMute();}}}else if(v.muted){v.muted=false;}}" +
+        // only force-start in the first seconds; after that the user's
+        // pause/play is final
+        "if(!window.__jarvesPaused&&Date.now()-window.__jarvesStartAt<15000){" +
+        "if(p&&p.playVideo){var st2=-1;try{st2=p.getPlayerState();}catch(e){}if(st2!==1&&st2!==3&&st2!==0){p.playVideo();}}" +
+        "else{var r=v.play();if(r&&r.catch){r.catch(function(){});}}}" +
+        "},700);})();"

@@ -111,7 +111,7 @@ class YouTubeBrowserControllerTest {
         assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("ad-showing"))
         // 0.2.79: no repeat, ads seeked to end, ducking scripts exist.
         assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("v.loop=false"))
-        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("st!==0"))
+        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("st2!==0"))
         assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("v.currentTime=v.duration-0.1"))
         assertTrue(BROWSER_DUCK_SCRIPT.contains("setVolume(15)"))
         assertTrue(BROWSER_UNDUCK_SCRIPT.contains("__jarvesPrevVol"))
@@ -134,8 +134,12 @@ class YouTubeBrowserControllerTest {
 
     @Test
     fun adLoopRunsOnceASecond() {
-        // 0.2.38: lighter on the small floating window (was 500 ms).
-        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("}},1000);"))
+        // 0.0.131: 700 ms, single guarded loop, hand pause stays paused.
+        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("},700);"))
+        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("__jarvesLoop"))
+        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("addEventListener('pause'"))
+        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("__jarvesStartAt<15000"))
+        assertTrue(BROWSER_AD_LOOP_SCRIPT.contains("playbackRate=16"))
     }
 
     @Test

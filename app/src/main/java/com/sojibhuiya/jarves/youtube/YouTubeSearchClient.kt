@@ -33,7 +33,7 @@ class YouTubeSearchClient(
                 .addQueryParameter("part", "snippet")
                 .addQueryParameter("type", "video")
                 .addQueryParameter("maxResults", maxResults.coerceIn(1, 50).toString())
-                .addQueryParameter("q", trimmed)
+                .addQueryParameter("q", shapeSongQuery(trimmed))
                 .addQueryParameter("key", apiKey)
                 .build()
             val (code, body) = get(url.toString())
@@ -48,10 +48,21 @@ class YouTubeSearchClient(
             if (videos.isEmpty()) {
                 return YouTubeSearchResult(failure = YouTubeFailure.EMPTY, statusCode = code)
             }
-            val durations = runCatching { fetchDurations(videos.map { it.videoId }, apiKey) }
+            val details = runCatching { fetchDetails(videos.map { it.videoId }, apiKey) }
                 .getOrElse { emptyMap() }
+            val subs = runCatching {
+                fetchSubscribers(videos.map { it.channelId }.filter { it.isNotBlank() }.distinct(), apiKey)
+            }.getOrElse { emptyMap() }
             YouTubeSearchResult(
-                videos = videos.map { it.copy(durationSeconds = durations[it.videoId]) },
+                videos = videos.map { v ->
+                    val d = details[v.videoId]
+                    v.copy(
+                        durationSeconds = d?.durationSeconds,
+                        description = d?.description ?: v.description,
+                        viewCount = d?.viewCount,
+                        subscriberCount = subs[v.channelId]
+                    )
+                },
                 statusCode = code
             )
         } catch (e: IOException) {
@@ -61,16 +72,29 @@ class YouTubeSearchClient(
         }
     }
 
-    private suspend fun fetchDurations(videoIds: List<String>, apiKey: String): Map<String, Long> {
+    private suspend fun fetchDetails(videoIds: List<String>, apiKey: String): Map<String, YouTubeVideo> {
         val url = "$baseUrl/videos".toHttpUrl().newBuilder()
-            .addQueryParameter("part", "contentDetails")
+            .addQueryParameter("part", "contentDetails,statistics,snippet")
             .addQueryParameter("id", videoIds.joinToString(","))
             .addQueryParameter("maxResults", "50")
             .addQueryParameter("key", apiKey)
             .build()
         val (code, body) = get(url.toString())
         if (code != 200 || body == null) return emptyMap()
-        return parseDurations(body)
+        return parseDetails(body)
+    }
+
+    private suspend fun fetchSubscribers(channelIds: List<String>, apiKey: String): Map<String, Long> {
+        if (channelIds.isEmpty()) return emptyMap()
+        val url = "$baseUrl/channels".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "statistics")
+            .addQueryParameter("id", channelIds.joinToString(","))
+            .addQueryParameter("maxResults", "50")
+            .addQueryParameter("key", apiKey)
+            .build()
+        val (code, body) = get(url.toString())
+        if (code != 200 || body == null) return emptyMap()
+        return parseSubscribers(body)
     }
 
     /** Returns (HTTP status, body or null). The body is read fully on the IO thread. */
@@ -118,10 +142,61 @@ class YouTubeSearchClient(
                     videoId = id,
                     title = title,
                     channelTitle = channel,
+                    channelId = (snippet["channelId"] as? String).orEmpty(),
+                    description = (snippet["description"] as? String).orEmpty(),
                     publishedAt = published,
                     thumbnailUrl = thumb
                 )
             }
+        }
+
+        /**
+         * 0.0.131: shape a song search toward the original — unless he asked
+         * for a cover/lyrics/etc. version, in which case leave his words alone.
+         */
+        internal fun shapeSongQuery(query: String): String {
+            val q = query.trim()
+            val lower = q.lowercase()
+            val askedVariant = listOf("cover", "lyrics", "karaoke", "slowed", "nightcore",
+                "remix", "live", "কভার", "লিরিক্স").any { lower.contains(it) }
+            if (askedVariant || lower.contains("official")) return q
+            return "$q official audio"
+        }
+
+        internal fun parseDetails(body: String): Map<String, YouTubeVideo> {
+            val root = runCatching { MiniJson.parse(body) }.getOrNull() as? Map<*, *>
+                ?: return emptyMap()
+            val items = root["items"] as? List<*> ?: return emptyMap()
+            val out = mutableMapOf<String, YouTubeVideo>()
+            for (entry in items) {
+                val item = entry as? Map<*, *> ?: continue
+                val id = item["id"] as? String ?: continue
+                val snippet = item["snippet"] as? Map<*, *>
+                val stats = item["statistics"] as? Map<*, *>
+                val rawDur = ((item["contentDetails"] as? Map<*, *>)?.get("duration") as? String)
+                out[id] = YouTubeVideo(
+                    videoId = id, title = "", channelTitle = "",
+                    description = (snippet?.get("description") as? String).orEmpty(),
+                    durationSeconds = rawDur?.let { parseIso8601Duration(it) },
+                    viewCount = (stats?.get("viewCount") as? String)?.toLongOrNull()
+                )
+            }
+            return out
+        }
+
+        internal fun parseSubscribers(body: String): Map<String, Long> {
+            val root = runCatching { MiniJson.parse(body) }.getOrNull() as? Map<*, *>
+                ?: return emptyMap()
+            val items = root["items"] as? List<*> ?: return emptyMap()
+            val out = mutableMapOf<String, Long>()
+            for (entry in items) {
+                val item = entry as? Map<*, *> ?: continue
+                val id = item["id"] as? String ?: continue
+                val subs = ((item["statistics"] as? Map<*, *>)?.get("subscriberCount") as? String)
+                    ?.toLongOrNull() ?: continue
+                out[id] = subs
+            }
+            return out
         }
 
         /** Parses a `videos.list` (contentDetails) response into videoId → duration seconds. */
