@@ -40,6 +40,8 @@ object PluginRunners {
         return when (manifest.id) {
             PluginRegistry.ID_FACEBOOK -> runFacebookTool(toolName)
             PluginRegistry.ID_MESSENGER -> runMessengerTool(toolName)
+            PluginRegistry.ID_WHATSAPP ->
+                "WhatsApp এখনো সংযুক্ত নয়। Plugins থেকে Connect চেপে pairing code WhatsApp-এর Linked Devices-এ বসালে তবেই মেসেজ পাঠানো যাবে।"
             PluginRegistry.ID_SHOPIFY -> runShopifyTool(toolName, state)
             else -> "এই প্লাগইনটা এখনো বানানো হয়নি।"
         }

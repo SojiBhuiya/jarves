@@ -589,7 +589,7 @@ private fun ApiProviderFormDialog(
                     name = it.take(ApiProviderLimits.MAX_NAME_LENGTH)
                     nameError = null
                 },
-                placeholder = "Gemini Live, OpenAI, My Custom API…",
+                placeholder = "Gemini Live, Cartesia (WhatsApp voice notes), OpenAI…",
                 isError = nameError != null,
                 supportingText = nameError
             )

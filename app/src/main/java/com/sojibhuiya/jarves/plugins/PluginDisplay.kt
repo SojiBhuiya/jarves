@@ -58,6 +58,20 @@ fun pluginDisplay(manifest: PluginManifest): PluginDisplay {
             statusLabel = label,
             statusReason = "Built into the app. No account needed."
         )
+        PluginRegistry.ID_WHATSAPP -> PluginDisplay(
+            name = "WhatsApp",
+            tagline = "Messages and voice notes, on your say.",
+            overview = "Your own WhatsApp, linked with an 8-digit pairing code " +
+                "(no QR scan). Maya sends a message or voice note only when you " +
+                "tell her to, tells you when someone messages you, and sends a " +
+                "reply only in your words. Voice notes use the Cartesia voice " +
+                "from API Keys. This is a linked device, not the official " +
+                "business API — occasional directed messages keep account risk low, not zero.",
+            permissions = listOf("Send messages (only when you say)", "Send voice notes (only when you say)", "Tell you about new messages"),
+            needs = listOf("Pairing code in WhatsApp Linked Devices", "Cartesia key in API Keys (voice notes only)"),
+            statusLabel = label,
+            statusReason = "Not connected yet — tap Connect and enter the pairing code in WhatsApp."
+        )
         PluginRegistry.ID_FACEBOOK -> PluginDisplay(
             name = "Facebook Page",
             tagline = "Read and publish Page posts.",
@@ -110,6 +124,7 @@ fun pluginDisplay(manifest: PluginManifest): PluginDisplay {
 @DrawableRes
 fun iconResForPlugin(id: String): Int = when (id) {
     PluginRegistry.ID_BUILT_IN -> R.drawable.ic_jarves_logo
+    PluginRegistry.ID_WHATSAPP -> R.drawable.ic_whatsapp
     PluginRegistry.ID_FACEBOOK -> R.drawable.ic_facebook
     PluginRegistry.ID_MESSENGER -> R.drawable.ic_messenger
     PluginRegistry.ID_SHOPIFY -> R.drawable.ic_shopify

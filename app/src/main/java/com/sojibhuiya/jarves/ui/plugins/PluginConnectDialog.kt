@@ -66,11 +66,13 @@ fun PluginConnectDialog(
     val cipher = remember { ApiProvidersModule.credentialCipher() }
 
     val isShopify = pluginId == PluginRegistry.ID_SHOPIFY
+    val isWhatsApp = pluginId == PluginRegistry.ID_WHATSAPP
     val isMessenger = pluginId == PluginRegistry.ID_MESSENGER
     val displayName = when (pluginId) {
         PluginRegistry.ID_FACEBOOK -> "Facebook Page"
         PluginRegistry.ID_MESSENGER -> "Messenger"
         PluginRegistry.ID_SHOPIFY -> "Shopify"
+        PluginRegistry.ID_WHATSAPP -> "WhatsApp"
         else -> pluginId
     }
 
@@ -84,6 +86,10 @@ fun PluginConnectDialog(
     var authState by remember { mutableStateOf("") }
     var pageList by remember { mutableStateOf<List<PluginConnect.FacebookPage>>(emptyList()) }
     var connectedPageName by remember { mutableStateOf("") }
+    var phoneInput by remember { mutableStateOf("") }
+    var pairingCode by remember { mutableStateOf("") }
+    var voiceIdInput by remember { mutableStateOf("") }
+    val whatsAppClient = remember { com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context) }
 
     val savedAppId = prefs?.get(PrefKeys.FACEBOOK_APP_ID).orEmpty()
     val savedStore = prefs?.get(PrefKeys.SHOPIFY_STORE_URL).orEmpty()
@@ -94,6 +100,8 @@ fun PluginConnectDialog(
             appIdInput = savedAppId
             storeInput = savedStore
             clientIdInput = savedClientId
+            phoneInput = prefs?.get(PrefKeys.WHATSAPP_PHONE).orEmpty()
+            voiceIdInput = prefs?.get(PrefKeys.CARTESIA_VOICE_ID).orEmpty()
             inputsLoaded = true
         }
     }
@@ -185,7 +193,99 @@ fun PluginConnectDialog(
             ) {
                 when (step) {
                     ConnectStep.Setup -> {
-                        if (isShopify) {
+                        if (isWhatsApp) {
+                            Text(
+                                text = "Your own WhatsApp, linked with an 8-digit code — no QR scan. " +
+                                    "Maya sends only when you tell her to. The server may take " +
+                                    "about a minute to wake the first time.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            OutlinedTextField(
+                                value = phoneInput,
+                                onValueChange = { phoneInput = it },
+                                label = { Text(text = "WhatsApp number with country code, e.g. 8801...") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
+                                value = voiceIdInput,
+                                onValueChange = { voiceIdInput = it },
+                                label = { Text(text = "Cartesia voice ID (optional, voice notes)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (pairingCode.isBlank()) {
+                                Button(
+                                    onClick = {
+                                        step = ConnectStep.Working
+                                        scope.launch {
+                                            runCatching {
+                                                if (voiceIdInput.isNotBlank()) {
+                                                    context.jarvesDataStore.edit {
+                                                        it[PrefKeys.CARTESIA_VOICE_ID] = voiceIdInput.trim()
+                                                    }
+                                                }
+                                                whatsAppClient.pair(phoneInput)
+                                            }.onSuccess { code ->
+                                                if (code.isBlank()) {
+                                                    scope.launch {
+                                                        whatsAppClient.markConnected(phoneInput)
+                                                        onConnected(setOf(PluginRegistry.ID_WHATSAPP))
+                                                        step = ConnectStep.Done
+                                                        connectedPageName = "WhatsApp"
+                                                    }
+                                                } else {
+                                                    pairingCode = code
+                                                    step = ConnectStep.Setup
+                                                }
+                                            }.onFailure {
+                                                fail(it.message ?: "Pairing code could not be made. Try again.")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(text = "Get pairing code") }
+                            } else {
+                                Text(
+                                    text = pairingCode,
+                                    style = MaterialTheme.typography.headlineMedium
+                                )
+                                Text(
+                                    text = "Open WhatsApp → Settings → Linked Devices → " +
+                                        "Link a device → Link with phone number instead, " +
+                                        "and type this code. Then come back and tap Check.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Button(
+                                    onClick = {
+                                        step = ConnectStep.Working
+                                        scope.launch {
+                                            runCatching { whatsAppClient.status() }
+                                                .onSuccess { status ->
+                                                    if (status["connected"] == true) {
+                                                        whatsAppClient.markConnected(phoneInput)
+                                                        onConnected(setOf(PluginRegistry.ID_WHATSAPP))
+                                                        connectedPageName = "WhatsApp"
+                                                        step = ConnectStep.Done
+                                                    } else {
+                                                        pairingCode = ""
+                                                        fail("Not connected yet. Enter the code in WhatsApp first, then get a fresh code and try again.")
+                                                    }
+                                                }
+                                                .onFailure {
+                                                    fail(it.message ?: "Could not check. Try again.")
+                                                }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(text = "I entered the code — Check") }
+                            }
+                            Text(
+                                text = "Voice notes also need a Cartesia key saved in API Keys " +
+                                    "under the name Cartesia. Messages work without it.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else if (isShopify) {
                             Text(
                                 text = "Shopify needs a store, a paid Shopify plan and a card. " +
                                     "Without them this stays Blocked. The last step also needs " +
@@ -302,8 +402,12 @@ fun PluginConnectDialog(
                     }
                     ConnectStep.Done -> {
                         Text(
-                            text = "Connected — $connectedPageName is connected. " +
-                                "Facebook and Messenger can now act on this Page.",
+                            text = if (isWhatsApp) {
+                                "Connected — WhatsApp is connected. Tell Maya to send a message or voice note."
+                            } else {
+                                "Connected — $connectedPageName is connected. " +
+                                    "Facebook and Messenger can now act on this Page."
+                            },
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }

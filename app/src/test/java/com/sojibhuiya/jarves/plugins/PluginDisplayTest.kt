@@ -63,10 +63,11 @@ class PluginDisplayTest {
     fun `each plugin has its own brand icon`() {
         val icons = PluginRegistry.allPlugins().associate { it.id to iconResForPlugin(it.id) }
         assertEquals(R.drawable.ic_jarves_logo, icons[PluginRegistry.ID_BUILT_IN])
+        assertEquals(R.drawable.ic_whatsapp, icons[PluginRegistry.ID_WHATSAPP])
         assertEquals(R.drawable.ic_facebook, icons[PluginRegistry.ID_FACEBOOK])
         assertEquals(R.drawable.ic_messenger, icons[PluginRegistry.ID_MESSENGER])
         assertEquals(R.drawable.ic_shopify, icons[PluginRegistry.ID_SHOPIFY])
-        assertEquals("no two plugins may share an icon", 4, icons.values.toSet().size)
+        assertEquals("no two plugins may share an icon", 5, icons.values.toSet().size)
     }
 
     @Test

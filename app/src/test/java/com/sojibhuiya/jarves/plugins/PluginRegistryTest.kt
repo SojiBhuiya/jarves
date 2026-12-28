@@ -11,10 +11,10 @@ import org.junit.Test
 class PluginRegistryTest {
 
     @Test
-    fun `all four plugins are known`() {
+    fun `all five plugins are known`() {
         val ids = PluginRegistry.allPlugins().map { it.id }
         assertEquals(
-            listOf("builtin", "facebook", "messenger", "shopify"),
+            listOf("builtin", "whatsapp", "facebook", "messenger", "shopify"),
             ids
         )
     }
@@ -28,6 +28,7 @@ class PluginRegistryTest {
 
     @Test
     fun `no new plugin is connected by default`() {
+        assertEquals(PluginStatus.NOT_CONNECTED, PluginRegistry.whatsappManifest.status)
         assertEquals(PluginStatus.NOT_CONNECTED, PluginRegistry.facebookManifest.status)
         assertEquals(PluginStatus.NOT_CONNECTED, PluginRegistry.messengerManifest.status)
         assertEquals(PluginStatus.BLOCKED, PluginRegistry.shopifyManifest.status)
@@ -127,10 +128,24 @@ class PluginRegistryTest {
     @Test
     fun `unknown tool names are refused`() {
         val answer = PluginRunners.runPluginTool(
+            "telegram_send_message",
+            PluginRunners.PluginState(enabledIds = setOf("telegram"))
+        )
+        assertTrue(answer.contains("চিনি না"))
+    }
+
+    @Test
+    fun `whatsapp tools only when enabled and connected`() {
+        val off = PluginRegistry.enabledTools(setOf("whatsapp"), emptySet())
+        assertFalse(off.map { it.name }.contains("whatsapp_send_message"))
+        val on = PluginRegistry.enabledTools(setOf("whatsapp"), setOf("whatsapp"))
+        assertTrue(on.map { it.name }.contains("whatsapp_send_message"))
+        assertTrue(on.map { it.name }.contains("whatsapp_send_voice_note"))
+        val answer = PluginRunners.runPluginTool(
             "whatsapp_send_message",
             PluginRunners.PluginState(enabledIds = setOf("whatsapp"))
         )
-        assertTrue(answer.contains("চিনি না"))
+        assertTrue(answer.contains("সংযুক্ত নয়"))
     }
 
     @Test

@@ -72,6 +72,7 @@ import com.sojibhuiya.jarves.intelligence.SessionEnvironmentProvider
 import com.sojibhuiya.jarves.intelligence.SessionResumptionState
 import com.sojibhuiya.jarves.intelligence.BrowseCall
 import com.sojibhuiya.jarves.intelligence.PluginCall
+import com.sojibhuiya.jarves.plugins.PluginRegistry
 import com.sojibhuiya.jarves.plugins.PluginRunners
 import com.sojibhuiya.jarves.plugins.PluginTool
 import com.sojibhuiya.jarves.intelligence.SearchFunctionCall
@@ -187,6 +188,8 @@ internal class GeminiLiveVoice(
     private val projectContext: String = "",
     /** Enabled/connected ids + demo flag, for the plugin runners. */
     private val pluginState: PluginRunners.PluginState = PluginRunners.PluginState(),
+    /** 0.0.132: WhatsApp tools do real network work; MainActivity supplies the runner. */
+    private val onWhatsAppTool: (suspend (String, Map<*, *>?) -> String)? = null,
     /**
      * 0.2.6: which voice/search mode this session uses. The model ID and the setup tools both come
      * from the mode, so nothing at a call site can pick a model on its own.
@@ -1787,6 +1790,24 @@ internal class GeminiLiveVoice(
      */
     private fun handlePluginCalls(calls: List<PluginCall>) {
         calls.forEach { call ->
+            if (call.functionName.startsWith("whatsapp_") && onWhatsAppTool != null &&
+                PluginRegistry.ID_WHATSAPP in pluginState.connectedIds &&
+                PluginRegistry.ID_WHATSAPP in pluginState.enabledIds
+            ) {
+                Thread({
+                    val result = kotlinx.coroutines.runBlocking {
+                        runCatching { onWhatsAppTool.invoke(call.functionName, call.args) }
+                            .getOrElse { "WhatsApp-এ কাজটা হয়নি: " + (it.message ?: "অজানা সমস্যা") }
+                    }
+                    sendToolResponse(
+                        LiveToolProtocol.toolResponseJsonFor(
+                            call.callId, call.functionName, result,
+                            LiveToolProtocol.SCHEDULING_WHEN_IDLE
+                        )
+                    )
+                }, "jarves-whatsapp-tool").apply { isDaemon = true; start() }
+                return@forEach
+            }
             val result = PluginRunners.runPluginTool(call.functionName, pluginState)
             sendToolResponse(
                 LiveToolProtocol.toolResponseJsonFor(

@@ -383,6 +383,7 @@ private fun AgiApp() {
                 if (plain.isNotBlank()) next += PluginRegistry.ID_SHOPIFY
             }
         }
+        if (stored[PrefKeys.WHATSAPP_CONNECTED] == true) next += PluginRegistry.ID_WHATSAPP
         connectedPluginIds = next
     }
     var enabledPluginIds by remember(prefs) {
@@ -1572,7 +1573,12 @@ private fun AgiApp() {
                     enabledIds = enabledPluginIds,
                     connectedIds = connectedPluginIds,
                     shopifyDemoWanted = false
-                )
+                ),
+                onWhatsAppTool = { toolName, args ->
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                        context.applicationContext, toolName, args
+                    )
+                }
             )
             if (generation != liveSessionGeneration || homeSleepRequested) {
                 runCatching { live.stop(CloseInitiator.USER_STOP) }

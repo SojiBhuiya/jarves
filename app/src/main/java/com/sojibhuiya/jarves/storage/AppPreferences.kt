@@ -73,4 +73,11 @@ object PrefKeys {
 
     /** Chat-mic speech language — the BCP-47 tag the recogniser listens in. */
     val CHAT_MIC_LANGUAGE = stringPreferencesKey("chat_mic_language")
+
+    // ---- 0.0.132: WhatsApp plugin. Device secret is ciphertext only. ----
+    val WHATSAPP_SECRET_ENCRYPTED = stringPreferencesKey("whatsapp_secret_encrypted")
+    val WHATSAPP_CONNECTED = booleanPreferencesKey("whatsapp_connected")
+    val WHATSAPP_PHONE = stringPreferencesKey("whatsapp_phone")
+    /** Cartesia voice id for WhatsApp voice notes only — public identifier. */
+    val CARTESIA_VOICE_ID = stringPreferencesKey("cartesia_voice_id")
 }

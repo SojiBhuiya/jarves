@@ -1,0 +1,343 @@
+// Jarves WhatsApp server (phase 1).
+// Baileys linked-device session for ONE personal account. The app talks to
+// this server with a device secret it generates itself; the WhatsApp auth
+// files are AES-256-GCM encrypted with a key derived from that secret and
+// stored as an opaque blob in Cloudflare KV (via the jarves-mcp Worker),
+// so Render's ephemeral disk / sleep never loses the pairing and KV never
+// sees plaintext session keys. Messages are sent ONLY when the app calls
+// /send or /send-voice (i.e. only when Sojeeb tells Maya to send).
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const KV_URL = process.env.WA_KV_URL || 'https://jarves-mcp.sojeeb-butuni.workers.dev/wa-session';
+
+const sessions = new Map(); // secretHash -> session object
+const pairAttempts = new Map(); // secretHash -> [timestamps]
+
+function sha256(text) {
+  return crypto.createHash('sha256').update(text).digest('hex');
+}
+
+function encryptBlob(secret, plaintext) {
+  const key = crypto.createHash('sha256').update('jarves-wa:' + secret).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([iv, tag, enc]).toString('base64');
+}
+
+function decryptBlob(secret, blob) {
+  const key = crypto.createHash('sha256').update('jarves-wa:' + secret).digest();
+  const raw = Buffer.from(blob, 'base64');
+  const iv = raw.subarray(0, 12);
+  const tag = raw.subarray(12, 28);
+  const enc = raw.subarray(28);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8');
+}
+
+async function kvGet(secret) {
+  const res = await fetch(KV_URL, { headers: { Authorization: 'Bearer ' + secret } });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('kv get ' + res.status);
+  const data = await res.json();
+  return data.blob || null;
+}
+
+async function kvPut(secret, blob) {
+  const res = await fetch(KV_URL, {
+    method: 'PUT',
+    headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ blob }),
+  });
+  if (!res.ok) throw new Error('kv put ' + res.status);
+}
+
+async function kvDelete(secret) {
+  await fetch(KV_URL, { method: 'DELETE', headers: { Authorization: 'Bearer ' + secret } })
+    .catch(() => {});
+}
+
+function authDirFor(hash) {
+  return path.join(os.tmpdir(), 'jarves-wa-' + hash.slice(0, 16));
+}
+
+async function saveAuth(session) {
+  try {
+    const files = {};
+    for (const name of fs.readdirSync(session.dir)) {
+      files[name] = fs.readFileSync(path.join(session.dir, name)).toString('base64');
+    }
+    await kvPut(session.secret, encryptBlob(session.secret, JSON.stringify(files)));
+  } catch (e) {
+    console.error('saveAuth failed:', e.message);
+  }
+}
+
+async function loadAuth(session) {
+  fs.mkdirSync(session.dir, { recursive: true });
+  const blob = await kvGet(session.secret).catch(() => null);
+  if (!blob) return false;
+  try {
+    const files = JSON.parse(decryptBlob(session.secret, blob));
+    for (const [name, b64] of Object.entries(files)) {
+      if (/^[A-Za-z0-9._-]+$/.test(name)) {
+        fs.writeFileSync(path.join(session.dir, name), Buffer.from(b64, 'base64'));
+      }
+    }
+    return true;
+  } catch (e) {
+    console.error('loadAuth failed:', e.message);
+    return false;
+  }
+}
+
+function extractText(msg) {
+  const m = msg.message || {};
+  return (
+    m.conversation ||
+    (m.extendedTextMessage && m.extendedTextMessage.text) ||
+    (m.imageMessage && m.imageMessage.caption) ||
+    (m.videoMessage && m.videoMessage.caption) ||
+    (m.audioMessage ? '[voice note]' : '') ||
+    ''
+  );
+}
+
+async function startSocket(session) {
+  if (session.sock) return session.sock;
+  if (session.starting) return session.starting;
+  session.starting = (async () => {
+    const baileys = await import('@whiskeysockets/baileys');
+    const makeWASocket = baileys.default;
+    const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = baileys;
+    await loadAuth(session);
+    const { state, saveCreds } = await useMultiFileAuthState(session.dir);
+    let version;
+    try {
+      version = (await fetchLatestBaileysVersion()).version;
+    } catch (_) {
+      version = undefined;
+    }
+    const sock = makeWASocket({
+      version,
+      auth: state,
+      printQRInTerminal: false,
+      browser: ['Jarves', 'Chrome', '1.0.0'],
+      syncFullHistory: false,
+      markOnlineOnConnect: false,
+    });
+    session.sock = sock;
+    session.registered = !!state.creds.registered;
+    sock.ev.on('creds.update', async () => {
+      await saveCreds();
+      session.registered = !!state.creds.registered;
+      saveAuth(session);
+    });
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect } = update;
+      if (connection === 'open') {
+        session.connected = true;
+        session.me = sock.user ? sock.user.id : null;
+        console.log('whatsapp connected');
+      }
+      if (connection === 'close') {
+        session.connected = false;
+        session.sock = null;
+        session.starting = null;
+        const code = lastDisconnect && lastDisconnect.error &&
+          lastDisconnect.error.output && lastDisconnect.error.output.statusCode;
+        if (code === DisconnectReason.loggedOut) {
+          session.registered = false;
+          session.me = null;
+          fs.rmSync(session.dir, { recursive: true, force: true });
+          await kvDelete(session.secret);
+          console.log('whatsapp logged out, session cleared');
+        } else if (session.registered) {
+          setTimeout(() => startSocket(session).catch(() => {}), 3000);
+        }
+      }
+    });
+    sock.ev.on('messages.upsert', ({ messages, type }) => {
+      if (type !== 'notify') return;
+      for (const msg of messages) {
+        if (!msg.message || msg.key.fromMe) continue;
+        const text = extractText(msg);
+        if (!text) continue;
+        session.incoming.push({
+          from: (msg.key.remoteJid || '').split('@')[0],
+          name: msg.pushName || '',
+          text,
+          at: new Date().toISOString(),
+        });
+        if (session.incoming.length > 100) session.incoming.shift();
+      }
+    });
+    return sock;
+  })();
+  try {
+    return await session.starting;
+  } finally {
+    if (session.sock) session.starting = null;
+  }
+}
+
+function getSession(secret) {
+  const hash = sha256(secret);
+  if (!sessions.has(hash)) {
+    sessions.set(hash, {
+      secret,
+      hash,
+      dir: authDirFor(hash),
+      sock: null,
+      starting: null,
+      connected: false,
+      registered: false,
+      me: null,
+      incoming: [],
+    });
+  }
+  return sessions.get(hash);
+}
+
+function digitsOnly(value) {
+  return String(value || '').replace(/[^0-9]/g, '');
+}
+
+async function resolveJid(sock, to) {
+  const digits = digitsOnly(to);
+  if (digits.length < 7) throw new Error('bad number');
+  const results = await sock.onWhatsApp(digits);
+  if (results && results[0] && results[0].exists) return results[0].jid;
+  return digits + '@s.whatsapp.net';
+}
+
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(body);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > 8 * 1024 * 1024) reject(new Error('too large'));
+      else chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function handle(req, res) {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/health') {
+    return sendJson(res, 200, { ok: true, service: 'jarves-whatsapp' });
+  }
+  const auth = req.headers.authorization || '';
+  const secret = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+  if (secret.length < 32) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+  const session = getSession(secret);
+
+  try {
+    if (url.pathname === '/status' && req.method === 'GET') {
+      if (!session.sock && !session.starting) {
+        // Wake a previously paired session so status is truthful.
+        const blob = await kvGet(secret).catch(() => null);
+        if (blob) startSocket(session).catch(() => {});
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        connected: session.connected,
+        registered: session.registered,
+        me: session.me,
+        waiting: session.incoming.length,
+      });
+    }
+    if (url.pathname === '/pair' && req.method === 'POST') {
+      const body = await readBody(req);
+      const phone = digitsOnly(body.phone);
+      if (phone.length < 10) return sendJson(res, 400, { ok: false, error: 'bad phone' });
+      const now = Date.now();
+      const attempts = (pairAttempts.get(session.hash) || []).filter((t) => now - t < 3600_000);
+      if (attempts.length >= 5) return sendJson(res, 429, { ok: false, error: 'too many pairing attempts, wait an hour' });
+      attempts.push(now);
+      pairAttempts.set(session.hash, attempts);
+      const sock = await startSocket(session);
+      if (session.registered || session.connected) {
+        return sendJson(res, 200, { ok: true, alreadyConnected: true, connected: session.connected });
+      }
+      const code = await sock.requestPairingCode(phone);
+      const formatted = code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code;
+      return sendJson(res, 200, { ok: true, code: formatted });
+    }
+    if (url.pathname === '/send' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.to || !body.text) return sendJson(res, 400, { ok: false, error: 'to and text needed' });
+      const sock = await startSocket(session);
+      if (!session.connected) return sendJson(res, 409, { ok: false, error: 'whatsapp not connected yet' });
+      const jid = await resolveJid(sock, body.to);
+      await sock.sendMessage(jid, { text: String(body.text) });
+      return sendJson(res, 200, { ok: true, sent: true });
+    }
+    if (url.pathname === '/send-voice' && req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body.to || !body.audioBase64) return sendJson(res, 400, { ok: false, error: 'to and audioBase64 needed' });
+      const sock = await startSocket(session);
+      if (!session.connected) return sendJson(res, 409, { ok: false, error: 'whatsapp not connected yet' });
+      const jid = await resolveJid(sock, body.to);
+      await sock.sendMessage(jid, {
+        audio: Buffer.from(body.audioBase64, 'base64'),
+        mimetype: body.mimetype || 'audio/ogg; codecs=opus',
+        ptt: true,
+      });
+      return sendJson(res, 200, { ok: true, sent: true });
+    }
+    if (url.pathname === '/incoming' && req.method === 'GET') {
+      if (!session.sock && !session.starting) {
+        const blob = await kvGet(secret).catch(() => null);
+        if (blob) startSocket(session).catch(() => {});
+      }
+      const messages = session.incoming.splice(0, session.incoming.length);
+      return sendJson(res, 200, { ok: true, connected: session.connected, messages });
+    }
+    if (url.pathname === '/disconnect' && req.method === 'POST') {
+      if (session.sock) {
+        try { await session.sock.logout(); } catch (_) {}
+      }
+      session.sock = null;
+      session.connected = false;
+      session.registered = false;
+      fs.rmSync(session.dir, { recursive: true, force: true });
+      await kvDelete(secret);
+      return sendJson(res, 200, { ok: true, disconnected: true });
+    }
+    return sendJson(res, 404, { ok: false, error: 'not found' });
+  } catch (e) {
+    console.error(url.pathname, e.message);
+    return sendJson(res, 500, { ok: false, error: e.message });
+  }
+}
+
+if (require.main === module) {
+  http.createServer((req, res) => {
+    handle(req, res).catch((e) => sendJson(res, 500, { ok: false, error: e.message }));
+  }).listen(PORT, () => console.log('jarves-whatsapp listening on ' + PORT));
+}
+
+module.exports = { encryptBlob, decryptBlob, digitsOnly, extractText };

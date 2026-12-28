@@ -29,6 +29,7 @@ object PluginRegistry {
     const val ID_FACEBOOK = "facebook"
     const val ID_MESSENGER = "messenger"
     const val ID_SHOPIFY = "shopify"
+    const val ID_WHATSAPP = "whatsapp"
 
     /** The label every piece of sample data must carry — never a real order. */
     const val DEMO_LABEL = "ডেমো — আসল অর্ডার নয়"
@@ -148,9 +149,36 @@ object PluginRegistry {
         demoMode = true
     )
 
+    val whatsappManifest: PluginManifest = PluginManifest(
+        id = ID_WHATSAPP,
+        nameBn = "WhatsApp",
+        descriptionBn = "তোমার নিজের WhatsApp — তুমি বললেই মেসেজ বা ভয়েস নোট পাঠাবে, কেউ মেসেজ দিলে জানাবে। Pairing code দিয়ে connect, QR লাগে না।",
+        version = 1,
+        tools = listOf(
+            PluginTool(
+                name = "whatsapp_send_message",
+                descriptionBn = "WhatsApp-এ মেসেজ পাঠানো — শুধু ব্যবহারকারী নিজে পাঠাতে বললেই। to = ফোন নম্বর (দেশের কোডসহ), text = মেসেজ",
+                parameters = listOf("to", "text")
+            ),
+            PluginTool(
+                name = "whatsapp_send_voice_note",
+                descriptionBn = "WhatsApp-এ ভয়েস নোট পাঠানো — শুধু ব্যবহারকারী নিজে পাঠাতে বললেই। to = ফোন নম্বর (দেশের কোডসহ), text = যা বলতে হবে",
+                parameters = listOf("to", "text")
+            ),
+            PluginTool(
+                name = "whatsapp_check_messages",
+                descriptionBn = "WhatsApp-এ নতুন মেসেজ এসেছে কিনা দেখা"
+            )
+        ),
+        permissionsBn = listOf("মেসেজ পাঠানো (তুমি বললেই)", "ভয়েস নোট পাঠানো (তুমি বললেই)", "নতুন মেসেজ জানানো"),
+        secretsNeededBn = listOf("Pairing code (WhatsApp Linked Devices-এ বসাতে হবে)", "Cartesia key (শুধু ভয়েস নোটের জন্য, API Keys-এ)"),
+        status = PluginStatus.NOT_CONNECTED,
+        statusReasonBn = "এখনো সংযুক্ত নয় — Connect চেপে pairing code WhatsApp-এ বসালে তবেই কাজ করবে।"
+    )
+
     /** Every plugin Jarves knows, built-in first. */
     fun allPlugins(): List<PluginManifest> =
-        listOf(builtInManifest, facebookManifest, messengerManifest, shopifyManifest)
+        listOf(builtInManifest, whatsappManifest, facebookManifest, messengerManifest, shopifyManifest)
 
     fun pluginById(id: String): PluginManifest? = allPlugins().find { it.id == id }
 
@@ -169,7 +197,7 @@ object PluginRegistry {
      */
     fun enabledTools(enabledIds: Set<String>, connectedIds: Set<String>): List<PluginTool> {
         val tools = builtInTools.toMutableList()
-        for (manifest in listOf(facebookManifest, messengerManifest, shopifyManifest)) {
+        for (manifest in listOf(whatsappManifest, facebookManifest, messengerManifest, shopifyManifest)) {
             if (manifest.id in enabledIds && manifest.id in connectedIds &&
                 manifest.status != PluginStatus.BLOCKED
             ) {
