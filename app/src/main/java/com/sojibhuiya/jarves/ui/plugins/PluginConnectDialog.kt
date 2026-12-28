@@ -2,6 +2,8 @@ package com.sojibhuiya.jarves.ui.plugins
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -20,7 +22,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.datastore.preferences.core.edit
@@ -88,6 +93,8 @@ fun PluginConnectDialog(
     var connectedPageName by remember { mutableStateOf("") }
     var phoneInput by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
+    var codeCopied by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
     var voiceIdInput by remember { mutableStateOf("") }
     val whatsAppClient = remember { com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context) }
 
@@ -236,6 +243,7 @@ fun PluginConnectDialog(
                                                     }
                                                 } else {
                                                     pairingCode = code
+                                                    codeCopied = false
                                                     step = ConnectStep.Setup
                                                 }
                                             }.onFailure {
@@ -246,10 +254,22 @@ fun PluginConnectDialog(
                                     modifier = Modifier.fillMaxWidth()
                                 ) { Text(text = "Get pairing code") }
                             } else {
-                                Text(
-                                    text = pairingCode,
-                                    style = MaterialTheme.typography.headlineMedium
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = pairingCode,
+                                        style = MaterialTheme.typography.headlineMedium
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            // 0.0.133: copy only the 8 characters, no hyphen.
+                                            clipboard.setText(
+                                                AnnotatedString(pairingCode.replace("-", ""))
+                                            )
+                                            codeCopied = true
+                                        },
+                                        modifier = Modifier.padding(start = 8.dp)
+                                    ) { Text(text = if (codeCopied) "Copied" else "Copy") }
+                                }
                                 Text(
                                     text = "Open WhatsApp → Settings → Linked Devices → " +
                                         "Link a device → Link with phone number instead, " +

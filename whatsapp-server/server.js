@@ -129,21 +129,28 @@ async function startSocket(session) {
       version,
       auth: state,
       printQRInTerminal: false,
-      browser: ['Jarves', 'Chrome', '1.0.0'],
+      browser: ['Ubuntu', 'Chrome', '20.0.04'],
       syncFullHistory: false,
       markOnlineOnConnect: false,
     });
     session.sock = sock;
     session.registered = !!state.creds.registered;
+    // 0.0.133: pairing code must only be requested after WhatsApp signals
+    // readiness (first QR / open). Requesting earlier returns a code that
+    // WhatsApp then rejects with "Couldn't link device".
+    session.ready = new Promise((resolve) => { session.markReady = resolve; });
+    if (session.registered) session.markReady();
     sock.ev.on('creds.update', async () => {
       await saveCreds();
       session.registered = !!state.creds.registered;
       saveAuth(session);
     });
     sock.ev.on('connection.update', async (update) => {
-      const { connection, lastDisconnect } = update;
+      const { connection, lastDisconnect, qr } = update;
+      if (qr && session.markReady) session.markReady();
       if (connection === 'open') {
         session.connected = true;
+        if (session.markReady) session.markReady();
         session.me = sock.user ? sock.user.id : null;
         console.log('whatsapp connected');
       }
@@ -159,8 +166,10 @@ async function startSocket(session) {
           fs.rmSync(session.dir, { recursive: true, force: true });
           await kvDelete(session.secret);
           console.log('whatsapp logged out, session cleared');
-        } else if (session.registered) {
-          setTimeout(() => startSocket(session).catch(() => {}), 3000);
+        } else if (session.registered || code === DisconnectReason.restartRequired) {
+          // 515 restart-required arrives right after linking; reconnect so
+          // the freshly paired session comes up without another tap.
+          setTimeout(() => startSocket(session).catch(() => {}), 2000);
         }
       }
     });
@@ -278,10 +287,24 @@ async function handle(req, res) {
       if (attempts.length >= 5) return sendJson(res, 429, { ok: false, error: 'too many pairing attempts, wait an hour' });
       attempts.push(now);
       pairAttempts.set(session.hash, attempts);
-      const sock = await startSocket(session);
       if (session.registered || session.connected) {
         return sendJson(res, 200, { ok: true, alreadyConnected: true, connected: session.connected });
       }
+      // 0.0.133: every pairing attempt starts fresh. A half-finished auth
+      // state from a failed attempt makes the next code invalid too.
+      if (session.sock) {
+        try { session.sock.end(undefined); } catch (_) {}
+        session.sock = null;
+        session.starting = null;
+      }
+      fs.rmSync(session.dir, { recursive: true, force: true });
+      await kvDelete(session.secret);
+      const sock = await startSocket(session);
+      await Promise.race([
+        session.ready,
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('whatsapp not ready, try again')), 30000)),
+      ]);
       const code = await sock.requestPairingCode(phone);
       const formatted = code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code;
       return sendJson(res, 200, { ok: true, code: formatted });
