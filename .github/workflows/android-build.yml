@@ -88,6 +88,13 @@ jobs:
           suites = [ElementTree.parse(path).getroot() for path in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
           total, failed, errors, skipped = (sum(int(suite.get(field, "0")) for suite in suites)
               for field in ("tests", "failures", "errors", "skipped"))
+          for suite in suites:
+              for case in suite.iter("testcase"):
+                  for kind in ("failure", "error"):
+                      for problem in case.findall(kind):
+                          print(f"::error::{suite.get('name')} {case.get('name')}: {problem.get('message', '')}")
+                          if problem.text:
+                              print(problem.text)
           assert total > 0 and failed == errors == 0
           print(f"::notice::JUnit: {total} tests, {failed} failures, {errors} errors, {skipped} skipped")
           PYTEST
