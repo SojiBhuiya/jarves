@@ -764,6 +764,25 @@ private fun AgiApp() {
     var pendingWhatsAppSend by remember {
         mutableStateOf<com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send?>(null)
     }
+    // 0.0.136: several contacts matched the spoken name; he picks one and
+    // the pending send keeps its recipient+message across turns.
+    var pendingWhatsAppCandidates by remember {
+        mutableStateOf<List<com.sojibhuiya.jarves.whatsapp.WhatsAppContactMatch>>(emptyList())
+    }
+    var whatsAppRetryAfterContactsPermission by remember {
+        mutableStateOf<(() -> Unit)?>(null)
+    }
+    val contactsPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val retry = whatsAppRetryAfterContactsPermission
+        whatsAppRetryAfterContactsPermission = null
+        if (granted) retry?.invoke()
+        else if (pendingWhatsAppSend != null) {
+            // No contacts access: fall through to the WhatsApp-chat lookup.
+            retry?.invoke()
+        }
+    }
     var whatsAppDebounceJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     // Android Back: walk back up the screen stack. (0.2.48: the drawer is
@@ -933,36 +952,148 @@ private fun AgiApp() {
     }
 
     /**
-     * 0.0.135: deterministic WhatsApp routing. Returns true when the utterance
-     * was a WhatsApp command (handled in code, model must not refuse it).
+     * 0.0.136: resolve a recipient without asking him first — saved mapping,
+     * then phone contacts, then his existing WhatsApp chats (server lookup).
+     * Only when all three miss does Maya ask for the number, keeping the
+     * pending send (recipient + message) alive across turns.
+     */
+    fun whatsAppResolveAndSend(
+        command: com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send,
+        searchedContacts: Boolean = false
+    ) {
+        val direct = command.phone ?: whatsAppSavedNumber(command.recipient)
+        if (direct != null) {
+            whatsAppSendNow(command, direct)
+            return
+        }
+        if (!searchedContacts &&
+            !com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts.hasPermission(context)
+        ) {
+            pendingWhatsAppSend = command
+            whatsAppRetryAfterContactsPermission = {
+                whatsAppResolveAndSend(command, searchedContacts = true)
+            }
+            whatsAppReport(
+                "${command.recipient}র নম্বরটা নিজেই খুঁজে নিচ্ছি। ফোনের contacts দেখার " +
+                    "অনুমতিটা Allow করো, তাহলেই পেয়ে যাবো।"
+            )
+            contactsPermission.launch(android.Manifest.permission.READ_CONTACTS)
+            return
+        }
+        pendingWhatsAppSend = command
+        scope.launch {
+            val phoneMatches = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts
+                    .search(context.applicationContext, command.recipient)
+            }
+            val matches = phoneMatches.ifEmpty {
+                runCatching {
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context.applicationContext)
+                        .lookupByName(command.recipient)
+                }.getOrDefault(emptyList())
+            }
+            when {
+                matches.size == 1 -> {
+                    whatsAppSaveNumber(command.recipient, matches[0].number)
+                    whatsAppSendNow(command, matches[0].number)
+                }
+                matches.size > 1 -> {
+                    pendingWhatsAppCandidates = matches
+                    val list = matches.mapIndexed { i, m ->
+                        "${i + 1}. ${m.name} (…${m.number.takeLast(4)})"
+                    }.joinToString("\n")
+                    whatsAppReport(
+                        "${command.recipient} নামে কয়েকজন পেলাম। কোনজনকে পাঠাবো, " +
+                            "নম্বরটা বলো:\n$list"
+                    )
+                }
+                else -> whatsAppReport(
+                    "${command.recipient}র নম্বর contacts আর WhatsApp chat দুই জায়গাতেই " +
+                        "খুঁজলাম, পেলাম না। নম্বরটা বলো, মনে রেখে দেব। " +
+                        "মেসেজটা হবে: \"${command.message}\""
+                )
+            }
+        }
+    }
+
+    fun whatsAppSendNow(
+        command: com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send,
+        number: String
+    ) {
+        pendingWhatsAppSend = null
+        pendingWhatsAppCandidates = emptyList()
+        scope.launch {
+            val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                context.applicationContext, "whatsapp_send_message",
+                mapOf("to" to number, "text" to command.message)
+            )
+            whatsAppReport(
+                if (result.contains("পাঠিয়ে দিয়েছি"))
+                    "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
+                else result
+            )
+        }
+    }
+
+    /**
+     * 0.0.135/0.0.136: deterministic WhatsApp routing. Returns true when the
+     * utterance was a WhatsApp command or a follow-up to a pending send
+     * (handled in code, model must not refuse it or lose the context).
      */
     fun handleWhatsAppCommand(raw: String): Boolean {
         val parser = com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
-        // Follow-up: he is answering "number ta bolo" for a pending send.
         val pending = pendingWhatsAppSend
         if (pending != null) {
+            // He picked one of several same-name contacts.
+            val candidates = pendingWhatsAppCandidates
+            if (candidates.isNotEmpty()) {
+                val pick = Regex("""^\s*([1-9])\b""").find(raw.trim())
+                    ?.groupValues?.get(1)?.toIntOrNull()
+                val chosen = pick?.let { candidates.getOrNull(it - 1) }
+                    ?: candidates.firstOrNull {
+                        com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                            .matchScore(it.name, listOf(
+                                com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                                    .normalize(raw)
+                            )) > 0
+                    }
+                if (chosen != null) {
+                    whatsAppSaveNumber(pending.recipient, chosen.number)
+                    whatsAppSendNow(pending, chosen.number)
+                    return true
+                }
+            }
             val number = parser.extractPhone(raw)
             if (number != null) {
-                pendingWhatsAppSend = null
                 whatsAppSaveNumber(pending.recipient, number)
-                scope.launch {
-                    val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
-                        context.applicationContext, "whatsapp_send_message",
-                        mapOf("to" to number, "text" to pending.message)
-                    )
-                    whatsAppReport(
-                        if (result.contains("পাঠিয়ে দিয়েছি"))
-                            "${pending.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${pending.message}\""
-                        else result
-                    )
-                }
+                whatsAppSendNow(pending, number)
                 return true
             }
-            if (raw.contains("বাদ") || raw.contains("থাক") || raw.contains("না", ignoreCase = true) &&
-                raw.trim().length <= 12
+            val trimmed = raw.trim()
+            if (trimmed.contains("বাদ") || trimmed.contains("থাক") ||
+                (trimmed.length <= 12 && trimmed.contains("না"))
             ) {
                 pendingWhatsAppSend = null
+                pendingWhatsAppCandidates = emptyList()
                 whatsAppReport("ঠিক আছে, WhatsApp মেসেজটা পাঠাচ্ছি না।")
+                return true
+            }
+            // 0.0.136: follow-ups like "tamim vai", "নাম্বার দেওয়া আছে তুমি
+            // হোয়াটসঅ্যাপ চেক করো তাহলেই তো খুইজা পাও", "WhatsApp চ্যাটে যাও
+            // চ্যাটে গিয়ে দেখো" keep the pending send and search again —
+            // never reset to "কাকে কি পাঠাবো বুঝতে পারিনি".
+            val searchHints = listOf(
+                "চেক", "খুঁজ", "খুইজ", "দেখো", "দেওয়া আছে", "দেয়া আছে",
+                "চ্যাট", "check", "chat", "khuj", "dekho"
+            )
+            val nameOnly = com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                .variants(pending.recipient)
+                .any { it == com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching.normalize(raw) }
+            if (parser.mentionsWhatsApp(raw) || searchHints.any { raw.contains(it, true) } ||
+                nameOnly
+            ) {
+                whatsAppReport("${pending.recipient}র নম্বরটা খুঁজছি, একটু দাঁড়াও।")
+                whatsAppResolveAndSend(pending, searchedContacts = true)
                 return true
             }
         }
@@ -981,28 +1112,8 @@ private fun AgiApp() {
                     )
                 )
             }
-            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send -> {
-                val number = command.phone ?: whatsAppSavedNumber(command.recipient)
-                if (number == null) {
-                    pendingWhatsAppSend = command
-                    whatsAppReport(
-                        "${command.recipient}র WhatsApp নম্বরটা আমি জানি না। নম্বরটা বলো, " +
-                            "মনে রেখে দেব, পরেরবার আর জিজ্ঞেস করবো না। মেসেজটা হবে: \"${command.message}\""
-                    )
-                } else {
-                    scope.launch {
-                        val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
-                            context.applicationContext, "whatsapp_send_message",
-                            mapOf("to" to number, "text" to command.message)
-                        )
-                        whatsAppReport(
-                            if (result.contains("পাঠিয়ে দিয়েছি"))
-                                "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
-                            else result
-                        )
-                    }
-                }
-            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send ->
+                whatsAppResolveAndSend(command)
         }
         return true
     }
@@ -1106,10 +1217,24 @@ private fun AgiApp() {
             }
             return
         }
-        // 0.0.135: answering the number question for a pending WhatsApp send.
-        if (!isAssistant && pendingWhatsAppSend != null &&
-            com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
-                .extractPhone(userBuffer.toString() + text) != null
+        // 0.0.135/0.0.136: follow-up to a pending WhatsApp send — a number,
+        // the name again ("tamim vai"), a candidate pick, or "নাম্বার দেওয়া
+        // আছে চেক করো" — handled in code so the context is never lost.
+        if (!isAssistant && pendingWhatsAppSend != null && run {
+                val spoken = userBuffer.toString() + text
+                com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
+                    .extractPhone(spoken) != null ||
+                    listOf("চেক", "খুঁজ", "খুইজ", "দেখো", "চ্যাট", "check", "chat")
+                        .any { spoken.contains(it, true) } ||
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                        .variants(pendingWhatsAppSend!!.recipient)
+                        .any {
+                            it == com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                                .normalize(spoken)
+                        } ||
+                    (pendingWhatsAppCandidates.isNotEmpty() &&
+                        spoken.trim().matches(Regex("""[1-9][.)]?""")))
+            }
         ) {
             engine?.suppressCurrentModelTurn()
             userBuffer.append(text)

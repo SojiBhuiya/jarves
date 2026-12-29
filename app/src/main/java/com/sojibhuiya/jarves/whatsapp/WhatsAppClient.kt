@@ -109,6 +109,29 @@ class WhatsAppClient(private val context: Context) {
         context.jarvesDataStore.edit { it[PrefKeys.WHATSAPP_CONNECTED] = false }
     }
 
+    /**
+     * 0.0.136: find a number by name from his existing WhatsApp chats
+     * (server directory built from history sync). Empty when not found.
+     */
+    suspend fun lookupByName(recipient: String): List<WhatsAppContactMatch> {
+        val result = request(
+            "POST", "/lookup",
+            mapOf(
+                "name" to recipient,
+                "variants" to WhatsAppNameMatching.variants(recipient)
+            ),
+            timeoutMs = 60_000
+        )
+        val matches = result["matches"] as? List<*> ?: return emptyList()
+        return matches.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val number = WhatsAppNameMatching.normalizePhone(
+                map["number"]?.toString().orEmpty()
+            ) ?: return@mapNotNull null
+            WhatsAppContactMatch(map["name"]?.toString().orEmpty(), number)
+        }.distinctBy { it.number }
+    }
+
     suspend fun sendMessage(to: String, text: String) {
         request("POST", "/send", mapOf("to" to to, "text" to text))
     }

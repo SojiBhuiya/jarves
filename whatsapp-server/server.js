@@ -98,6 +98,85 @@ async function loadAuth(session) {
   }
 }
 
+// 0.0.136: WhatsApp chat/contact directory. Sojeeb said the number is
+// already in his WhatsApp chats and Maya should find it herself instead of
+// asking him. Names learned from history sync / contacts / chats / incoming
+// pushNames are kept in contacts.json inside the auth dir, so they ride the
+// same AES-256-GCM encrypted KV blob as the session — never plaintext in KV.
+const HONORIFICS = ['ভাই', 'আপু', 'আপা', 'bhai', 'vai', 'apu', 'apa', 'brother', 'sister'];
+
+function normalizeName(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !HONORIFICS.includes(w))
+    .join(' ')
+    .trim();
+}
+
+function rememberContact(session, jid, names) {
+  if (!jid || !jid.endsWith('@s.whatsapp.net')) return;
+  const number = jid.split('@')[0].split(':')[0];
+  if (!/^\d{7,}$/.test(number)) return;
+  const clean = [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))];
+  const existing = session.contacts.get(jid);
+  const merged = [...new Set([...(existing ? existing.names : []), ...clean])];
+  if (existing && merged.length === existing.names.length) return;
+  session.contacts.set(jid, { jid, number, names: merged });
+  scheduleContactsSave(session);
+}
+
+function scheduleContactsSave(session) {
+  if (session.contactsSaveTimer) return;
+  session.contactsSaveTimer = setTimeout(() => {
+    session.contactsSaveTimer = null;
+    try {
+      fs.mkdirSync(session.dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(session.dir, 'contacts.json'),
+        JSON.stringify([...session.contacts.values()]),
+      );
+      saveAuth(session);
+    } catch (e) {
+      console.error('contacts save failed:', e.message);
+    }
+  }, 3000);
+}
+
+function loadContacts(session) {
+  try {
+    const raw = fs.readFileSync(path.join(session.dir, 'contacts.json'), 'utf8');
+    for (const c of JSON.parse(raw)) {
+      if (c && c.jid && c.number) session.contacts.set(c.jid, c);
+    }
+  } catch (_) { /* first run: no directory yet */ }
+}
+
+/** Matches a spoken name (plus app-supplied Bengali/English variants). */
+function matchContacts(contacts, queries) {
+  const wanted = [...new Set((queries || []).map(normalizeName).filter(Boolean))];
+  if (!wanted.length) return [];
+  const scored = [];
+  for (const contact of contacts) {
+    let best = 0;
+    for (const name of contact.names || []) {
+      const norm = normalizeName(name);
+      if (!norm) continue;
+      for (const q of wanted) {
+        if (norm === q) best = Math.max(best, 3);
+        else if (norm.split(' ').includes(q) || q.split(' ').includes(norm)) best = Math.max(best, 2);
+        else if (norm.includes(q) || q.includes(norm)) best = Math.max(best, 1);
+      }
+    }
+    if (best > 0) {
+      scored.push({ name: (contact.names || [])[0] || '', number: contact.number, score: best });
+    }
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, 5)
+    .map(({ name, number }) => ({ name, number }));
+}
+
 function extractText(msg) {
   const m = msg.message || {};
   return (
@@ -118,6 +197,7 @@ async function startSocket(session) {
     const makeWASocket = baileys.default;
     const { useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestWaWebVersion, fetchLatestBaileysVersion } = baileys;
     await loadAuth(session);
+    loadContacts(session);
     const { state, saveCreds } = await useMultiFileAuthState(session.dir);
     // Pairing is rejected ("Couldn't link device") when the WA Web
     // version presented is stale. fetchLatestWaWebVersion tracks the
@@ -142,7 +222,9 @@ async function startSocket(session) {
       // which outlives the HTTP proxy and drops the app connection.
       browser: Browsers.macOS('Chrome'),
       defaultQueryTimeoutMs: 25000,
-      syncFullHistory: false,
+      // 0.0.136: history sync feeds the chat/contact directory so a name
+      // already in his WhatsApp chats resolves to its number.
+      syncFullHistory: true,
       markOnlineOnConnect: false,
     });
     session.sock = sock;
@@ -185,7 +267,29 @@ async function startSocket(session) {
         }
       }
     });
+    // 0.0.136: build the name->number directory from every signal WhatsApp
+    // sends about existing chats and contacts.
+    const learnContact = (c) => {
+      if (!c) return;
+      rememberContact(session, c.id || c.jid, [c.name, c.notify, c.verifiedName, c.pushName]);
+    };
+    sock.ev.on('messaging-history.set', ({ chats, contacts }) => {
+      (contacts || []).forEach(learnContact);
+      (chats || []).forEach((chat) => rememberContact(session, chat.id, [chat.name]));
+      console.log('whatsapp directory size', session.contacts.size);
+    });
+    sock.ev.on('contacts.upsert', (contacts) => (contacts || []).forEach(learnContact));
+    sock.ev.on('contacts.update', (contacts) => (contacts || []).forEach(learnContact));
+    sock.ev.on('chats.upsert', (chats) =>
+      (chats || []).forEach((chat) => rememberContact(session, chat.id, [chat.name])));
+    sock.ev.on('chats.update', (chats) =>
+      (chats || []).forEach((chat) => rememberContact(session, chat.id, [chat.name])));
     sock.ev.on('messages.upsert', ({ messages, type }) => {
+      for (const msg of messages) {
+        if (!msg.key.fromMe && msg.pushName) {
+          rememberContact(session, msg.key.remoteJid, [msg.pushName]);
+        }
+      }
       if (type !== 'notify') return;
       for (const msg of messages) {
         if (!msg.message || msg.key.fromMe) continue;
@@ -222,6 +326,8 @@ function getSession(secret) {
       registered: false,
       me: null,
       incoming: [],
+      contacts: new Map(),
+      contactsSaveTimer: null,
     });
   }
   return sessions.get(hash);
@@ -322,6 +428,28 @@ async function handle(req, res) {
       const formatted = code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code;
       return sendJson(res, 200, { ok: true, code: formatted });
     }
+    if (url.pathname === '/lookup' && req.method === 'POST') {
+      // 0.0.136: find a number by name from his existing WhatsApp chats.
+      const body = await readBody(req);
+      const queries = [body.name, ...(Array.isArray(body.variants) ? body.variants : [])]
+        .filter((v) => typeof v === 'string' && v.trim());
+      if (!queries.length) return sendJson(res, 400, { ok: false, error: 'name needed' });
+      await startSocket(session);
+      // Wait for the socket + a brief history-sync settle so a chat that
+      // already exists has had a chance to land in the directory.
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      if (session.connected && session.contacts.size === 0) {
+        await new Promise((r) => setTimeout(r, 4000));
+      }
+      const matches = matchContacts([...session.contacts.values()], queries);
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected,
+        directory: session.contacts.size, matches,
+      });
+    }
     if (url.pathname === '/send' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body.to || !body.text) return sendJson(res, 400, { ok: false, error: 'to and text needed' });
@@ -381,4 +509,4 @@ if (require.main === module) {
   }).listen(PORT, () => console.log('jarves-whatsapp listening on ' + PORT));
 }
 
-module.exports = { encryptBlob, decryptBlob, digitsOnly, extractText };
+module.exports = { encryptBlob, decryptBlob, digitsOnly, extractText, normalizeName, matchContacts };

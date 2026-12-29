@@ -35,6 +35,9 @@
     <!-- 0.0.119: floating round Jarves logo over other apps while listening
          to a reel; user grants it once in Settings, app works without it. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- 0.0.136: find a WhatsApp recipient's number in phone contacts by
+         spoken name, only when he tells Maya to message that person. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <queries>
         <intent>
