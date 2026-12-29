@@ -116,20 +116,29 @@ async function startSocket(session) {
   session.starting = (async () => {
     const baileys = await import('@whiskeysockets/baileys');
     const makeWASocket = baileys.default;
-    const { useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion } = baileys;
+    const { useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestWaWebVersion, fetchLatestBaileysVersion } = baileys;
     await loadAuth(session);
     const { state, saveCreds } = await useMultiFileAuthState(session.dir);
+    // Pairing is rejected ("Couldn't link device") when the WA Web
+    // version presented is stale. fetchLatestWaWebVersion tracks the
+    // live web client; fetchLatestBaileysVersion lags behind it.
     let version;
-    try {
-      version = (await fetchLatestBaileysVersion()).version;
-    } catch (_) {
-      version = undefined;
+    for (const fetchVersion of [fetchLatestWaWebVersion, fetchLatestBaileysVersion]) {
+      try {
+        version = (await fetchVersion()).version;
+        if (version) break;
+      } catch (e) {
+        console.error('version fetch failed:', e.message);
+      }
     }
+    if (!version) throw new Error('could not fetch WhatsApp Web version');
+    session.waVersion = version.join('.');
+    console.log('whatsapp web version', session.waVersion);
     const sock = makeWASocket({
       version,
       auth: state,
       printQRInTerminal: false,
-      browser: ['Ubuntu', 'Chrome', '20.0.04'],
+      browser: Browsers.ubuntu('Chrome'),
       syncFullHistory: false,
       markOnlineOnConnect: false,
     });
@@ -256,7 +265,7 @@ function readBody(req) {
 async function handle(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/health') {
-    return sendJson(res, 200, { ok: true, service: 'jarves-whatsapp' });
+    return sendJson(res, 200, { ok: true, service: 'jarves-whatsapp', baileys: '7.3.1' });
   }
   const auth = req.headers.authorization || '';
   const secret = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
