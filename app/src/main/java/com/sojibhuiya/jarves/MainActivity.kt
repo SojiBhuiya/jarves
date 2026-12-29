@@ -760,6 +760,11 @@ private fun AgiApp() {
     // Web sources returned by Google Search grounding for the current assistant turn.
     var pendingSources by remember { mutableStateOf<List<ChatSource>>(emptyList()) }
     var flushJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // 0.0.135: WhatsApp command waiting for a number (unknown recipient).
+    var pendingWhatsAppSend by remember {
+        mutableStateOf<com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send?>(null)
+    }
+    var whatsAppDebounceJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     // Android Back: walk back up the screen stack. (0.2.48: the drawer is
     // gone, so there is no drawer to close first.)
@@ -899,6 +904,109 @@ private fun AgiApp() {
         }
     }
 
+
+    /** 0.0.135: saved WhatsApp name->number map (asked once, remembered). */
+    fun whatsAppSavedNumber(name: String): String? {
+        val prefs = context.getSharedPreferences("jarves_whatsapp_contacts", Context.MODE_PRIVATE)
+        return prefs.getString(name.trim().lowercase(), null)
+            ?: prefs.getString(name.trim().lowercase().removeSuffix(" ভাই").removeSuffix(" আপু"), null)
+    }
+
+    fun whatsAppSaveNumber(name: String, number: String) {
+        context.getSharedPreferences("jarves_whatsapp_contacts", Context.MODE_PRIVATE)
+            .edit().putString(name.trim().lowercase(), number).apply()
+    }
+
+    /** 0.0.135: truthful WhatsApp result on screen + in chat (model turn suppressed). */
+    fun whatsAppReport(text: String) {
+        status = text
+        runCatching {
+            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+        }
+        val conversationId = activeConversationId
+        if (conversationId != null) {
+            scope.launch {
+                conversationRepository.appendMessage(conversationId, text, fromUser = false)
+                    ?.let { conversations = it }
+            }
+        }
+    }
+
+    /**
+     * 0.0.135: deterministic WhatsApp routing. Returns true when the utterance
+     * was a WhatsApp command (handled in code, model must not refuse it).
+     */
+    fun handleWhatsAppCommand(raw: String): Boolean {
+        val parser = com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
+        // Follow-up: he is answering "number ta bolo" for a pending send.
+        val pending = pendingWhatsAppSend
+        if (pending != null) {
+            val number = parser.extractPhone(raw)
+            if (number != null) {
+                pendingWhatsAppSend = null
+                whatsAppSaveNumber(pending.recipient, number)
+                scope.launch {
+                    val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                        context.applicationContext, "whatsapp_send_message",
+                        mapOf("to" to number, "text" to pending.message)
+                    )
+                    whatsAppReport(
+                        if (result.contains("পাঠিয়ে দিয়েছি"))
+                            "${pending.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${pending.message}\""
+                        else result
+                    )
+                }
+                return true
+            }
+            if (raw.contains("বাদ") || raw.contains("থাক") || raw.contains("না", ignoreCase = true) &&
+                raw.trim().length <= 12
+            ) {
+                pendingWhatsAppSend = null
+                whatsAppReport("ঠিক আছে, WhatsApp মেসেজটা পাঠাচ্ছি না।")
+                return true
+            }
+        }
+        val command = parser.parse(raw) ?: return false
+        val connected = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in connectedPluginIds
+        val enabled = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in enabledPluginIds
+        if (!connected || !enabled) {
+            whatsAppReport("WhatsApp এখনো connect করা নেই। Settings → Plugins → WhatsApp → Connect করে আগে link করো, তারপর পাঠাতে পারবো।")
+            return true
+        }
+        when (command) {
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.CheckIncoming -> scope.launch {
+                whatsAppReport(
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                        context.applicationContext, "whatsapp_check_messages", null
+                    )
+                )
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send -> {
+                val number = command.phone ?: whatsAppSavedNumber(command.recipient)
+                if (number == null) {
+                    pendingWhatsAppSend = command
+                    whatsAppReport(
+                        "${command.recipient}র WhatsApp নম্বরটা আমি জানি না। নম্বরটা বলো, " +
+                            "মনে রেখে দেব, পরেরবার আর জিজ্ঞেস করবো না। মেসেজটা হবে: \"${command.message}\""
+                    )
+                } else {
+                    scope.launch {
+                        val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                            context.applicationContext, "whatsapp_send_message",
+                            mapOf("to" to number, "text" to command.message)
+                        )
+                        whatsAppReport(
+                            if (result.contains("পাঠিয়ে দিয়েছি"))
+                                "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
+                            else result
+                        )
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     /** Live chunks arrive incrementally: accumulate per speaker and flush when they switch/idle. */
     fun onTranscriptChunk(text: String, isAssistant: Boolean) {
         if (text.isBlank()) return
@@ -978,6 +1086,41 @@ private fun AgiApp() {
                 }
                 return
             }
+        }
+
+        // 0.0.135: WhatsApp commands run in code. Chunks arrive incrementally,
+        // so wait for the full sentence, suppress the model refusal turn.
+        if (!isAssistant && com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
+                .mentionsWhatsApp(userBuffer.toString() + text)
+        ) {
+            engine?.suppressCurrentModelTurn()
+            userBuffer.append(text)
+            whatsAppDebounceJob?.cancel()
+            whatsAppDebounceJob = scope.launch {
+                delay(2_500)
+                val spokenText = userBuffer.toString()
+                flushTranscript(fromUser = true)
+                if (!handleWhatsAppCommand(spokenText)) {
+                    whatsAppReport("WhatsApp-এ কাকে, কি পাঠাবো বুঝতে পারিনি। নাম আর মেসেজটা আবার বলো।")
+                }
+            }
+            return
+        }
+        // 0.0.135: answering the number question for a pending WhatsApp send.
+        if (!isAssistant && pendingWhatsAppSend != null &&
+            com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
+                .extractPhone(userBuffer.toString() + text) != null
+        ) {
+            engine?.suppressCurrentModelTurn()
+            userBuffer.append(text)
+            whatsAppDebounceJob?.cancel()
+            whatsAppDebounceJob = scope.launch {
+                delay(1_500)
+                val spokenText = userBuffer.toString()
+                flushTranscript(fromUser = true)
+                handleWhatsAppCommand(spokenText)
+            }
+            return
         }
         // 0.0.112: spoken social-login command opens the visible browser login.
         if (!isAssistant) {
@@ -1792,6 +1935,8 @@ private fun AgiApp() {
                     ?.let { conversations = it }
                 return@launch
             }
+            // 0.0.135: typed WhatsApp command / number answer runs in code.
+            if (handleWhatsAppCommand(text)) return@launch
             // 0.0.112: typed social-login command opens the visible browser login.
             val loginSite = SocialLoginCommand.detect(text)
             if (loginSite != null) {
