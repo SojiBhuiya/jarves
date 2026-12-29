@@ -67,7 +67,8 @@ object WhatsAppMessageText {
             "", "sojeeb", "sajeeb", "সজীব", "সজিব" -> "সজীব"
             else -> senderName.trim()
         }
-        val prefix = "আমি $assistant বলছি, $sender-এর তরফ থেকে"
+        val senderGenitive = if (sender == "সজীব") "সজীবের" else "$sender-এর"
+        val prefix = "আমি $assistant বলছি, $senderGenitive তরফ থেকে"
         return if (message.startsWith(prefix) ||
             (message.startsWith("আমি ") && message.contains("তরফ থেকে"))
         ) message else "$prefix: $message"

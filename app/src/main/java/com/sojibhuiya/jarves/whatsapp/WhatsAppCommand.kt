@@ -142,11 +142,13 @@ object WhatsAppCommandParser {
         // The word(s) right before "মেসেজ পাঠাও/দাও" are the message;
         // recipient stays blank so Maya asks only for the name, keeping
         // the message pending instead of resetting both.
+        var commandNounBeforeVerb = false
         if (message.isBlank() || recipient.isBlank() || message.contains("পাঠাও")) {
             val beforeVerb = Regex(
                 """([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,3})\s+(?:মেসেজ\s+)?(?:পাঠাও|পাঠিয়ে দাও|pathao)"""
             ).find(text)
             if (beforeVerb != null) {
+                commandNounBeforeVerb = true
                 var candidate = beforeVerb.groupValues[1].trim()
                 candidate = candidate
                     .replace(Regex("""^(.*?)(ওই নামে|ওই নামটা|এই নামে|নামে)\s+(তুমি\s+)?"""), "")
@@ -182,10 +184,12 @@ object WhatsAppCommandParser {
                 beforeWa.split(Regex("""\s+""")).none { it in notName }
             ) recipient = beforeWa
         }
-        // The message may legitimately end in the word মেসেজ/বার্তা. The
-        // before-verb extraction above already removes a command noun, so do
-        // not apply that heuristic a second time to the dictated content.
-        message = WhatsAppMessageText.cleanDictated(message, stripCommandNoun = false)
+        // A message after a send verb may legitimately end in মেসেজ/বার্তা.
+        // In message-before-verb form, that final noun is command filler.
+        message = WhatsAppMessageText.cleanDictated(
+            message,
+            stripCommandNoun = commandNounBeforeVerb
+        )
         if (WhatsAppMessageText.isAssistantRecipient(recipient)) {
             return WhatsAppCommand.RecipientRejected
         }
