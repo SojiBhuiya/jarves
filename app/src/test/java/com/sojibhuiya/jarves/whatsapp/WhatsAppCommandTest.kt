@@ -77,6 +77,38 @@ class WhatsAppCommandTest {
     }
 
     @Test
+    fun `plain open just opens whatsapp`() {
+        assertEquals(
+            WhatsAppCommand.OpenApp,
+            WhatsAppCommandParser.parse("WhatsApp ওপেন করো তো।")
+        )
+        assertEquals(
+            WhatsAppCommand.OpenApp,
+            WhatsAppCommandParser.parse("হোয়াটসঅ্যাপ খোলো")
+        )
+    }
+
+    @Test
+    fun `his garbled hai sentence keeps message pending name`() {
+        val cmd = WhatsAppCommandParser.parse(
+            "পার্সোনাল নোট WhatsApp এই নাম্বারটা নাম আছে ওই নামে তুমি হাই মেসেজ পাঠাও"
+        )
+        assertTrue(cmd is WhatsAppCommand.Send)
+        cmd as WhatsAppCommand.Send
+        assertEquals("", cmd.recipient)
+        assertEquals("হাই", cmd.message)
+    }
+
+    @Test
+    fun `name before hai message parses both`() {
+        val cmd = WhatsAppCommandParser.parse("WhatsApp এ তামিম ভাইকে হাই মেসেজ পাঠাও")
+        assertTrue(cmd is WhatsAppCommand.Send)
+        cmd as WhatsAppCommand.Send
+        assertEquals("তামিম ভাই", cmd.recipient)
+        assertEquals("হাই", cmd.message)
+    }
+
+    @Test
     fun `phone follow-up normalises local number`() {
         assertEquals("8801712345678", WhatsAppCommandParser.extractPhone("নম্বর 01712-345678"))
         assertNull(WhatsAppCommandParser.extractPhone("হ্যাঁ পাঠাও"))

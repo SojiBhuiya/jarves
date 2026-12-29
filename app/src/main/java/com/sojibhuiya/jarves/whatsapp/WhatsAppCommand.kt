@@ -15,6 +15,8 @@ sealed interface WhatsAppCommand {
     data object CheckIncoming : WhatsAppCommand
     /** 0.0.137: "মেসেজের লিস্টে সবার উপরে কার নাম আছে?" */
     data object ChatList : WhatsAppCommand
+    /** 0.0.139: plain "WhatsApp ওপেন করো তো" — just open his WhatsApp app. */
+    data object OpenApp : WhatsAppCommand
 }
 
 object WhatsAppCommandParser {
@@ -47,6 +49,14 @@ object WhatsAppCommandParser {
         if (chatListHints.any { lower.contains(it) }) return WhatsAppCommand.ChatList
 
         if (!mentions && !whatsappConnected) return null
+
+        // 0.0.139: plain open — "WhatsApp ওপেন করো তো", "হোয়াটসঅ্যাপ খোলো".
+        // No recipient, no message: just open the app, never ask who/what.
+        val openHints = listOf("ওপেন", "খোলো", "খুলো", "খুলে দাও", "open", "এ যাও", "তে যাও")
+        val sendHintsEarly = listOf("পাঠাও", "মেসেজ করো", "মেসেজ দাও", "বলো", "বলতো", "জানাও", "pathao", "send")
+        if (mentions && openHints.any { lower.contains(it) } &&
+            sendHintsEarly.none { lower.contains(it) }
+        ) return WhatsAppCommand.OpenApp
 
         // Incoming check: "WhatsApp এ কেউ মেসেজ দিছে?"
         val incomingHints = listOf(
@@ -98,8 +108,40 @@ object WhatsAppCommandParser {
         val jeSplit = message.split(Regex("""\?\s*(যে|je)\s+"""))
         if (jeSplit.size > 1) message = jeSplit.last().trim()
 
-        if (recipient.isBlank() && phone == null) return null
+        // 0.0.139: message before the verb — "হাই মেসেজ পাঠাও",
+        // "ওই নামে তুমি হাই মেসেজ পাঠাও" (garbled prefix, unclear name).
+        // The word(s) right before "মেসেজ পাঠাও/দাও" are the message;
+        // recipient stays blank so Maya asks only for the name, keeping
+        // the message pending instead of resetting both.
+        if (message.isBlank() || recipient.isBlank()) {
+            val beforeVerb = Regex(
+                """([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,3})\s+(?:মেসেজ\s+)?(?:পাঠাও|পাঠিয়ে দাও|pathao)"""
+            ).find(text)
+            if (beforeVerb != null) {
+                var candidate = beforeVerb.groupValues[1].trim()
+                candidate = candidate
+                    .replace(Regex("""^(.*?)(ওই নামে|ওই নামটা|এই নামে|নামে)\s+(তুমি\s+)?"""), "")
+                    .replace(Regex("""^(whatsapp|হোয়াটসঅ্যাপ|হোয়াটসআপ|ওয়াটসঅ্যাপ)\s*(এ|তে)?\s*""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""^(তুমি|তুই)\s+"""), "")
+                    .trim()
+                // Drop leftover command words, keep the dictated greeting/text.
+                val drop = setOf("মেসেজ", "নাম", "নাম্বারটা", "নম্বরটা", "আছে", "ওই", "এই", "তুমি")
+                if (recipient.isNotBlank()) {
+                    candidate = candidate
+                        .replace(recipient + "কে", "").replace(recipient + "রে", "")
+                        .replace(recipient, "").trim()
+                }
+                val words = candidate.split(Regex("""\s+""")).filter { it.isNotBlank() && it !in drop }
+                if (words.isNotEmpty()) {
+                    if (message.isBlank() || message in listOf("পাঠাও")) message = words.joinToString(" ")
+                    // A clear name right before the message ("তামিম ভাইকে হাই মেসেজ পাঠাও")
+                    // is already captured by keMatch; anything else stays blank.
+                    if (recipient.isNotBlank() && message == recipient) message = words.last()
+                }
+            }
+        }
         if (message.isBlank()) return null
+        if (recipient.isBlank() && phone == null && !mentions) return null
         if (!mentions) {
             // Bare pattern must be an explicit order, not ordinary chat:
             // "তামিম ভাইরে মেসেজ করো। বলো …" / "রহিমকে বলো …" qualify;

@@ -1127,6 +1127,29 @@ private fun AgiApp() {
                     return true
                 }
             }
+            // 0.0.139: pending message with unclear name ("হাই মেসেজ
+            // পাঠাও") — his next short utterance is the name; keep message.
+            if (pending.recipient.isBlank()) {
+                val name = raw.trim().trimEnd('।', '.')
+                    .replace(Regex("""^(ওই|এই)\s+"""), "")
+                    .replace(Regex("""(কে|রে)$"""), "").trim()
+                val cancel = name.contains("বাদ") || name.contains("থাক") ||
+                    (name.length <= 12 && name.contains("না"))
+                if (cancel) {
+                    pendingWhatsAppSend = null
+                    pendingWhatsAppCandidates = emptyList()
+                    whatsAppReport("ঠিক আছে, WhatsApp মেসেজটা পাঠাচ্ছি না।")
+                    return true
+                }
+                if (name.isNotBlank() && name.split(Regex("""\s+""")).size <= 4 &&
+                    !parser.mentionsWhatsApp(name)
+                ) {
+                    whatsAppResolveAndSend(pending.copy(recipient = name))
+                    return true
+                }
+                whatsAppReport("কাকে পাঠাবো? শুধু নামটা বলো, মেসেজ \"${pending.message}\" মনে রেখেছি।")
+                return true
+            }
             val number = parser.extractPhone(raw)
             if (number != null) {
                 whatsAppSaveNumber(pending.recipient, number)
@@ -1177,6 +1200,7 @@ private fun AgiApp() {
         lastWhatsAppCommandKey = commandKey
         lastWhatsAppCommandAt = nowMs
         if (command !is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send &&
+            command !is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.OpenApp &&
             (!connected || !enabled)
         ) {
             whatsAppReport("WhatsApp এখনো connect করা নেই। Settings → Plugins → WhatsApp → Connect করে আগে link করো, তারপর এইটা দেখতে পারবো।")
@@ -1197,8 +1221,28 @@ private fun AgiApp() {
                     )
                 )
             }
-            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send ->
-                whatsAppResolveAndSend(command)
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.OpenApp -> {
+                // 0.0.139: plain "WhatsApp ওপেন করো" just opens his app.
+                val launch = context.packageManager
+                    .getLaunchIntentForPackage("com.whatsapp")
+                    ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (launch != null && runCatching { context.startActivity(launch) }.isSuccess) {
+                    whatsAppReport("WhatsApp খুলে দিলাম।")
+                } else {
+                    whatsAppReport("তোমার ফোনে WhatsApp appটা খুলতে পারলাম না।")
+                }
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send -> {
+                if (command.recipient.isBlank() && command.phone == null) {
+                    pendingWhatsAppSend = command
+                    pendingWhatsAppCandidates = emptyList()
+                    whatsAppReport(
+                        "কাকে পাঠাবো? শুধু নামটা বলো, মেসেজ \"${command.message}\" মনে রেখেছি।"
+                    )
+                } else {
+                    whatsAppResolveAndSend(command)
+                }
+            }
         }
         return true
     }
@@ -1311,6 +1355,7 @@ private fun AgiApp() {
         // আছে চেক করো" — handled in code so the context is never lost.
         if (!isAssistant && pendingWhatsAppSend != null && run {
                 val spoken = userBuffer.toString() + text
+                pendingWhatsAppSend!!.recipient.isBlank() ||
                 com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
                     .extractPhone(spoken) != null ||
                     listOf("চেক", "খুঁজ", "খুইজ", "দেখো", "চ্যাট", "check", "chat")
