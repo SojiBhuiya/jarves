@@ -95,7 +95,7 @@ class WhatsAppCommandTest {
         )
         assertTrue(cmd is WhatsAppCommand.Send)
         cmd as WhatsAppCommand.Send
-        assertEquals("", cmd.recipient)
+        assertEquals("পার্সোনাল নোট", cmd.recipient)
         assertEquals("হাই", cmd.message)
     }
 

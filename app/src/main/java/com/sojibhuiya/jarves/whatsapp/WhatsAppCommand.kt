@@ -140,6 +140,19 @@ object WhatsAppCommandParser {
                 }
             }
         }
+        // 0.0.139: name before the WhatsApp word — "পার্সোনাল নোট WhatsApp
+        // এই নাম্বারটা নাম আছে ওই নামে তুমি হাই মেসেজ পাঠাও": the contact
+        // name is what he said first, "ওই নামে" points back to it.
+        if (recipient.isBlank() && mentions) {
+            val beforeWa = Regex(
+                """^([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,2})\s+(?:whatsapp|হোয়াটসঅ্যাপ|হোয়াটসআপ|ওয়াটসঅ্যাপ)""",
+                RegexOption.IGNORE_CASE
+            ).find(text)?.groupValues?.get(1)?.trim().orEmpty()
+            val notName = setOf("ওপেন", "খোলো", "মেসেজ", "নাম", "এই", "ওই", "তুমি")
+            if (beforeWa.isNotBlank() &&
+                beforeWa.split(Regex("""\s+""")).none { it in notName }
+            ) recipient = beforeWa
+        }
         if (message.isBlank()) return null
         if (recipient.isBlank() && phone == null && !mentions) return null
         if (!mentions) {

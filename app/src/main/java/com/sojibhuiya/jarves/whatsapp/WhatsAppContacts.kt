@@ -37,7 +37,11 @@ object WhatsAppNameMatching {
         "মুহাম্মদ" to "muhammad", "মোহাম্মদ" to "mohammad", "আব্দুল" to "abdul",
         "ফাতেমা" to "fatema", "আয়েশা" to "ayesha", "মারিয়া" to "maria",
         "নুসরাত" to "nusrat", "তানিয়া" to "tania", "শারমিন" to "sharmin",
-        "রুমা" to "ruma", "সুমি" to "sumi", "লিমা" to "lima"
+        "রুমা" to "ruma", "সুমি" to "sumi", "লিমা" to "lima",
+        // English words he says in Bengali script, saved in English in contacts.
+        "পার্সোনাল" to "personal", "পারসোনাল" to "personal", "নোট" to "note",
+        "অফিস" to "office", "হোম" to "home", "মোবাইল" to "mobile",
+        "নতুন" to "new", "পুরান" to "old", "সিম" to "sim"
     )
     private val reverseTransliterations =
         transliterations.entries.associate { (bn, en) -> en to bn }
