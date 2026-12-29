@@ -247,7 +247,7 @@ fun PluginConnectDialog(
                                                     step = ConnectStep.Setup
                                                 }
                                             }.onFailure {
-                                                fail(it.message ?: "Pairing code could not be made. Try again.")
+                                                fail(plainWhatsAppError(it.message))
                                             }
                                         }
                                     },
@@ -293,7 +293,7 @@ fun PluginConnectDialog(
                                                     }
                                                 }
                                                 .onFailure {
-                                                    fail(it.message ?: "Could not check. Try again.")
+                                                    fail(plainWhatsAppError(it.message))
                                                 }
                                         }
                                     },
@@ -450,4 +450,20 @@ fun PluginConnectDialog(
 
 private enum class ConnectStep {
     Setup, SigningIn, Working, PickPage, Done, Failed
+}
+
+
+private fun plainWhatsAppError(raw: String?): String {
+    val msg = raw.orEmpty()
+    return when {
+        msg.isBlank() -> "Pairing code could not be made. Try again."
+        msg.contains("unexpected end of stream", true) ||
+            msg.contains("okhttp", true) ||
+            msg.contains("timed out", true) ||
+            msg.contains("timeout", true) ->
+            "WhatsApp did not respond. Wait a few minutes and try again."
+        msg.contains("too many pairing", true) ->
+            "Too many tries. Wait a while and try again."
+        else -> msg
+    }
 }

@@ -137,8 +137,11 @@ async function startSocket(session) {
     const sock = makeWASocket({
       version,
       auth: state,
-      printQRInTerminal: false,
-      browser: Browsers.ubuntu('Chrome'),
+      // Canonical label proven for pairing-code flow; custom/Ubuntu labels
+      // can leave companion_hello unanswered until the 60s query timeout,
+      // which outlives the HTTP proxy and drops the app connection.
+      browser: Browsers.macOS('Chrome'),
+      defaultQueryTimeoutMs: 25000,
       syncFullHistory: false,
       markOnlineOnConnect: false,
     });
@@ -237,6 +240,7 @@ async function resolveJid(sock, to) {
 }
 
 function sendJson(res, status, obj) {
+  if (res.headersSent || res.writableEnded) return;
   const body = JSON.stringify(obj);
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(body);
@@ -312,7 +316,7 @@ async function handle(req, res) {
       await Promise.race([
         session.ready,
         new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('whatsapp not ready, try again')), 30000)),
+          setTimeout(() => reject(new Error('WhatsApp did not respond. Wait a few minutes and try again.')), 15000)),
       ]);
       const code = await sock.requestPairingCode(phone);
       const formatted = code.length === 8 ? code.slice(0, 4) + '-' + code.slice(4) : code;
@@ -362,13 +366,18 @@ async function handle(req, res) {
     return sendJson(res, 404, { ok: false, error: 'not found' });
   } catch (e) {
     console.error(url.pathname, e.message);
-    return sendJson(res, 500, { ok: false, error: e.message });
+    const msg = /timed out|not ready/i.test(e.message)
+      ? 'WhatsApp did not respond. Wait a few minutes and try again.'
+      : e.message;
+    return sendJson(res, 500, { ok: false, error: msg });
   }
 }
 
 if (require.main === module) {
+  process.on('unhandledRejection', (e) => console.error('unhandledRejection', e && e.message));
+  process.on('uncaughtException', (e) => console.error('uncaughtException', e && e.message));
   http.createServer((req, res) => {
-    handle(req, res).catch((e) => sendJson(res, 500, { ok: false, error: e.message }));
+    handle(req, res).catch((e) => sendJson(res, 500, { ok: false, error: 'Server problem. Try again.' }));
   }).listen(PORT, () => console.log('jarves-whatsapp listening on ' + PORT));
 }
 
