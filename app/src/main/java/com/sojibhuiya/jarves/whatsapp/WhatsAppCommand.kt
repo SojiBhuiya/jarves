@@ -113,7 +113,7 @@ object WhatsAppCommandParser {
         // The word(s) right before "মেসেজ পাঠাও/দাও" are the message;
         // recipient stays blank so Maya asks only for the name, keeping
         // the message pending instead of resetting both.
-        if (message.isBlank() || recipient.isBlank()) {
+        if (message.isBlank() || recipient.isBlank() || message.contains("পাঠাও")) {
             val beforeVerb = Regex(
                 """([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,3})\s+(?:মেসেজ\s+)?(?:পাঠাও|পাঠিয়ে দাও|pathao)"""
             ).find(text)
@@ -133,7 +133,7 @@ object WhatsAppCommandParser {
                 }
                 val words = candidate.split(Regex("""\s+""")).filter { it.isNotBlank() && it !in drop }
                 if (words.isNotEmpty()) {
-                    if (message.isBlank() || message in listOf("পাঠাও")) message = words.joinToString(" ")
+                    message = words.joinToString(" ")
                     // A clear name right before the message ("তামিম ভাইকে হাই মেসেজ পাঠাও")
                     // is already captured by keMatch; anything else stays blank.
                     if (recipient.isNotBlank() && message == recipient) message = words.last()
