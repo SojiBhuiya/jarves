@@ -113,4 +113,49 @@ class WhatsAppCommandTest {
         assertEquals("8801712345678", WhatsAppCommandParser.extractPhone("নম্বর 01712-345678"))
         assertNull(WhatsAppCommandParser.extractPhone("হ্যাঁ পাঠাও"))
     }
+
+    @Test
+    fun `dictation filler is not sent as message text`() {
+        val command = WhatsAppCommandParser.parse(
+            "সেখানে একটা হাই মেসেজ পাঠাও", whatsappConnected = true
+        )
+        assertTrue(command is WhatsAppCommand.Send)
+        command as WhatsAppCommand.Send
+        assertEquals("হাই", command.message)
+
+        val one = WhatsAppCommandParser.parse(
+            "একটা হাই মেসেজ পাঠাও", whatsappConnected = true
+        )
+        assertTrue(one is WhatsAppCommand.Send)
+        one as WhatsAppCommand.Send
+        assertEquals("হাই", one.message)
+    }
+
+    @Test
+    fun `maya can never be a recipient`() {
+        assertEquals(
+            WhatsAppCommand.RecipientRejected,
+            WhatsAppCommandParser.parse("Maya কে মেসেজ করো, বলো হাই", whatsappConnected = true)
+        )
+        assertEquals(
+            WhatsAppCommand.RecipientRejected,
+            WhatsAppCommandParser.parse("মায়া কে মেসেজ করো, বলো হাই", whatsappConnected = true)
+        )
+    }
+
+    @Test
+    fun `contact new chat and call list questions route`() {
+        assertEquals(
+            WhatsAppCommand.ContactList,
+            WhatsAppCommandParser.parse("WhatsApp contact list দেখাও")
+        )
+        assertEquals(
+            WhatsAppCommand.NewChatList,
+            WhatsAppCommandParser.parse("WhatsApp new chat list দেখাও")
+        )
+        assertEquals(
+            WhatsAppCommand.CallList,
+            WhatsAppCommandParser.parse("WhatsApp call list দেখাও")
+        )
+    }
 }

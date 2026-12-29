@@ -768,6 +768,7 @@ internal class GeminiLiveVoice(
                     time = snapshot,
                     searchTool = searchToolMode,
                     extraInstruction = listOf(
+                        LiveSessionConfig.appControlInstructionSection(),
                         LiveSessionConfig.pluginInstructionSection(enabledPluginNamesBn),
                         skillInstruction,
                         projectContext

@@ -38,7 +38,7 @@ test('matchContacts finds Bengali and English variants', () => {
   assert.deepStrictEqual(matchContacts(contacts, ['করিম']), []);
 });
 
-const { sortedChats } = require('./server');
+const { sortedChats, sortedContacts, newChatContacts } = require('./server');
 
 test('sortedChats returns latest first with resolved names', () => {
   const session = {
@@ -53,4 +53,27 @@ test('sortedChats returns latest first with resolved names', () => {
   const list = sortedChats(session);
   assert.strictEqual(list[0].name, 'Tamim');
   assert.strictEqual(list[1].name, 'Rahim');
+});
+
+test('contact and new-chat lists expose Personal Note only from real directory entries', () => {
+  const session = {
+    contacts: new Map([
+      ['8801000000001@s.whatsapp.net', {
+        jid: '8801000000001@s.whatsapp.net', number: '8801000000001', names: ['Personal Note'],
+      }],
+      ['8801000000002@s.whatsapp.net', {
+        jid: '8801000000002@s.whatsapp.net', number: '8801000000002', names: ['Tamim'],
+      }],
+    ]),
+    chats: new Map([
+      ['8801000000002@s.whatsapp.net', {
+        jid: '8801000000002@s.whatsapp.net', name: 'Tamim', lastAt: 100,
+      }],
+    ]),
+  };
+  const contacts = sortedContacts(session);
+  assert.strictEqual(contacts.length, 2);
+  assert.strictEqual(contacts.some((contact) => contact.name === 'Personal Note'), true);
+  const newChats = newChatContacts(session);
+  assert.deepStrictEqual(newChats.map((contact) => contact.name), ['Personal Note']);
 });

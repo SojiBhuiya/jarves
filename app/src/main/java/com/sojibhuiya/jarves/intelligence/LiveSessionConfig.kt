@@ -596,12 +596,23 @@ object LiveSessionConfig {
             "কোনো প্লাগইন সংযুক্ত নয় বললে সেটা সত্যি বলবে, ভান করবে না। " +
             // 0.0.135: phone test — WhatsApp was linked+ON yet Maya refused.
             "WhatsApp চালু থাকলে তুমি WhatsApp-এ মেসেজ পাঠাতে পারো; কখনো বলবে না যে সরাসরি " +
-            "WhatsApp-এ মেসেজ পাঠাতে পারো না, আর কখনো বলবে না contact/chat লিস্ট দেখার টুল নেই। " +
-            "\"তামিম ভাইরে মেসেজ করো, বলো …\" ধরনের কথা WhatsApp শব্দ ছাড়াও WhatsApp পাঠানোর " +
-            "আদেশ; নম্বর app নিজেই contacts আর WhatsApp chat থেকে খুঁজে নেয়, তুমি নম্বর " +
-            "জিজ্ঞেস করবে না। মেসেজের লিস্টে উপরে কার নাম জানতে চাইলে whatsapp_chat_list " +
-            "টুল ডাকবে। পাঠানোর আদেশে app নিজেই তার WhatsApp খুলে send চাপে; connect না থাকলেও পাঠানো যায়।"
+                "WhatsApp-এ মেসেজ পাঠাতে পারো না। \"তামিম ভাইরে মেসেজ করো, বলো …\" ধরনের কথা " +
+                "WhatsApp শব্দ ছাড়াও WhatsApp পাঠানোর আদেশ; app contacts, WhatsApp search, " +
+                "new-chat আর call list থেকে নাম খুঁজে নেয়, তুমি নম্বর জিজ্ঞেস করবে না। " +
+                "চ্যাট/contact/new-chat/call লিস্টের উত্তর শুধু সংশ্লিষ্ট tool-এর actual result থেকে " +
+                "দিবে; empty/unsynced হলে সেটা সত্যি বলবে, invented নাম দেবে না। " +
+                "পাঠানোর আদেশে app নিজেই WhatsApp flow ব্যবহার করবে; connect না থাকলেও app send যায়।"
     }
+
+    /** Always-appended safety rules for the app-controlled A/B command surface. */
+    fun appControlInstructionSection(): String =
+        "APP CONTROL SAFETY: API Keys have no voice edit/delete option; only open/close them and " +
+            "never offer or perform those actions. For WhatsApp, plain open only opens the app; " +
+            "Maya/মায়া is never a recipient. Resolve names from real contact/list/search results, " +
+            "ask for an explicit choice when several match, and answer list questions only from " +
+            "tool results (say unsynced/empty honestly). Compose outgoing text and voice notes as " +
+            "Maya speaking on Sojeeb's behalf; never send the raw instruction, speak first-person " +
+            "as Sojeeb, or introduce yourself as AI."
 
     /**
      * The setup message, serialized with the app's dependency-free JSON writer so the exact

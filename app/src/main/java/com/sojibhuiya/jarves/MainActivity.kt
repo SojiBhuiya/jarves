@@ -194,6 +194,9 @@ import com.sojibhuiya.jarves.ui.home.popupMessages
 import com.sojibhuiya.jarves.ui.home.WakeWordSpeech
 import com.sojibhuiya.jarves.ui.home.WakeWordState
 import com.sojibhuiya.jarves.ui.home.WakeWordStateMachine
+import com.sojibhuiya.jarves.ui.home.VoiceCommand
+import com.sojibhuiya.jarves.ui.home.VoiceCommandParser
+import com.sojibhuiya.jarves.ui.home.VoiceDestination
 import com.sojibhuiya.jarves.ui.home.YourWorldDialog
 import com.sojibhuiya.jarves.ui.home.demoYourWorldItems
 import com.sojibhuiya.jarves.ui.theme.JarvesColors
@@ -494,6 +497,34 @@ private fun AgiApp() {
             selfUpdateRunning = false
         }
     }
+
+    /** Voice "update আসছে কিনা দেখো": check only, never download or install. */
+    suspend fun runUpdateCheck(): String {
+        if (selfUpdateRunning || updateState.isBusy) return "Update-এর কাজ চলছে, একটু অপেক্ষা করো।"
+        selfUpdateRunning = true
+        try {
+            status = "নতুন version আছে কিনা দেখছি…"
+            updateState = UpdateUiState.Checking
+            return when (val result = updateManager.check()) {
+                is UpdateCheck.UpToDate -> {
+                    updateState = UpdateUiState.UpToDate(result.current, result.latestName)
+                    "তুমি সবচেয়ে নতুন version-এই আছো (${result.current.name})।"
+                }
+                is UpdateCheck.Failed -> {
+                    updateState = UpdateUiState.Failed(result.failure, result.detail)
+                    "Update দেখতে পারলাম না: " + result.detail.ifBlank { result.failure.message }
+                }
+                is UpdateCheck.Available -> {
+                    val release = result.release
+                    updateState = UpdateUiState.Available(result.current, release)
+                    "নতুন version ${release.versionName} আছে। install করতে \"update দাও\" বলো।"
+                }
+            }
+        } finally {
+            selfUpdateRunning = false
+        }
+    }
+
     var assistantNameInput by remember(prefs) { mutableStateOf(prefs?.get(PrefKeys.ASSISTANT_NAME).orEmpty()) }
     // 0.2.57: the chat mic's speech language — Bengali by default, picked
     // in the chat popup and stored like the assistant name above.
@@ -929,6 +960,145 @@ private fun AgiApp() {
         }
     }
 
+    /** A voice confirmation which does not invent a chat message or a WhatsApp result. */
+    fun showVoiceStatus(text: String) {
+        status = text
+        runCatching {
+            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Shared deterministic voice actions for live speech, wake-word speech and typed chat. */
+    fun handleVoiceCommand(command: VoiceCommand) {
+        when (command) {
+            is VoiceCommand.OpenDestination -> {
+                when (command.destination) {
+                    VoiceDestination.CHAT_BOX -> handleHomeCommand(HomeCommand.OPEN_CHAT)
+                    VoiceDestination.SETTINGS -> handleHomeCommand(HomeCommand.OPEN_SETTINGS)
+                    VoiceDestination.PLUGINS -> {
+                        settingsChildReturnToSettings = screen == JarvesNavigation.SETTINGS
+                        homePopup = HomePopup.NONE
+                        screen = JarvesNavigation.PLUGINS
+                        showVoiceStatus("Plugins খুলেছি।")
+                    }
+                    VoiceDestination.SKILLS -> {
+                        settingsChildReturnToSettings = screen == JarvesNavigation.SETTINGS
+                        homePopup = HomePopup.NONE
+                        screen = JarvesNavigation.SKILLS
+                        showVoiceStatus("Skills খুলেছি।")
+                    }
+                    VoiceDestination.API_KEYS -> {
+                        settingsChildReturnToSettings = screen == JarvesNavigation.SETTINGS
+                        homePopup = HomePopup.NONE
+                        screen = JarvesNavigation.API_PROVIDERS
+                        showVoiceStatus("API Keys খুলেছি।")
+                    }
+                    VoiceDestination.CHATS -> {
+                        selectedConversationId = null
+                        settingsChildReturnToSettings = false
+                        homePopup = HomePopup.NONE
+                        screen = JarvesNavigation.CHATS
+                        showVoiceStatus("Chats খুলেছি।")
+                    }
+                    VoiceDestination.PROJECTS -> {
+                        selectedProjectId = null
+                        settingsChildReturnToSettings = false
+                        homePopup = HomePopup.NONE
+                        screen = JarvesNavigation.PROJECTS
+                        showVoiceStatus("Projects খুলেছি।")
+                    }
+                    VoiceDestination.MEMORY -> {
+                        settingsChildReturnToSettings = false
+                        homePopup = HomePopup.NONE
+                        screen = JarvesNavigation.MEMORY
+                        showVoiceStatus("Memory খুলেছি।")
+                    }
+                }
+            }
+            is VoiceCommand.CloseDestination -> {
+                when (command.destination) {
+                    VoiceDestination.CHAT_BOX -> handleHomeCommand(HomeCommand.HIDE_CHAT)
+                    VoiceDestination.SETTINGS -> handleHomeCommand(HomeCommand.CLOSE_SETTINGS)
+                    else -> {
+                        if (settingsChildReturnToSettings || screen == JarvesNavigation.SETTINGS) {
+                            returnFromSettingsChild()
+                        } else {
+                            screen = JarvesNavigation.HOME
+                        }
+                        showVoiceStatus("বন্ধ করেছি।")
+                    }
+                }
+            }
+            is VoiceCommand.SetPluginEnabled -> {
+                if (command.pluginId == PluginRegistry.ID_BUILT_IN) {
+                    showVoiceStatus("Jarves-এর built-in tools সবসময় চালু।")
+                    return
+                }
+                val next = if (command.enabled) enabledPluginIds + command.pluginId
+                else enabledPluginIds - command.pluginId
+                enabledPluginIds = next
+                val name = PluginRegistry.pluginById(command.pluginId)?.nameBn ?: command.pluginId
+                showVoiceStatus("$name ${if (command.enabled) "চালু" else "বন্ধ"} করা হয়েছে।")
+                scope.launch {
+                    context.jarvesDataStore.edit {
+                        it[PrefKeys.PLUGIN_ENABLED_IDS] = next.joinToString(",")
+                    }
+                }
+            }
+            is VoiceCommand.SetSkillEnabled -> {
+                val next = if (command.enabled) enabledSkillIds + command.skillId
+                else enabledSkillIds - command.skillId
+                enabledSkillIds = next
+                val name = SkillRegistry.allSkills().firstOrNull { it.id == command.skillId }?.nameBn
+                    ?: command.skillId
+                showVoiceStatus("$name ${if (command.enabled) "চালু" else "বন্ধ"} করা হয়েছে।")
+                scope.launch {
+                    context.jarvesDataStore.edit {
+                        it[PrefKeys.SKILL_ENABLED_IDS] = next.joinToString(",")
+                    }
+                }
+            }
+            VoiceCommand.CheckVersion -> {
+                val current = appReader.installedVersion()
+                showVoiceStatus("এখনকার version: ${current.name} (versionCode ${current.code})।")
+            }
+            VoiceCommand.CheckUpdate -> scope.launch {
+                val result = runUpdateCheck()
+                showVoiceStatus(result)
+            }
+            VoiceCommand.InstallUpdate -> scope.launch {
+                val result = runSelfUpdate()
+                showVoiceStatus(result)
+            }
+            VoiceCommand.ForbiddenApiKeyAction -> {
+                // Do not offer a delete/edit control or call the credential repository.
+                showVoiceStatus("API Keys-এর জন্য voice edit/delete নিয়ন্ত্রণ নেই।")
+            }
+        }
+    }
+
+    /** Parse the additional app commands without changing the existing Home parser contract. */
+    fun parseVoiceCommand(raw: String): VoiceCommand? =
+        VoiceCommandParser.parse(raw, assistantNameInput)
+
+    /** One entry point for every deterministic app command, shared by all input methods. */
+    fun handleAppCommand(raw: String): Boolean {
+        // The new parser knows chat-list destinations too; running it first prevents
+        // the older generic "chat" matcher from opening the chat box by mistake.
+        parseVoiceCommand(raw)?.let {
+            handleVoiceCommand(it)
+            return true
+        }
+        HomeCommandParser.parse(
+            raw, assistantNameInput, homePopup == HomePopup.CHAT,
+            screen == JarvesNavigation.SETTINGS
+        )?.let {
+            handleHomeCommand(it)
+            return true
+        }
+        return false
+    }
+
 
     /** 0.0.135: saved WhatsApp name->number map (asked once, remembered). */
     fun whatsAppSavedNumber(name: String): String? {
@@ -975,6 +1145,31 @@ private fun AgiApp() {
     ) {
         pendingWhatsAppSend = null
         pendingWhatsAppCandidates = emptyList()
+        val outgoingMessage = if (command.voiceNote) {
+            com.sojibhuiya.jarves.whatsapp.WhatsAppMessageText.composeVoiceNote(
+                command.message,
+                assistantName = assistantNameInput.ifBlank { "Maya" }
+            )
+        } else {
+            com.sojibhuiya.jarves.whatsapp.WhatsAppMessageText.compose(
+                command.message,
+                assistantName = assistantNameInput.ifBlank { "Maya" }
+            )
+        }
+        if (command.voiceNote) {
+            // Voice notes retain the existing Cartesia + linked-device transport;
+            // the transcript is composed exactly like a written message.
+            scope.launch {
+                try {
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context.applicationContext)
+                        .sendVoiceNote(number, outgoingMessage)
+                    whatsAppReport("${command.recipient}কে voice note পাঠিয়ে দিয়েছি।")
+                } catch (error: Exception) {
+                    whatsAppReport("Voice note পাঠানো যায়নি: ${error.message ?: "অজানা সমস্যা"}।")
+                }
+            }
+            return
+        }
         val appIntent = com.sojibhuiya.jarves.whatsapp.WhatsAppAppIntent
         if (!appIntent.isAccessibilityEnabled(context)) {
             // One-time step, said plainly; she opens the right screen and
@@ -989,7 +1184,7 @@ private fun AgiApp() {
             return
         }
         whatsAppReport("${command.recipient}র WhatsApp খুলছি, আমিই পাঠিয়ে দিচ্ছি।")
-        com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.arm(command.message) { sent ->
+        com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.arm(outgoingMessage) { sent ->
             scope.launch {
                 // Come back to Jarves either way and report truthfully.
                 runCatching {
@@ -1003,7 +1198,7 @@ private fun AgiApp() {
                 }
                 whatsAppReport(
                     if (sent)
-                        "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
+                        "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"$outgoingMessage\""
                     else
                         "${command.recipient}র chat-এ লেখাটা বসিয়েছিলাম, কিন্তু send হয়েছে কিনা " +
                             "নিশ্চিত হতে পারিনি। একবার WhatsApp-এ দেখে নাও।"
@@ -1011,7 +1206,7 @@ private fun AgiApp() {
             }
         }
         val opened = runCatching {
-            context.startActivity(appIntent.buildIntent(number, command.message))
+            context.startActivity(appIntent.buildIntent(number, outgoingMessage))
         }.isSuccess
         if (!opened) {
             com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.disarm()
@@ -1023,7 +1218,7 @@ private fun AgiApp() {
         scope.launch {
             delay(25_000)
             if (com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.pendingMessage ==
-                command.message
+                outgoingMessage
             ) {
                 com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.disarm()
                 whatsAppReport(
@@ -1035,67 +1230,124 @@ private fun AgiApp() {
     }
 
     /**
-     * 0.0.136: resolve a recipient without asking him first — saved mapping,
-     * then phone contacts, then his existing WhatsApp chats (server lookup).
-     * Only when all three miss does Maya ask for the number, keeping the
-     * pending send (recipient + message) alive across turns.
+     * Resolve by actual lists, in this order: phone contacts, WhatsApp contacts,
+     * WhatsApp search, new-chat candidates, then call metadata. A single strong
+     * match may proceed. Every multiple/weak match set waits for an explicit
+     * numbered choice; no saved number can silently break that ambiguity.
      */
     fun whatsAppResolveAndSend(
         command: com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send,
         searchedContacts: Boolean = false
     ) {
-        val direct = command.phone ?: whatsAppSavedNumber(command.recipient)
-        if (direct != null) {
-            whatsAppSendNow(command, direct)
+        if (com.sojibhuiya.jarves.whatsapp.WhatsAppMessageText
+                .isAssistantRecipient(command.recipient)
+        ) {
+            pendingWhatsAppSend = null
+            pendingWhatsAppCandidates = emptyList()
+            whatsAppReport("Recipient হিসাবে Maya/মায়া নয়। আসল contact-এর নাম বলো।")
             return
         }
-        if (!searchedContacts &&
-            !com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts.hasPermission(context)
-        ) {
-            pendingWhatsAppSend = command
-            whatsAppRetryAfterContactsPermission = {
-                whatsAppResolveAndSend(command, searchedContacts = true)
-            }
-            whatsAppReport(
-                "${command.recipient}র নম্বরটা নিজেই খুঁজে নিচ্ছি। ফোনের contacts দেখার " +
-                    "অনুমতিটা Allow করো, তাহলেই পেয়ে যাবো।"
-            )
-            contactsPermission.launch(android.Manifest.permission.READ_CONTACTS)
+        command.phone?.let {
+            whatsAppSendNow(command, it)
             return
         }
         pendingWhatsAppSend = command
+        pendingWhatsAppCandidates = emptyList()
         scope.launch {
-            val phoneMatches = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts
-                    .search(context.applicationContext, command.recipient)
-            }
-            val matches = phoneMatches.ifEmpty {
-                runCatching {
-                    com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context.applicationContext)
-                        .lookupByName(command.recipient)
-                }.getOrDefault(emptyList())
-            }
-            when {
-                matches.size == 1 -> {
+            val client = com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context.applicationContext)
+            val unsynced = mutableListOf<String>()
+            val unavailable = mutableListOf<String>()
+
+            fun accept(
+                source: String,
+                synced: Boolean,
+                matches: List<com.sojibhuiya.jarves.whatsapp.WhatsAppContactMatch>
+            ): Boolean {
+                if (!synced) unsynced += source
+                val strong = com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                    .filterStrongMatches(matches, command.recipient)
+                if (matches.size == 1 && strong.size == 1) {
                     whatsAppSaveNumber(command.recipient, matches[0].number)
                     whatsAppSendNow(command, matches[0].number)
+                    return true
                 }
-                matches.size > 1 -> {
-                    pendingWhatsAppCandidates = matches
-                    val list = matches.mapIndexed { i, m ->
-                        "${i + 1}. ${m.name} (…${m.number.takeLast(4)})"
+                if (matches.isNotEmpty()) {
+                    // Even one strong match out of several raw matches is not
+                    // an automatic choice. Show the narrowed list and wait.
+                    val candidates = strong.ifEmpty { matches }
+                    pendingWhatsAppCandidates = candidates
+                    val list = candidates.mapIndexed { index, match ->
+                        "${index + 1}. ${match.name} (…${match.number.takeLast(4)})"
                     }.joinToString("\n")
                     whatsAppReport(
-                        "${command.recipient} নামে কয়েকজন পেলাম। কোনজনকে পাঠাবো, " +
-                            "নম্বরটা বলো:\n$list"
+                        "${command.recipient} নামের সম্ভাব্য contact পেয়েছি। " +
+                            "তালিকা থেকে নম্বরটি (১, ২ …) বলো:\n$list"
                     )
+                    return true
                 }
-                else -> whatsAppReport(
-                    "${command.recipient}র নম্বর contacts আর WhatsApp chat দুই জায়গাতেই " +
-                        "খুঁজলাম, পেলাম না। নম্বরটা বলো, মনে রেখে দেব। " +
-                        "মেসেজটা হবে: \"${command.message}\""
-                )
+                return false
             }
+
+            fun failed(source: String) {
+                unavailable += source
+            }
+
+            // 1. Phone contact list (local, no network).
+            val hasContactsPermission = com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts
+                .hasPermission(context)
+            val phoneMatches = if (hasContactsPermission) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts
+                        .search(context.applicationContext, command.recipient)
+                }
+            } else {
+                emptyList()
+            }
+            if (accept("phone contacts", hasContactsPermission, phoneMatches)) return@launch
+
+            // 2. Linked WhatsApp contact list.
+            val contacts = runCatching { client.contactList() }.getOrNull()
+            if (contacts == null) failed("WhatsApp contacts")
+            else if (accept("WhatsApp contacts", contacts.first, contacts.second)) return@launch
+
+            // 3. WhatsApp search. The older deployed server may only have
+            // /lookup, so retain that as a compatibility fallback.
+            val search = runCatching { client.searchByName(command.recipient) }.getOrNull()
+            if (search != null) {
+                if (accept("WhatsApp search", search.first, search.second)) return@launch
+            } else {
+                failed("WhatsApp search")
+                val legacy = runCatching { client.lookupByName(command.recipient) }.getOrNull()
+                if (legacy != null && accept("WhatsApp search", true, legacy)) return@launch
+                else if (legacy == null) failed("WhatsApp lookup")
+            }
+
+            // 4. New-chat candidates from the linked directory.
+            val newChats = runCatching { client.newChatList() }.getOrNull()
+            if (newChats == null) failed("WhatsApp new-chat")
+            else if (accept("WhatsApp new-chat", newChats.first, newChats.second)) return@launch
+
+            // 5. Call metadata, only when Baileys actually supplied it.
+            val calls = runCatching { client.callList() }.getOrNull()
+            if (calls == null) failed("WhatsApp calls")
+            else if (accept("WhatsApp calls", calls.first, calls.second)) return@launch
+
+            // A previously explicit saved mapping is a fallback only after all
+            // lists missed. It never overrides a pending ambiguity.
+            val saved = whatsAppSavedNumber(command.recipient)
+            if (saved != null) {
+                whatsAppSendNow(command, saved)
+                return@launch
+            }
+            val state = when {
+                unavailable.isNotEmpty() -> "কিছু list পাওয়া যায়নি (${unavailable.joinToString(", ")})। "
+                unsynced.isNotEmpty() -> "কিছু list এখনো sync হয়নি (${unsynced.joinToString(", ")})। "
+                else -> "সব list খোঁজা হয়েছে, কিন্তু নামটা মেলেনি। "
+            }
+            whatsAppReport(
+                state + "${command.recipient}র আসল contact-এর নাম আবার বলো; " +
+                    "মেসেজটা মনে রেখেছি।"
+            )
         }
     }
 
@@ -1111,21 +1363,29 @@ private fun AgiApp() {
             // He picked one of several same-name contacts.
             val candidates = pendingWhatsAppCandidates
             if (candidates.isNotEmpty()) {
-                val pick = Regex("""^\s*([1-9])\b""").find(raw.trim())
-                    ?.groupValues?.get(1)?.toIntOrNull()
-                val chosen = pick?.let { candidates.getOrNull(it - 1) }
-                    ?: candidates.firstOrNull {
-                        com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
-                            .matchScore(it.name, listOf(
-                                com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
-                                    .normalize(raw)
-                            )) > 0
-                    }
+                val trimmed = raw.trim()
+                val cancel = trimmed.contains("বাদ") || trimmed.contains("থাক") ||
+                    (trimmed.length <= 12 && trimmed.contains("না"))
+                if (cancel) {
+                    pendingWhatsAppSend = null
+                    pendingWhatsAppCandidates = emptyList()
+                    whatsAppReport("ঠিক আছে, WhatsApp মেসেজটা পাঠাচ্ছি না।")
+                    return true
+                }
+                // Never infer a choice from a name or a partial match here.
+                // Sojeeb must explicitly pick a numbered row.
+                val chosen = com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                    .explicitCandidateChoice(raw, candidates)
                 if (chosen != null) {
                     whatsAppSaveNumber(pending.recipient, chosen.number)
                     whatsAppSendNow(pending, chosen.number)
                     return true
                 }
+                whatsAppReport(
+                    "আগে পাওয়া তালিকা থেকে ১, ২ … এর মতো নম্বরটি বলো; " +
+                        "আমি নিজে contact বেছে নেব না।"
+                )
+                return true
             }
             // 0.0.139: pending message with unclear name ("হাই মেসেজ
             // পাঠাও") — his next short utterance is the name; keep message.
@@ -1133,6 +1393,14 @@ private fun AgiApp() {
                 val name = raw.trim().trimEnd('।', '.')
                     .replace(Regex("""^(ওই|এই)\s+"""), "")
                     .replace(Regex("""(কে|রে)$"""), "").trim()
+                if (com.sojibhuiya.jarves.whatsapp.WhatsAppMessageText
+                        .isAssistantRecipient(name)
+                ) {
+                    pendingWhatsAppSend = null
+                    pendingWhatsAppCandidates = emptyList()
+                    whatsAppReport("Recipient হিসাবে Maya/মায়া নয়। আসল contact-এর নাম বলো।")
+                    return true
+                }
                 val cancel = name.contains("বাদ") || name.contains("থাক") ||
                     (name.length <= 12 && name.contains("না"))
                 if (cancel) {
@@ -1201,6 +1469,7 @@ private fun AgiApp() {
         lastWhatsAppCommandAt = nowMs
         if (command !is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send &&
             command !is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.OpenApp &&
+            command !is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.RecipientRejected &&
             (!connected || !enabled)
         ) {
             whatsAppReport("WhatsApp এখনো connect করা নেই। Settings → Plugins → WhatsApp → Connect করে আগে link করো, তারপর এইটা দেখতে পারবো।")
@@ -1221,7 +1490,35 @@ private fun AgiApp() {
                     )
                 )
             }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.ContactList -> scope.launch {
+                whatsAppReport(
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                        context.applicationContext, "whatsapp_contact_list", null
+                    )
+                )
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.NewChatList -> scope.launch {
+                whatsAppReport(
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                        context.applicationContext, "whatsapp_new_chat_list", null
+                    )
+                )
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.CallList -> scope.launch {
+                whatsAppReport(
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                        context.applicationContext, "whatsapp_call_list", null
+                    )
+                )
+            }
             is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.OpenApp -> {
+                // Plain open is not a send follow-up. Drop every pending recipient/message and
+                // accessibility arm so opening WhatsApp cannot send an old dictated message.
+                pendingWhatsAppSend = null
+                pendingWhatsAppCandidates = emptyList()
+                whatsAppRetryAfterContactsPermission = null
+                whatsAppDebounceJob?.cancel()
+                com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.disarm()
                 // 0.0.139: plain "WhatsApp ওপেন করো" just opens his app.
                 val launch = context.packageManager
                     .getLaunchIntentForPackage("com.whatsapp")
@@ -1231,6 +1528,11 @@ private fun AgiApp() {
                 } else {
                     whatsAppReport("তোমার ফোনে WhatsApp appটা খুলতে পারলাম না।")
                 }
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.RecipientRejected -> {
+                pendingWhatsAppSend = null
+                pendingWhatsAppCandidates = emptyList()
+                whatsAppReport("Recipient হিসাবে Maya/মায়া নয়। আসল contact-এর নাম বলো।")
             }
             is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send -> {
                 if (command.recipient.isBlank() && command.phone == null) {
@@ -1254,6 +1556,18 @@ private fun AgiApp() {
         // accumulated buffer handles a phrase split across incremental recogniser chunks.
         if (!isAssistant) {
             val buffered = userBuffer.toString()
+            // New app-control commands are handled before the model. Try both
+            // concatenation (a word split across deltas) and a space (separate
+            // utterance chunks), just as for the older HOME commands.
+            val voiceCommand = parseVoiceCommand(buffered + text)
+                ?: parseVoiceCommand("$buffered $text")
+            if (voiceCommand != null) {
+                engine?.suppressCurrentModelTurn()
+                userBuffer.append(text)
+                flushTranscript(fromUser = true)
+                scope.launch { handleVoiceCommand(voiceCommand) }
+                return
+            }
             // Try both concatenation (a word split across deltas) and a space (separate
             // utterance chunks). The parser still rejects ordinary sentences in either form.
             val homeCommand = HomeCommandParser.parse(buffered + text, assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)
@@ -1366,8 +1680,7 @@ private fun AgiApp() {
                             it == com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
                                 .normalize(spoken)
                         } ||
-                    (pendingWhatsAppCandidates.isNotEmpty() &&
-                        spoken.trim().matches(Regex("""[1-9][.)]?""")))
+                    pendingWhatsAppCandidates.isNotEmpty()
             }
         ) {
             engine?.suppressCurrentModelTurn()
@@ -1394,11 +1707,21 @@ private fun AgiApp() {
             }
         }
         // 0.0.109: spoken update command runs in code, not via the model.
-        if (!isAssistant && UpdateCommand.isUpdateCommand(userBuffer.toString() + text)) {
+        // Keep this fallback intent-aware too: checking must never download.
+        val updateIntent = if (!isAssistant) {
+            UpdateCommand.updateIntent(userBuffer.toString() + text)
+        } else null
+        if (!isAssistant && (updateIntent == UpdateCommand.UpdateIntent.CHECK ||
+                updateIntent == UpdateCommand.UpdateIntent.INSTALL)
+        ) {
             userBuffer.append(text)
             scope.launch {
                 flushTranscript(fromUser = true)
-                val result = runSelfUpdate()
+                val result = if (updateIntent == UpdateCommand.UpdateIntent.CHECK) {
+                    runUpdateCheck()
+                } else {
+                    runSelfUpdate()
+                }
                 status = result
                 val conversationId = activeConversationId
                 if (conversationId != null) {
@@ -1977,9 +2300,38 @@ private fun AgiApp() {
                     shopifyDemoWanted = false
                 ),
                 onWhatsAppTool = { toolName, args ->
-                    com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
-                        context.applicationContext, toolName, args
-                    )
+                    if (toolName == "whatsapp_send_message" ||
+                        toolName == "whatsapp_send_voice_note"
+                    ) {
+                        val to = args?.get("to")?.toString().orEmpty().trim()
+                        val text = args?.get("text")?.toString().orEmpty().trim()
+                        if (to.isBlank() || text.isBlank()) {
+                            com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                                context.applicationContext, toolName, args
+                            )
+                        } else if (com.sojibhuiya.jarves.whatsapp.WhatsAppMessageText
+                                .isAssistantRecipient(to)
+                        ) {
+                            val message = "Recipient হিসাবে Maya/মায়া নয়। আসল contact-এর নাম বলো।"
+                            whatsAppReport(message)
+                            message
+                        } else {
+                            val phone = com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                                .normalizePhone(to)
+                            val command = com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send(
+                                recipient = to,
+                                message = text,
+                                phone = phone,
+                                voiceNote = toolName == "whatsapp_send_voice_note"
+                            )
+                            whatsAppResolveAndSend(command)
+                            "WhatsApp send request নেওয়া হয়েছে; contact/send result পরে জানানো হবে।"
+                        }
+                    } else {
+                        com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                            context.applicationContext, toolName, args
+                        )
+                    }
                 }
             )
             if (generation != liveSessionGeneration || homeSleepRequested) {
@@ -2166,12 +2518,9 @@ private fun AgiApp() {
     }
 
     fun sendChatText(text: String) {
-        // Typed HOME commands use the same actions as spoken commands and are not saved as
+        // Typed app commands use the same actions as spoken commands and are not saved as
         // ordinary model turns. All other text continues through the existing chat pipeline.
-        HomeCommandParser.parse(text, assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)?.let { command ->
-            handleHomeCommand(command)
-            return
-        }
+        if (handleAppCommand(text)) return
         val conversationId = activeConversationId ?: return
         scope.launch {
             conversationRepository.appendMessage(conversationId, text, fromUser = true)
@@ -2206,8 +2555,15 @@ private fun AgiApp() {
                 return@launch
             }
             // 0.0.109: typed update command runs in code, not via the model.
-            if (UpdateCommand.isUpdateCommand(text)) {
-                val result = runSelfUpdate()
+            val typedUpdateIntent = UpdateCommand.updateIntent(text)
+            if (typedUpdateIntent == UpdateCommand.UpdateIntent.CHECK ||
+                typedUpdateIntent == UpdateCommand.UpdateIntent.INSTALL
+            ) {
+                val result = if (typedUpdateIntent == UpdateCommand.UpdateIntent.CHECK) {
+                    runUpdateCheck()
+                } else {
+                    runSelfUpdate()
+                }
                 status = result
                 conversationRepository.appendMessage(conversationId, result, fromUser = false)
                     ?.let { conversations = it }
@@ -2386,13 +2742,7 @@ private fun AgiApp() {
                 status = message
             },
             onSpeech = { text ->
-                val command = HomeCommandParser.parse(text, assistantNameInput, homePopup == HomePopup.CHAT, screen == JarvesNavigation.SETTINGS)
-                if (command != null) {
-                    handleHomeCommand(command)
-                    true
-                } else {
-                    false
-                }
+                handleAppCommand(text)
             }
         ).also { wakeListenerRef = it }
     }

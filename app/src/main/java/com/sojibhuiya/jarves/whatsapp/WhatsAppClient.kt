@@ -109,10 +109,29 @@ class WhatsAppClient(private val context: Context) {
         context.jarvesDataStore.edit { it[PrefKeys.WHATSAPP_CONNECTED] = false }
     }
 
-    /**
-     * 0.0.136: find a number by name from his existing WhatsApp chats
-     * (server directory built from history sync). Empty when not found.
-     */
+    /** Parse only items actually returned by a WhatsApp list endpoint. */
+    private fun parseMatches(result: Map<*, *>, key: String, source: String): List<WhatsAppContactMatch> {
+        val items = result[key] as? List<*> ?: return emptyList()
+        return items.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            var rawNumber = map["number"]?.toString().orEmpty()
+            if (rawNumber.isBlank()) rawNumber = map["jid"]?.toString().orEmpty()
+            if (rawNumber.isBlank()) rawNumber = map["from"]?.toString().orEmpty()
+            if (rawNumber.isBlank()) rawNumber = map["to"]?.toString().orEmpty()
+            val number = WhatsAppNameMatching.normalizePhone(rawNumber)
+                ?: return@mapNotNull null
+            val name = listOf("name", "pushName", "contactName", "from", "to")
+                .firstNotNullOfOrNull { field ->
+                    map[field]?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                } ?: number
+            WhatsAppContactMatch(name, number, source)
+        }.distinctBy { it.number }
+    }
+
+    private fun isSynced(result: Map<*, *>, matches: List<*>): Boolean =
+        result["synced"] == true || matches.isNotEmpty()
+
+    /** Find a number in the linked WhatsApp directory (history/chats/contacts). */
     suspend fun lookupByName(recipient: String): List<WhatsAppContactMatch> {
         val result = request(
             "POST", "/lookup",
@@ -122,25 +141,56 @@ class WhatsAppClient(private val context: Context) {
             ),
             timeoutMs = 60_000
         )
-        val matches = result["matches"] as? List<*> ?: return emptyList()
-        return matches.mapNotNull { item ->
-            val map = item as? Map<*, *> ?: return@mapNotNull null
-            val number = WhatsAppNameMatching.normalizePhone(
-                map["number"]?.toString().orEmpty()
-            ) ?: return@mapNotNull null
-            WhatsAppContactMatch(map["name"]?.toString().orEmpty(), number)
-        }.distinctBy { it.number }
+        return parseMatches(result, "matches", "whatsapp-search")
+    }
+
+    /** WhatsApp contact list; empty + synced=false means it is not available yet. */
+    suspend fun contactList(): Pair<Boolean, List<WhatsAppContactMatch>> {
+        val result = request("GET", "/contacts", timeoutMs = 60_000)
+        val matches = parseMatches(result, "contacts", "whatsapp-contact")
+        return isSynced(result, matches) to matches
+    }
+
+    /** Search the linked WhatsApp directory after the phone contact list misses. */
+    suspend fun searchByName(recipient: String): Pair<Boolean, List<WhatsAppContactMatch>> {
+        val result = request(
+            "POST", "/search",
+            mapOf(
+                "name" to recipient,
+                "variants" to WhatsAppNameMatching.variants(recipient)
+            ),
+            timeoutMs = 60_000
+        )
+        val matches = parseMatches(result, "matches", "whatsapp-search")
+        return isSynced(result, matches) to matches
+    }
+
+    /** Chats with their numbers, in WhatsApp order. */
+    suspend fun chatDirectory(): Pair<Boolean, List<WhatsAppContactMatch>> {
+        val result = request("GET", "/chats", timeoutMs = 60_000)
+        val matches = parseMatches(result, "chats", "whatsapp-chat")
+        return isSynced(result, matches) to matches
     }
 
     /** 0.0.137: chat list in WhatsApp order; empty + synced=false when
      *  history sync has not delivered chats yet. */
     suspend fun chatList(): Pair<Boolean, List<String>> {
-        val result = request("GET", "/chats", timeoutMs = 60_000)
-        val chats = result["chats"] as? List<*> ?: emptyList<Any>()
-        val names = chats.mapNotNull { item ->
-            (item as? Map<*, *>)?.get("name")?.toString()?.takeIf { it.isNotBlank() }
-        }
-        return (result["synced"] == true) to names
+        val (synced, matches) = chatDirectory()
+        return synced to matches.map { it.name }
+    }
+
+    /** Contacts which do not yet have a chat, from the linked directory. */
+    suspend fun newChatList(): Pair<Boolean, List<WhatsAppContactMatch>> {
+        val result = request("GET", "/new-chat", timeoutMs = 60_000)
+        val matches = parseMatches(result, "chats", "whatsapp-new-chat")
+        return isSynced(result, matches) to matches
+    }
+
+    /** Call metadata only; no call content is requested or inferred. */
+    suspend fun callList(): Pair<Boolean, List<WhatsAppContactMatch>> {
+        val result = request("GET", "/calls", timeoutMs = 60_000)
+        val matches = parseMatches(result, "calls", "whatsapp-call")
+        return isSynced(result, matches) to matches
     }
 
     suspend fun sendMessage(to: String, text: String) {
@@ -222,14 +272,33 @@ object WhatsAppToolRunner {
     suspend fun run(context: Context, toolName: String, args: Map<*, *>?): String {
         val client = WhatsAppClient(context)
         fun arg(name: String): String = args?.get(name)?.toString()?.trim().orEmpty()
+        fun formatList(
+            synced: Boolean,
+            matches: List<WhatsAppContactMatch>,
+            label: String,
+            emptyLabel: String
+        ): String = when {
+            matches.isNotEmpty() -> matches.take(20).joinToString(
+                separator = ", ",
+                prefix = "$label: ",
+                postfix = "।"
+            ) { match ->
+                "${match.name} (…${match.number.takeLast(4)})"
+            }
+            synced -> "$emptyLabel এখনো খালি দেখাচ্ছে।"
+            else -> "$emptyLabel আমার কাছে এখনো sync হয়নি, তাই লিস্ট বলতে পারছি না।"
+        }
         return try {
             when (toolName) {
                 "whatsapp_send_message" -> {
                     val to = arg("to"); val text = arg("text")
                     if (to.isBlank() || text.isBlank()) {
                         "কার কাছে, কি মেসেজ পাঠাবো সেটা পরিষ্কার না। নম্বর আর মেসেজটা বলো।"
+                    } else if (WhatsAppMessageText.isAssistantRecipient(to)) {
+                        "Recipient হিসাবে Maya/মায়া নয়। আসল contact-এর নাম বা নম্বর বলো।"
                     } else {
-                        client.sendMessage(to, text)
+                        val composed = WhatsAppMessageText.compose(text, arg("assistantName").ifBlank { "Maya" })
+                        client.sendMessage(to, composed)
                         "WhatsApp-এ মেসেজ পাঠিয়ে দিয়েছি।"
                     }
                 }
@@ -237,8 +306,13 @@ object WhatsAppToolRunner {
                     val to = arg("to"); val text = arg("text")
                     if (to.isBlank() || text.isBlank()) {
                         "কার কাছে, কি বলবো সেটা পরিষ্কার না। নম্বর আর কথাটা বলো।"
+                    } else if (WhatsAppMessageText.isAssistantRecipient(to)) {
+                        "Recipient হিসাবে Maya/মায়া নয়। আসল contact-এর নাম বা নম্বর বলো।"
                     } else {
-                        client.sendVoiceNote(to, text)
+                        val composed = WhatsAppMessageText.composeVoiceNote(
+                            text, arg("assistantName").ifBlank { "Maya" }
+                        )
+                        client.sendVoiceNote(to, composed)
                         "WhatsApp-এ voice note পাঠিয়ে দিয়েছি।"
                     }
                 }
@@ -264,6 +338,33 @@ object WhatsAppToolRunner {
                         else -> "WhatsApp-এর চ্যাট লিস্ট এখনো আমার কাছে sync হয়নি, " +
                             "তাই উপরে কার নাম আছে বলতে পারছি না। একটু পরে আবার জিজ্ঞেস করো।"
                     }
+                }
+                "whatsapp_contact_list" -> {
+                    val (synced, matches) = client.contactList()
+                    formatList(synced, matches, "WhatsApp contact list", "WhatsApp contact list")
+                }
+                "whatsapp_search_contacts" -> {
+                    val name = arg("name")
+                    if (name.isBlank()) {
+                        "কোন নাম খুঁজবো সেটা বলো।"
+                    } else {
+                        val (synced, matches) = client.searchByName(name)
+                        if (matches.isNotEmpty()) {
+                            formatList(true, matches, "$name নামের WhatsApp contact", "")
+                        } else if (synced) {
+                            "$name নামে WhatsApp directory-তে contact পাওয়া যায়নি।"
+                        } else {
+                            "WhatsApp directory এখনো sync হয়নি, তাই $name খুঁজে বলতে পারছি না।"
+                        }
+                    }
+                }
+                "whatsapp_new_chat_list" -> {
+                    val (synced, matches) = client.newChatList()
+                    formatList(synced, matches, "WhatsApp new-chat list", "WhatsApp new-chat list")
+                }
+                "whatsapp_call_list" -> {
+                    val (synced, matches) = client.callList()
+                    formatList(synced, matches, "WhatsApp call list", "WhatsApp call list")
                 }
                 else -> "এই WhatsApp টুলটা আমি চিনি না।"
             }
