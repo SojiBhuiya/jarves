@@ -194,7 +194,11 @@ object WhatsAppCommandParser {
             return WhatsAppCommand.RecipientRejected
         }
         if (message.isBlank()) return null
-        if (recipient.isBlank() && phone == null && !mentions) return null
+        // Message-before-verb is an explicit send order even when the
+        // recipient is not known yet; MainActivity keeps the message pending
+        // and asks only for the name. Ordinary chat still returns above when
+        // WhatsApp is not connected.
+        if (recipient.isBlank() && phone == null && !mentions && !commandNounBeforeVerb) return null
         if (!mentions) {
             // Bare pattern must be an explicit order, not ordinary chat:
             // "তামিম ভাইরে মেসেজ করো। বলো …" / "রহিমকে বলো …" qualify;

@@ -77,30 +77,18 @@ jobs:
       - name: Run unit tests
         run: |
           set -o pipefail
-          set +e
           gradle --console=plain testDebugUnitTest 2>&1 | awk '
             { print }
             /^e: file:.*\/app\/src\// { print "::error::" substr($0, index($0,"/app/src/")+1) }
             / > .* FAILED$/ { print "::error::" $0 }
           '
-          GRADLE_STATUS=${PIPESTATUS[0]}
-          set -e
-          export GRADLE_STATUS
           python3 - <<'PYTEST'
-          import os
           from pathlib import Path
           from xml.etree import ElementTree
           suites = [ElementTree.parse(path).getroot() for path in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
           total, failed, errors, skipped = (sum(int(suite.get(field, "0")) for suite in suites)
               for field in ("tests", "failures", "errors", "skipped"))
-          for suite in suites:
-              for case in suite.iter("testcase"):
-                  for kind in ("failure", "error"):
-                      for problem in case.findall(kind):
-                          print(f"::error::{suite.get('name')} {case.get('name')}: {problem.get('message', '')}")
-                          if problem.text:
-                              print(problem.text)
-          assert int(os.environ["GRADLE_STATUS"]) == 0 and total > 0 and failed == errors == 0
+          assert total > 0 and failed == errors == 0
           print(f"::notice::JUnit: {total} tests, {failed} failures, {errors} errors, {skipped} skipped")
           PYTEST
 
