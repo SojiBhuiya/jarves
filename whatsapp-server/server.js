@@ -153,6 +153,66 @@ function loadContacts(session) {
   } catch (_) { /* first run: no directory yet */ }
 }
 
+// 0.0.137: chat list. He asked "মেসেজের লিস্টে সবার উপরে কার নাম আছে?" and
+// Maya claimed no tool. Chats (name + last-message time) are kept in
+// chats.json inside the auth dir, riding the same encrypted KV blob.
+function chatTimestamp(chat) {
+  const raw = chat && (chat.conversationTimestamp || chat.lastMessageRecvTimestamp ||
+    chat.timestamp || chat.lastMsgTimestamp);
+  const n = Number(raw && raw.low !== undefined ? raw.low : raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function rememberChat(session, chat) {
+  if (!chat || !chat.id || chat.id.endsWith('@broadcast')) return;
+  const ts = chatTimestamp(chat);
+  const existing = session.chats.get(chat.id);
+  const name = String(chat.name || (existing && existing.name) || '').trim();
+  const lastAt = Math.max(ts, existing ? existing.lastAt : 0);
+  if (existing && existing.name === name && existing.lastAt === lastAt) return;
+  session.chats.set(chat.id, { jid: chat.id, name, lastAt });
+  scheduleChatsSave(session);
+}
+
+function scheduleChatsSave(session) {
+  if (session.chatsSaveTimer) return;
+  session.chatsSaveTimer = setTimeout(() => {
+    session.chatsSaveTimer = null;
+    try {
+      fs.mkdirSync(session.dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(session.dir, 'chats.json'),
+        JSON.stringify([...session.chats.values()]),
+      );
+      saveAuth(session);
+    } catch (e) {
+      console.error('chats save failed:', e.message);
+    }
+  }, 3000);
+}
+
+function loadChats(session) {
+  try {
+    const raw = fs.readFileSync(path.join(session.dir, 'chats.json'), 'utf8');
+    for (const c of JSON.parse(raw)) {
+      if (c && c.jid) session.chats.set(c.jid, c);
+    }
+  } catch (_) { /* first run: no chat list yet */ }
+}
+
+/** Top chats in WhatsApp order (latest first), names resolved. */
+function sortedChats(session, limit = 20) {
+  return [...session.chats.values()]
+    .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))
+    .slice(0, limit)
+    .map((chat) => {
+      const contact = session.contacts.get(chat.jid);
+      const number = chat.jid.split('@')[0].split(':')[0];
+      const name = chat.name || (contact && contact.names && contact.names[0]) || number;
+      return { name, number, lastAt: chat.lastAt || 0 };
+    });
+}
+
 /** Matches a spoken name (plus app-supplied Bengali/English variants). */
 function matchContacts(contacts, queries) {
   const wanted = [...new Set((queries || []).map(normalizeName).filter(Boolean))];
@@ -198,6 +258,7 @@ async function startSocket(session) {
     const { useMultiFileAuthState, DisconnectReason, Browsers, fetchLatestWaWebVersion, fetchLatestBaileysVersion } = baileys;
     await loadAuth(session);
     loadContacts(session);
+    loadChats(session);
     const { state, saveCreds } = await useMultiFileAuthState(session.dir);
     // Pairing is rejected ("Couldn't link device") when the WA Web
     // version presented is stale. fetchLatestWaWebVersion tracks the
@@ -275,20 +336,32 @@ async function startSocket(session) {
     };
     sock.ev.on('messaging-history.set', ({ chats, contacts }) => {
       (contacts || []).forEach(learnContact);
-      (chats || []).forEach((chat) => rememberContact(session, chat.id, [chat.name]));
+      (chats || []).forEach((chat) => {
+        rememberContact(session, chat.id, [chat.name]);
+        rememberChat(session, chat);
+      });
       console.log('whatsapp directory size', session.contacts.size);
     });
     sock.ev.on('contacts.upsert', (contacts) => (contacts || []).forEach(learnContact));
     sock.ev.on('contacts.update', (contacts) => (contacts || []).forEach(learnContact));
-    sock.ev.on('chats.upsert', (chats) =>
-      (chats || []).forEach((chat) => rememberContact(session, chat.id, [chat.name])));
-    sock.ev.on('chats.update', (chats) =>
-      (chats || []).forEach((chat) => rememberContact(session, chat.id, [chat.name])));
+    sock.ev.on('chats.upsert', (chats) => (chats || []).forEach((chat) => {
+      rememberContact(session, chat.id, [chat.name]);
+      rememberChat(session, chat);
+    }));
+    sock.ev.on('chats.update', (chats) => (chats || []).forEach((chat) => {
+      rememberContact(session, chat.id, [chat.name]);
+      rememberChat(session, chat);
+    }));
     sock.ev.on('messages.upsert', ({ messages, type }) => {
       for (const msg of messages) {
         if (!msg.key.fromMe && msg.pushName) {
           rememberContact(session, msg.key.remoteJid, [msg.pushName]);
         }
+        rememberChat(session, {
+          id: msg.key.remoteJid,
+          name: msg.key.fromMe ? '' : (msg.pushName || ''),
+          conversationTimestamp: msg.messageTimestamp,
+        });
       }
       if (type !== 'notify') return;
       for (const msg of messages) {
@@ -328,6 +401,8 @@ function getSession(secret) {
       incoming: [],
       contacts: new Map(),
       contactsSaveTimer: null,
+      chats: new Map(),
+      chatsSaveTimer: null,
     });
   }
   return sessions.get(hash);
@@ -450,6 +525,24 @@ async function handle(req, res) {
         directory: session.contacts.size, matches,
       });
     }
+    if (url.pathname === '/chats' && req.method === 'GET') {
+      // 0.0.137: chat list in WhatsApp order. History sync is already on
+      // (syncFullHistory); if no chats have landed yet, say so honestly
+      // instead of inventing a list.
+      await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      if (session.connected && session.chats.size === 0) {
+        await new Promise((r) => setTimeout(r, 4000));
+      }
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected,
+        synced: session.chats.size > 0,
+        chats: sortedChats(session),
+      });
+    }
     if (url.pathname === '/send' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body.to || !body.text) return sendJson(res, 400, { ok: false, error: 'to and text needed' });
@@ -509,4 +602,4 @@ if (require.main === module) {
   }).listen(PORT, () => console.log('jarves-whatsapp listening on ' + PORT));
 }
 
-module.exports = { encryptBlob, decryptBlob, digitsOnly, extractText, normalizeName, matchContacts };
+module.exports = { encryptBlob, decryptBlob, digitsOnly, extractText, normalizeName, matchContacts, sortedChats, chatTimestamp };

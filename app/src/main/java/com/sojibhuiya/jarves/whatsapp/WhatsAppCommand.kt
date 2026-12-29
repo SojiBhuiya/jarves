@@ -13,6 +13,8 @@ package com.sojibhuiya.jarves.whatsapp
 sealed interface WhatsAppCommand {
     data class Send(val recipient: String, val message: String, val phone: String?) : WhatsAppCommand
     data object CheckIncoming : WhatsAppCommand
+    /** 0.0.137: "মেসেজের লিস্টে সবার উপরে কার নাম আছে?" */
+    data object ChatList : WhatsAppCommand
 }
 
 object WhatsAppCommandParser {
@@ -24,10 +26,27 @@ object WhatsAppCommandParser {
         return whatsAppWords.any { lower.contains(it) }
     }
 
-    fun parse(raw: String): WhatsAppCommand? {
+    /**
+     * [whatsappConnected] lets a bare recipient+message order route even
+     * without the word WhatsApp: 2026-12-29 he said "তামিম ভাইরে মেসেজ করো।
+     * বলো ভাত দেন না কেন এখনো?" and the model asked for the number, then
+     * claimed it cannot browse contacts/chats. When WhatsApp is connected
+     * that pattern is a WhatsApp send, handled in code.
+     */
+    fun parse(raw: String, whatsappConnected: Boolean = false): WhatsAppCommand? {
         val text = raw.trim()
-        if (!mentionsWhatsApp(text)) return null
         val lower = text.lowercase()
+        val mentions = mentionsWhatsApp(text)
+
+        // Chat list: "মেসেজের লিস্টে সবার উপরে কার নাম আছে?",
+        // "WhatsApp চ্যাট লিস্ট দেখাও" — deterministic, never a model refusal.
+        val chatListHints = listOf(
+            "মেসেজের লিস্ট", "মেসেজ লিস্ট", "চ্যাট লিস্ট", "চ্যাটের লিস্ট",
+            "সবার উপরে কার", "সবার ওপরে কার", "chat list", "message list"
+        )
+        if (chatListHints.any { lower.contains(it) }) return WhatsAppCommand.ChatList
+
+        if (!mentions && !whatsappConnected) return null
 
         // Incoming check: "WhatsApp এ কেউ মেসেজ দিছে?"
         val incomingHints = listOf(
@@ -35,8 +54,9 @@ object WhatsAppCommandParser {
             "keu message", "message dise", "message diyeche", "new message", "check"
         )
         val sendVerbs = listOf(
-            "বলতো", "বলো", "বল", "জানাও", "মেসেজ দাও", "মেসেজ পাঠাও", "পাঠাও",
-            "bolo", "bolto", "message dao", "message pathao", "pathao", "send"
+            "বলতো", "বলো", "বল", "জানাও", "মেসেজ দাও", "মেসেজ পাঠাও", "মেসেজ করো",
+            "মেসেজ করে", "পাঠাও",
+            "bolo", "bolto", "message dao", "message pathao", "message koro", "pathao", "send"
         )
         if (incomingHints.any { lower.contains(it) } && sendVerbs.none { lower.contains(it) }) {
             return WhatsAppCommand.CheckIncoming
@@ -48,7 +68,7 @@ object WhatsAppCommandParser {
 
         // Recipient: the words before "কে" ("তামিম ভাইকে"), wherever WhatsApp sits.
         // No \b: Java word boundaries are ASCII-only and Bengali কে+space has none.
-        val keMatch = Regex("""([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,2})কে(?=\s|$)""").find(text)
+        val keMatch = Regex("""([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,2})(?:কে|রে)(?=\s|।|\.|$)""").find(text)
             ?: Regex("""([\p{L}]+(?:\s+[\p{L}]+){0,2})\s+ke(?=\s|$)""", RegexOption.IGNORE_CASE).find(text)
         var recipient = keMatch?.groupValues?.get(1)?.trim().orEmpty()
         // Strip leading command words that are not part of the name.
@@ -80,6 +100,20 @@ object WhatsAppCommandParser {
 
         if (recipient.isBlank() && phone == null) return null
         if (message.isBlank()) return null
+        if (!mentions) {
+            // Bare pattern must be an explicit order, not ordinary chat:
+            // "তামিম ভাইরে মেসেজ করো। বলো …" / "রহিমকে বলো …" qualify;
+            // past-tense talk ("রহিমকে বললাম …") must not send anything.
+            val orderHints = listOf(
+                "মেসেজ করো", "মেসেজ দাও", "মেসেজ পাঠাও", "বলো", "বলতো", "জানাও",
+                "message koro", "message dao", "message pathao", "bolo", "bolto"
+            )
+            if (orderHints.none { lower.contains(it) }) return null
+            // "মেসেজ করো। বলো X" — message is X, not the "বলো X" tail the
+            // first-verb scan may have kept when মেসেজ করো matched first.
+            message = message.replace(Regex("""^[।.\s]*(বলো|বলতো|জানাও|bolo|bolto)\s+"""), "").trim()
+            if (message.isBlank()) return null
+        }
         return WhatsAppCommand.Send(recipient, message, phone)
     }
 

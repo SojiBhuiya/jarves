@@ -132,6 +132,17 @@ class WhatsAppClient(private val context: Context) {
         }.distinctBy { it.number }
     }
 
+    /** 0.0.137: chat list in WhatsApp order; empty + synced=false when
+     *  history sync has not delivered chats yet. */
+    suspend fun chatList(): Pair<Boolean, List<String>> {
+        val result = request("GET", "/chats", timeoutMs = 60_000)
+        val chats = result["chats"] as? List<*> ?: emptyList<Any>()
+        val names = chats.mapNotNull { item ->
+            (item as? Map<*, *>)?.get("name")?.toString()?.takeIf { it.isNotBlank() }
+        }
+        return (result["synced"] == true) to names
+    }
+
     suspend fun sendMessage(to: String, text: String) {
         request("POST", "/send", mapOf("to" to to, "text" to text))
     }
@@ -241,6 +252,17 @@ object WhatsAppToolRunner {
                                 ?: m["from"]?.toString().orEmpty())
                             "$who: ${m["text"]}"
                         }
+                    }
+                }
+                "whatsapp_chat_list" -> {
+                    val (synced, names) = client.chatList()
+                    when {
+                        names.isNotEmpty() ->
+                            "WhatsApp মেসেজের লিস্টে সবার উপরে ${names.first()}। " +
+                                "পরপর আছে: ${names.take(10).joinToString(", ")}।"
+                        synced -> "WhatsApp চ্যাট লিস্ট এখনো খালি দেখাচ্ছে।"
+                        else -> "WhatsApp-এর চ্যাট লিস্ট এখনো আমার কাছে sync হয়নি, " +
+                            "তাই উপরে কার নাম আছে বলতে পারছি না। একটু পরে আবার জিজ্ঞেস করো।"
                     }
                 }
                 else -> "এই WhatsApp টুলটা আমি চিনি না।"

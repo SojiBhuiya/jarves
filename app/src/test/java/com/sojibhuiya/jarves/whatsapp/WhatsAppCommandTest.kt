@@ -44,6 +44,39 @@ class WhatsAppCommandTest {
     }
 
     @Test
+    fun `bare recipient order without whatsapp word routes when connected`() {
+        // His exact 2026-12-29 13:46 sentence — no "WhatsApp" word in it.
+        val cmd = WhatsAppCommandParser.parse(
+            "তামিম ভাইরে মেসেজ করো। বলো ভাত দেন না কেন এখনো?",
+            whatsappConnected = true
+        )
+        assertTrue(cmd is WhatsAppCommand.Send)
+        cmd as WhatsAppCommand.Send
+        assertEquals("তামিম ভাই", cmd.recipient)
+        assertEquals("ভাত দেন না কেন এখনো?", cmd.message)
+        // Same words with WhatsApp not connected stay ordinary chat.
+        assertNull(WhatsAppCommandParser.parse("তামিম ভাইরে মেসেজ করো। বলো ভাত দেন না কেন এখনো?"))
+        // Past-tense talk must never send.
+        assertNull(
+            WhatsAppCommandParser.parse(
+                "রহিমকে বললাম আমি কাল আসবো", whatsappConnected = true
+            )
+        )
+    }
+
+    @Test
+    fun `chat list question routes deterministically`() {
+        assertEquals(
+            WhatsAppCommand.ChatList,
+            WhatsAppCommandParser.parse("মেসেজের লিস্টে সবার উপরে কার নাম আছে?")
+        )
+        assertEquals(
+            WhatsAppCommand.ChatList,
+            WhatsAppCommandParser.parse("WhatsApp চ্যাট লিস্ট দেখাও")
+        )
+    }
+
+    @Test
     fun `phone follow-up normalises local number`() {
         assertEquals("8801712345678", WhatsAppCommandParser.extractPhone("নম্বর 01712-345678"))
         assertNull(WhatsAppCommandParser.extractPhone("হ্যাঁ পাঠাও"))

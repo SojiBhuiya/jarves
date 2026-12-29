@@ -37,3 +37,20 @@ test('matchContacts finds Bengali and English variants', () => {
   );
   assert.deepStrictEqual(matchContacts(contacts, ['করিম']), []);
 });
+
+const { sortedChats } = require('./server');
+
+test('sortedChats returns latest first with resolved names', () => {
+  const session = {
+    contacts: new Map([
+      ['8801000000001@s.whatsapp.net', { names: ['Tamim'] }],
+    ]),
+    chats: new Map([
+      ['8801000000002@s.whatsapp.net', { jid: '8801000000002@s.whatsapp.net', name: 'Rahim', lastAt: 100 }],
+      ['8801000000001@s.whatsapp.net', { jid: '8801000000001@s.whatsapp.net', name: '', lastAt: 200 }],
+    ]),
+  };
+  const list = sortedChats(session);
+  assert.strictEqual(list[0].name, 'Tamim');
+  assert.strictEqual(list[1].name, 'Rahim');
+});

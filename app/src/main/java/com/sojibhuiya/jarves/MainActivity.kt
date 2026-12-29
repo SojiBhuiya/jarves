@@ -1097,9 +1097,12 @@ private fun AgiApp() {
                 return true
             }
         }
-        val command = parser.parse(raw) ?: return false
         val connected = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in connectedPluginIds
         val enabled = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in enabledPluginIds
+        // 0.0.137: bare "তামিম ভাইরে মেসেজ করো। বলো …" (no WhatsApp word)
+        // routes too when WhatsApp is connected+enabled.
+        val command = parser.parse(raw, whatsappConnected = connected && enabled)
+            ?: return false
         if (!connected || !enabled) {
             whatsAppReport("WhatsApp এখনো connect করা নেই। Settings → Plugins → WhatsApp → Connect করে আগে link করো, তারপর পাঠাতে পারবো।")
             return true
@@ -1109,6 +1112,13 @@ private fun AgiApp() {
                 whatsAppReport(
                     com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
                         context.applicationContext, "whatsapp_check_messages", null
+                    )
+                )
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.ChatList -> scope.launch {
+                whatsAppReport(
+                    com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                        context.applicationContext, "whatsapp_chat_list", null
                     )
                 )
             }
@@ -1201,8 +1211,14 @@ private fun AgiApp() {
 
         // 0.0.135: WhatsApp commands run in code. Chunks arrive incrementally,
         // so wait for the full sentence, suppress the model refusal turn.
-        if (!isAssistant && com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
-                .mentionsWhatsApp(userBuffer.toString() + text)
+        if (!isAssistant && run {
+                val spoken = userBuffer.toString() + text
+                val parser = com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
+                val waOn = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in connectedPluginIds &&
+                    com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in enabledPluginIds
+                parser.mentionsWhatsApp(spoken) ||
+                    parser.parse(spoken, whatsappConnected = waOn) != null
+            }
         ) {
             engine?.suppressCurrentModelTurn()
             userBuffer.append(text)

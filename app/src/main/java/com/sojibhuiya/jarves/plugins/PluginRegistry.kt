@@ -168,6 +168,10 @@ object PluginRegistry {
             PluginTool(
                 name = "whatsapp_check_messages",
                 descriptionBn = "WhatsApp-এ নতুন মেসেজ এসেছে কিনা দেখা"
+            ),
+            PluginTool(
+                name = "whatsapp_chat_list",
+                descriptionBn = "WhatsApp চ্যাট/মেসেজের লিস্টে সবার উপরে কার নাম আছে দেখা"
             )
         ),
         permissionsBn = listOf("মেসেজ পাঠানো (তুমি বললেই)", "ভয়েস নোট পাঠানো (তুমি বললেই)", "নতুন মেসেজ জানানো"),
