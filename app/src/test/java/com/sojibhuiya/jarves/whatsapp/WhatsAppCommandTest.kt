@@ -109,8 +109,91 @@ class WhatsAppCommandTest {
     }
 
     @Test
+    fun `whatsapp prefix and spaced bengali recipient are captured cleanly`() {
+        val command = WhatsAppCommandParser.parse(
+            "WhatsApp এ তামিম ভাইকে বলো হাই"
+        )
+        assertTrue(command is WhatsAppCommand.Send)
+        command as WhatsAppCommand.Send
+        assertEquals("তামিম ভাই", command.recipient)
+        assertEquals("হাই", command.message)
+    }
+
+    @Test
+    fun `spaced recipient particles keep the name intact`() {
+        val bengali = WhatsAppCommandParser.parse(
+            "WhatsApp এ তামিম ভাই ক ে বলো হাই"
+        )
+        assertTrue(bengali is WhatsAppCommand.Send)
+        bengali as WhatsAppCommand.Send
+        assertEquals("তামিম ভাই", bengali.recipient)
+        assertEquals("হাই", bengali.message)
+
+        val banglish = WhatsAppCommandParser.parse("whatsapp e Rahim k e bolo ami ashtesi")
+        assertTrue(banglish is WhatsAppCommand.Send)
+        banglish as WhatsAppCommand.Send
+        assertEquals("Rahim", banglish.recipient)
+        assertEquals("ami ashtesi", banglish.message)
+    }
+
+    @Test
+    fun `real message noun is not removed as command filler`() {
+        val command = WhatsAppCommandParser.parse(
+            "WhatsApp এ তামিম ভাইকে বলো একটা হাই মেসেজ"
+        )
+        assertTrue(command is WhatsAppCommand.Send)
+        command as WhatsAppCommand.Send
+        assertEquals("হাই মেসেজ", command.message)
+    }
+
+    @Test
     fun `phone follow-up normalises local number`() {
         assertEquals("8801712345678", WhatsAppCommandParser.extractPhone("নম্বর 01712-345678"))
         assertNull(WhatsAppCommandParser.extractPhone("হ্যাঁ পাঠাও"))
+    }
+
+    @Test
+    fun `dictation filler is not sent as message text`() {
+        val command = WhatsAppCommandParser.parse(
+            "সেখানে একটা হাই মেসেজ পাঠাও", whatsappConnected = true
+        )
+        assertTrue(command is WhatsAppCommand.Send)
+        command as WhatsAppCommand.Send
+        assertEquals("হাই", command.message)
+
+        val one = WhatsAppCommandParser.parse(
+            "একটা হাই মেসেজ পাঠাও", whatsappConnected = true
+        )
+        assertTrue(one is WhatsAppCommand.Send)
+        one as WhatsAppCommand.Send
+        assertEquals("হাই", one.message)
+    }
+
+    @Test
+    fun `maya can never be a recipient`() {
+        assertEquals(
+            WhatsAppCommand.RecipientRejected,
+            WhatsAppCommandParser.parse("Maya কে মেসেজ করো, বলো হাই", whatsappConnected = true)
+        )
+        assertEquals(
+            WhatsAppCommand.RecipientRejected,
+            WhatsAppCommandParser.parse("মায়া কে মেসেজ করো, বলো হাই", whatsappConnected = true)
+        )
+    }
+
+    @Test
+    fun `contact new chat and call list questions route`() {
+        assertEquals(
+            WhatsAppCommand.ContactList,
+            WhatsAppCommandParser.parse("WhatsApp contact list দেখাও")
+        )
+        assertEquals(
+            WhatsAppCommand.NewChatList,
+            WhatsAppCommandParser.parse("WhatsApp new chat list দেখাও")
+        )
+        assertEquals(
+            WhatsAppCommand.CallList,
+            WhatsAppCommandParser.parse("WhatsApp call list দেখাও")
+        )
     }
 }

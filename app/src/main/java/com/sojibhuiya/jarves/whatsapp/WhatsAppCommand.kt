@@ -11,12 +11,22 @@ package com.sojibhuiya.jarves.whatsapp
  * and an unknown name asks him once and saves it for next time.
  */
 sealed interface WhatsAppCommand {
-    data class Send(val recipient: String, val message: String, val phone: String?) : WhatsAppCommand
+    data class Send(
+        val recipient: String,
+        val message: String,
+        val phone: String?,
+        val voiceNote: Boolean = false
+    ) : WhatsAppCommand
     data object CheckIncoming : WhatsAppCommand
     /** 0.0.137: "মেসেজের লিস্টে সবার উপরে কার নাম আছে?" */
     data object ChatList : WhatsAppCommand
+    data object ContactList : WhatsAppCommand
+    data object NewChatList : WhatsAppCommand
+    data object CallList : WhatsAppCommand
     /** 0.0.139: plain "WhatsApp ওপেন করো তো" — just open his WhatsApp app. */
     data object OpenApp : WhatsAppCommand
+    /** Maya/মায়া is the assistant, never a WhatsApp recipient. */
+    data object RecipientRejected : WhatsAppCommand
 }
 
 object WhatsAppCommandParser {
@@ -40,6 +50,12 @@ object WhatsAppCommandParser {
         val lower = text.lowercase()
         val mentions = mentionsWhatsApp(text)
 
+        // Specific list types must be checked before the generic chat-list
+        // phrase: "new chat list" also contains "chat list".
+        val newChatListHints = listOf(
+            "new chat list", "new-chat list", "নতুন চ্যাটের লিস্ট", "নতুন চ্যাট লিস্ট"
+        )
+        if (newChatListHints.any { lower.contains(it) }) return WhatsAppCommand.NewChatList
         // Chat list: "মেসেজের লিস্টে সবার উপরে কার নাম আছে?",
         // "WhatsApp চ্যাট লিস্ট দেখাও" — deterministic, never a model refusal.
         val chatListHints = listOf(
@@ -47,14 +63,27 @@ object WhatsAppCommandParser {
             "সবার উপরে কার", "সবার ওপরে কার", "chat list", "message list"
         )
         if (chatListHints.any { lower.contains(it) }) return WhatsAppCommand.ChatList
+        val contactListHints = listOf(
+            "contact list", "contacts list", "কনট্যাক্ট লিস্ট", "কন্টাক্ট লিস্ট",
+            "contactের লিস্ট", "কনট্যাক্টের লিস্ট"
+        )
+        if (contactListHints.any { lower.contains(it) }) return WhatsAppCommand.ContactList
+        val callListHints = listOf("call list", "calls list", "কল লিস্ট", "কॉल লিস্ট")
+        if (callListHints.any { lower.contains(it) }) return WhatsAppCommand.CallList
 
         if (!mentions && !whatsappConnected) return null
 
         // 0.0.139: plain open — "WhatsApp ওপেন করো তো", "হোয়াটসঅ্যাপ খোলো".
         // No recipient, no message: just open the app, never ask who/what.
-        val openHints = listOf("ওপেন", "খোলো", "খুলো", "খুলে দাও", "open", "এ যাও", "তে যাও")
+        val openHints = listOf(
+            "ওপেন", "ওপিন", "খোলো", "খুলো", "খুলুন", "খোলা", "খুলে দাও",
+            "open", "opin", "opon", "kholo", "khulo", "khulen", "khulun",
+            "chalu", "shuru", "চালু", "শুরু", "start", "launch", "এ যাও", "তে যাও"
+        )
         val sendHintsEarly = listOf("পাঠাও", "মেসেজ করো", "মেসেজ দাও", "বলো", "বলতো", "জানাও", "pathao", "send")
-        if (mentions && openHints.any { lower.contains(it) } &&
+        val pluginSwitch = listOf("plugin", "plugins", "প্লাগইন", "প্লাগিন", "skill", "skills", "স্কিল")
+            .any { lower.contains(it) }
+        if (mentions && !pluginSwitch && openHints.any { lower.contains(it) } &&
             sendHintsEarly.none { lower.contains(it) }
         ) return WhatsAppCommand.OpenApp
 
@@ -78,8 +107,8 @@ object WhatsAppCommandParser {
 
         // Recipient: the words before "কে" ("তামিম ভাইকে"), wherever WhatsApp sits.
         // No \b: Java word boundaries are ASCII-only and Bengali কে+space has none.
-        val keMatch = Regex("""([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,2})(?:কে|রে)(?=\s|।|\.|$)""").find(text)
-            ?: Regex("""([\p{L}]+(?:\s+[\p{L}]+){0,2})\s+ke(?=\s|$)""", RegexOption.IGNORE_CASE).find(text)
+        val keMatch = Regex("""([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,2})\s*(?:ক\s*ে|র\s*ে)(?=\s|।|\.|$)""").find(text)
+            ?: Regex("""([\p{L}]+(?:\s+[\p{L}]+){0,2})\s+k\s*e(?=\s|$)""", RegexOption.IGNORE_CASE).find(text)
         var recipient = keMatch?.groupValues?.get(1)?.trim().orEmpty()
         // Strip leading command words that are not part of the name.
         recipient = recipient
@@ -113,11 +142,13 @@ object WhatsAppCommandParser {
         // The word(s) right before "মেসেজ পাঠাও/দাও" are the message;
         // recipient stays blank so Maya asks only for the name, keeping
         // the message pending instead of resetting both.
+        var commandNounBeforeVerb = false
         if (message.isBlank() || recipient.isBlank() || message.contains("পাঠাও")) {
             val beforeVerb = Regex(
                 """([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,3})\s+(?:মেসেজ\s+)?(?:পাঠাও|পাঠিয়ে দাও|pathao)"""
             ).find(text)
             if (beforeVerb != null) {
+                commandNounBeforeVerb = true
                 var candidate = beforeVerb.groupValues[1].trim()
                 candidate = candidate
                     .replace(Regex("""^(.*?)(ওই নামে|ওই নামটা|এই নামে|নামে)\s+(তুমি\s+)?"""), "")
@@ -153,8 +184,21 @@ object WhatsAppCommandParser {
                 beforeWa.split(Regex("""\s+""")).none { it in notName }
             ) recipient = beforeWa
         }
+        // A message after a send verb may legitimately end in মেসেজ/বার্তা.
+        // In message-before-verb form, that final noun is command filler.
+        message = WhatsAppMessageText.cleanDictated(
+            message,
+            stripCommandNoun = commandNounBeforeVerb
+        )
+        if (WhatsAppMessageText.isAssistantRecipient(recipient)) {
+            return WhatsAppCommand.RecipientRejected
+        }
         if (message.isBlank()) return null
-        if (recipient.isBlank() && phone == null && !mentions) return null
+        // Message-before-verb is an explicit send order even when the
+        // recipient is not known yet; MainActivity keeps the message pending
+        // and asks only for the name. Ordinary chat still returns above when
+        // WhatsApp is not connected.
+        if (recipient.isBlank() && phone == null && !mentions && !commandNounBeforeVerb) return null
         if (!mentions) {
             // Bare pattern must be an explicit order, not ordinary chat:
             // "তামিম ভাইরে মেসেজ করো। বলো …" / "রহিমকে বলো …" qualify;
@@ -169,7 +213,10 @@ object WhatsAppCommandParser {
             message = message.replace(Regex("""^[।.\s]*(বলো|বলতো|জানাও|bolo|bolto)\s+"""), "").trim()
             if (message.isBlank()) return null
         }
-        return WhatsAppCommand.Send(recipient, message, phone)
+        val voiceNote = listOf(
+            "voice note", "voice message", "audio note", "ভয়েস নোট", "ভয়েস মেসেজ", "অডিও নোট"
+        ).any { lower.contains(it) }
+        return WhatsAppCommand.Send(recipient, message, phone, voiceNote)
     }
 
     /** Digits of a phone number from a follow-up utterance, or null. */

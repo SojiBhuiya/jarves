@@ -172,9 +172,29 @@ object PluginRegistry {
             PluginTool(
                 name = "whatsapp_chat_list",
                 descriptionBn = "WhatsApp চ্যাট/মেসেজের লিস্টে সবার উপরে কার নাম আছে দেখা"
+            ),
+            PluginTool(
+                name = "whatsapp_contact_list",
+                descriptionBn = "Linked WhatsApp contact list দেখা — শুধু server-এ থাকা নাম/নম্বর"
+            ),
+            PluginTool(
+                name = "whatsapp_search_contacts",
+                descriptionBn = "WhatsApp contact directory-তে নাম খুঁজে দেখা; parameters = name",
+                parameters = listOf("name")
+            ),
+            PluginTool(
+                name = "whatsapp_new_chat_list",
+                descriptionBn = "WhatsApp new-chat candidates list দেখা — শুধু linked directory থেকে"
+            ),
+            PluginTool(
+                name = "whatsapp_call_list",
+                descriptionBn = "WhatsApp call metadata list দেখা — শুধু Baileys call events থেকে"
             )
         ),
-        permissionsBn = listOf("মেসেজ পাঠানো (তুমি বললেই)", "ভয়েস নোট পাঠানো (তুমি বললেই)", "নতুন মেসেজ জানানো"),
+        permissionsBn = listOf(
+            "মেসেজ পাঠানো (তুমি বললেই)", "ভয়েস নোট পাঠানো (তুমি বললেই)", "নতুন মেসেজ জানানো",
+            "contact/chat/new-chat/call lists দেখা"
+        ),
         secretsNeededBn = listOf("Pairing code (WhatsApp Linked Devices-এ বসাতে হবে)", "Cartesia key (শুধু ভয়েস নোটের জন্য, API Keys-এ)"),
         status = PluginStatus.NOT_CONNECTED,
         statusReasonBn = "এখনো সংযুক্ত নয় — Connect চেপে pairing code WhatsApp-এ বসালে তবেই কাজ করবে।"

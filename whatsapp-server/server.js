@@ -200,6 +200,74 @@ function loadChats(session) {
   } catch (_) { /* first run: no chat list yet */ }
 }
 
+// Call metadata is kept separately from message content. It is only populated by
+// Baileys call events; an empty/unsynced response is never presented as a real list.
+function loadCalls(session) {
+  try {
+    const raw = fs.readFileSync(path.join(session.dir, 'calls.json'), 'utf8');
+    const calls = JSON.parse(raw);
+    if (Array.isArray(calls)) session.calls.push(...calls);
+  } catch (_) { /* first run: no call list yet */ }
+}
+
+function scheduleCallsSave(session) {
+  if (session.callsSaveTimer) return;
+  session.callsSaveTimer = setTimeout(() => {
+    session.callsSaveTimer = null;
+    try {
+      fs.mkdirSync(session.dir, { recursive: true });
+      fs.writeFileSync(path.join(session.dir, 'calls.json'), JSON.stringify(session.calls));
+      saveAuth(session);
+    } catch (e) {
+      console.error('calls save failed:', e.message);
+    }
+  }, 3000);
+}
+
+function rememberCalls(session, calls) {
+  if (!Array.isArray(session.calls)) session.calls = [];
+  const list = Array.isArray(calls) ? calls : (calls ? [calls] : []);
+  let changed = false;
+  for (const call of list) {
+    if (!call || typeof call !== 'object') continue;
+    const entry = {
+      callId: String(call.callId || call.id || ''),
+      from: String(call.from || call.peerJid || call.remoteJid || ''),
+      to: String(call.to || call.toJid || ''),
+      at: String(call.at || call.timestamp || ''),
+      status: String(call.status || ''),
+      name: String(call.name || call.pushName || call.contactName || ''),
+      number: digitsOnly(call.number || call.from || call.peerJid || call.remoteJid || ''),
+    };
+    const key = entry.callId || `${entry.from}|${entry.to}|${entry.at}`;
+    if (!key || session.calls.some((old) =>
+      (old.callId && old.callId === entry.callId) ||
+      (`${old.from}|${old.to}|${old.at}` === key))) continue;
+    session.calls.push(entry);
+    changed = true;
+  }
+  if (session.calls.length > 100) session.calls.splice(0, session.calls.length - 100);
+  if (changed) scheduleCallsSave(session);
+}
+
+/** Contact directory in a stable, displayable order. */
+function sortedContacts(session, limit = 100) {
+  return [...session.contacts.values()]
+    .map((contact) => ({
+      jid: contact.jid,
+      number: contact.number,
+      name: (contact.names || []).find((name) => String(name || '').trim()) || contact.number,
+      names: contact.names || [],
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
+/** Contacts which do not yet have a persisted chat are new-chat candidates. */
+function newChatContacts(session, limit = 50) {
+  return sortedContacts(session, 1000).filter((contact) => !session.chats.has(contact.jid)).slice(0, limit);
+}
+
 /** Top chats in WhatsApp order (latest first), names resolved. */
 function sortedChats(session, limit = 20) {
   return [...session.chats.values()]
@@ -259,6 +327,7 @@ async function startSocket(session) {
     await loadAuth(session);
     loadContacts(session);
     loadChats(session);
+    loadCalls(session);
     const { state, saveCreds } = await useMultiFileAuthState(session.dir);
     // Pairing is rejected ("Couldn't link device") when the WA Web
     // version presented is stale. fetchLatestWaWebVersion tracks the
@@ -344,6 +413,10 @@ async function startSocket(session) {
     });
     sock.ev.on('contacts.upsert', (contacts) => (contacts || []).forEach(learnContact));
     sock.ev.on('contacts.update', (contacts) => (contacts || []).forEach(learnContact));
+    // Baileys versions expose call events under one of these names. Both are
+    // metadata-only; no call recording or message content is stored.
+    sock.ev.on('call', (calls) => rememberCalls(session, calls));
+    sock.ev.on('calls.upsert', (calls) => rememberCalls(session, calls));
     sock.ev.on('chats.upsert', (chats) => (chats || []).forEach((chat) => {
       rememberContact(session, chat.id, [chat.name]);
       rememberChat(session, chat);
@@ -403,6 +476,8 @@ function getSession(secret) {
       contactsSaveTimer: null,
       chats: new Map(),
       chatsSaveTimer: null,
+      calls: [],
+      callsSaveTimer: null,
     });
   }
   return sessions.get(hash);
@@ -543,6 +618,60 @@ async function handle(req, res) {
         chats: sortedChats(session),
       });
     }
+    if (url.pathname === '/contacts' && req.method === 'GET') {
+      await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected,
+        synced: session.contacts.size > 0,
+        contacts: sortedContacts(session),
+      });
+    }
+    if (url.pathname === '/search' && req.method === 'POST') {
+      // WhatsApp's searchable directory, queried by the same strong-name
+      // matcher as /lookup. No result is invented when history is unsynced.
+      const body = await readBody(req);
+      const queries = [body.name, ...(Array.isArray(body.variants) ? body.variants : [])]
+        .filter((v) => typeof v === 'string' && v.trim());
+      if (!queries.length) return sendJson(res, 400, { ok: false, error: 'name needed' });
+      await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected,
+        synced: session.contacts.size > 0,
+        matches: matchContacts([...session.contacts.values()], queries),
+      });
+    }
+    if (url.pathname === '/new-chat' && req.method === 'GET') {
+      await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected,
+        synced: session.contacts.size > 0 || session.chats.size > 0,
+        chats: newChatContacts(session),
+      });
+    }
+    if (url.pathname === '/calls' && req.method === 'GET') {
+      await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected,
+        synced: session.calls.length > 0,
+        calls: session.calls,
+      });
+    }
     if (url.pathname === '/send' && req.method === 'POST') {
       const body = await readBody(req);
       if (!body.to || !body.text) return sendJson(res, 400, { ok: false, error: 'to and text needed' });
@@ -602,4 +731,7 @@ if (require.main === module) {
   }).listen(PORT, () => console.log('jarves-whatsapp listening on ' + PORT));
 }
 
-module.exports = { encryptBlob, decryptBlob, digitsOnly, extractText, normalizeName, matchContacts, sortedChats, chatTimestamp };
+module.exports = {
+  encryptBlob, decryptBlob, digitsOnly, extractText, normalizeName, matchContacts,
+  sortedChats, sortedContacts, newChatContacts, chatTimestamp, rememberCalls,
+};

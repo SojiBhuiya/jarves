@@ -54,4 +54,29 @@ class WhatsAppContactsTest {
         assertEquals("8801712345678", WhatsAppNameMatching.normalizePhone("+880 1712 345678"))
         assertEquals(null, WhatsAppNameMatching.normalizePhone("12345"))
     }
+
+    @Test
+    fun `strong tokens include personal note but exclude command words`() {
+        val matches = listOf(
+            WhatsAppContactMatch("Personal Note", "8801000000001"),
+            WhatsAppContactMatch("Tamim", "8801000000002")
+        )
+        assertEquals(
+            listOf(matches[0]),
+            WhatsAppNameMatching.filterStrongMatches(matches, "পার্সোনাল নোট")
+        )
+        assertTrue(WhatsAppNameMatching.hasStrongMatch("Tamim Hasan", listOf("তামিম ভাই")))
+    }
+
+    @Test
+    fun `candidate selection requires an explicit numbered choice`() {
+        val candidates = listOf(
+            WhatsAppContactMatch("Tamim One", "8801000000001"),
+            WhatsAppContactMatch("Tamim Two", "8801000000002")
+        )
+        assertEquals(null, WhatsAppNameMatching.explicitCandidateChoice("Tamim Two", candidates))
+        assertEquals(null, WhatsAppNameMatching.explicitCandidateChoice("tamim", candidates))
+        assertEquals(candidates[1], WhatsAppNameMatching.explicitCandidateChoice("২", candidates))
+        assertEquals(candidates[0], WhatsAppNameMatching.explicitCandidateChoice("1.", candidates))
+    }
 }

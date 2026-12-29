@@ -31,9 +31,32 @@ class UpdateCommandTest {
 
     @Test fun noorCommands() {
         assertTrue(UpdateCommand.isNoorUpdateCommand("command", "update করো"))
+        assertTrue(UpdateCommand.isNoorUpdateCommand("command", "version check"))
         assertTrue(UpdateCommand.isNoorUpdateCommand(null, "UPDATE_JARVES"))
         assertTrue(UpdateCommand.isNoorUpdateCommand("message", "UPDATE_JARVES now"))
         assertFalse(UpdateCommand.isNoorUpdateCommand("message", "update করো"))
         assertFalse(UpdateCommand.isNoorUpdateCommand("command", "volume বাড়াও"))
+    }
+
+    @Test fun checkAndInstallAreDifferentVoiceCommands() {
+        assertTrue(UpdateCommand.isUpdateCheckCommand("update আসছে কিনা দেখো"))
+        assertTrue(UpdateCommand.isUpdateCheckCommand("আপডেট আছে কিনা দেখো"))
+        assertTrue(UpdateCommand.isUpdateInstallCommand("update দাও"))
+        assertTrue(UpdateCommand.isUpdateInstallCommand("আপডেট দাও"))
+        assertTrue(UpdateCommand.isUpdateInstallCommand("update করো"))
+        assertFalse(UpdateCommand.isUpdateInstallCommand("update আসছে কিনা দেখো"))
+        assertFalse(UpdateCommand.isUpdateCommand("update"))
+        assertFalse(UpdateCommand.isUpdateCommand("update আ"))
+    }
+
+    @Test fun versionCheckIsNotAnInstall() {
+        assertTrue(UpdateCommand.isVersionCommand("version check"))
+        assertTrue(UpdateCommand.isVersionCommand("আমার version কত"))
+        assertFalse(UpdateCommand.isUpdateCommand("version check"))
+    }
+
+    @Test fun unrelatedNewsDoesNotBecomeAnUpdateOrder() {
+        assertFalse(UpdateCommand.isUpdateCommand("আজকের খবর update দাও"))
+        assertFalse(UpdateCommand.isUpdateCommand("আজকের খবর update আসছে"))
     }
 }

@@ -73,6 +73,35 @@ object WhatsAppNameMatching {
         return out.toList()
     }
 
+    private val weakTokens = setOf(
+        "নাম", "নম্বর", "নাম্বার", "message", "messages", "msg", "whatsapp", "হোয়াটসঅ্যাপ",
+        "the", "to", "ke", "কে", "রে"
+    )
+
+    /** Strong name tokens exclude command words and honorifics. */
+    fun strongTokens(name: String): Set<String> = normalize(name)
+        .split(" ")
+        .filter { it.isNotBlank() && it !in weakTokens && it.length > 1 }
+        .toSet()
+
+    /** True only when a real name token matches, not an arbitrary substring. */
+    fun hasStrongMatch(contactName: String, queries: List<String>): Boolean {
+        val contactTokens = strongTokens(contactName)
+        if (contactTokens.isEmpty()) return false
+        return queries.any { query ->
+            val queryTokens = variants(query).flatMap { strongTokens(it) }.toSet()
+            queryTokens.isNotEmpty() && queryTokens.any { it in contactTokens }
+        }
+    }
+
+    /** Narrow a candidate list by strong tokens without ever choosing for the user. */
+    fun filterStrongMatches(
+        matches: List<WhatsAppContactMatch>,
+        recipient: String
+    ): List<WhatsAppContactMatch> {
+        return matches.filter { hasStrongMatch(it.name, listOf(recipient)) }
+    }
+
     /** 3 exact, 2 whole-word, 1 substring, 0 no match. */
     fun matchScore(contactName: String, queries: List<String>): Int {
         val norm = normalize(contactName)
@@ -91,6 +120,21 @@ object WhatsAppNameMatching {
         return best
     }
 
+    /** Only an explicit numbered choice is accepted while candidates are pending. */
+    fun explicitCandidateChoice(
+        raw: String,
+        candidates: List<WhatsAppContactMatch>
+    ): WhatsAppContactMatch? {
+        val text = raw.trim()
+        val ascii = Regex("""^([1-9])(?:\s*(?:নম্বর|number))?[.)]?$""", RegexOption.IGNORE_CASE)
+        val bengali = Regex("""^([১-৯])(?:\s*(?:নম্বর|number))?[.)]?$""", RegexOption.IGNORE_CASE)
+        val index = ascii.matchEntire(text)?.groupValues?.get(1)?.toIntOrNull()?.minus(1)
+            ?: bengali.matchEntire(text)?.groupValues?.get(1)?.let { digit ->
+                "১২৩৪৫৬৭৮৯".indexOf(digit.first()).takeIf { it >= 0 }?.plus(1)
+            }?.minus(1)
+        return index?.let { candidates.getOrNull(it) }
+    }
+
     fun normalizePhone(raw: String): String? {
         val digits = raw.filter { it.isDigit() }
         val normalized = when {
@@ -102,7 +146,11 @@ object WhatsAppNameMatching {
     }
 }
 
-data class WhatsAppContactMatch(val name: String, val number: String)
+data class WhatsAppContactMatch(
+    val name: String,
+    val number: String,
+    val source: String = "phone"
+)
 
 object WhatsAppPhoneContacts {
 
@@ -146,9 +194,10 @@ object WhatsAppPhoneContacts {
                 }
             }
         }
-        return scored.sortedByDescending { it.first }
-            .map { it.second }
+        return scored.filter { WhatsAppNameMatching.hasStrongMatch(it.second.name, queries) }
+            .sortedByDescending { it.first }
+            .map { it.second.copy(source = "phone") }
             .distinctBy { it.number }
-            .take(5)
+            .take(10)
     }
 }
