@@ -178,13 +178,28 @@ object VoiceCommandParser {
             if (index < 0) return false
             val beforeOk = index == 0 || text[index - 1].isWhitespace()
             val end = index + normalizedPhrase.length
-            val afterOk = end == text.length || text[end].isWhitespace()
+            val afterOk = end == text.length || text[end].isWhitespace() ||
+                hasAttachedParticleAfter(text, end)
             if (beforeOk && afterOk) return true
             from = index + 1
         }
     }
 
     private fun containsEnglishWord(text: String, word: String): Boolean = hasPhrase(text, word)
+
+    /**
+     * Bengali and Banglish particles are often spoken/written directly after
+     * the subject (সেটিংসকে, WhatsAppকে, settingske). They are boundaries for
+     * a phrase, but only when the complete particle ends at a word boundary.
+     */
+    private fun hasAttachedParticleAfter(text: String, end: Int): Boolean {
+        val particles = listOf("কে", "রে", "এর", "এ", "তে", "ke", "re", "er")
+        return particles.any { particle ->
+            text.startsWith(particle, end, ignoreCase = true) &&
+                (end + particle.length == text.length ||
+                    text[end + particle.length].isWhitespace())
+        }
+    }
 
     private fun stripDecorations(raw: String, assistantName: String): String {
         var text = raw
@@ -216,7 +231,10 @@ object VoiceCommandParser {
 
     private fun isNegated(text: String): Boolean =
         Regex("""\b(not|dont|do not|don t)\b""").containsMatchIn(text) ||
-            text.endsWith(" না") || text.contains(" করো না") || text.contains(" খোলো না")
+            text == "na" || text.endsWith(" না") || text.endsWith(" na") ||
+            text.contains(" করো না") || text.contains(" খোলো না") ||
+            text.contains(" koro na") || text.contains(" kholo na") ||
+            text.contains(" bandho koro na")
 
     private fun normalize(raw: String): String = raw
         .lowercase()

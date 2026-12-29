@@ -180,7 +180,10 @@ object WhatsAppCommandParser {
                 beforeWa.split(Regex("""\s+""")).none { it in notName }
             ) recipient = beforeWa
         }
-        message = WhatsAppMessageText.cleanDictated(message)
+        // The message may legitimately end in the word মেসেজ/বার্তা. The
+        // before-verb extraction above already removes a command noun, so do
+        // not apply that heuristic a second time to the dictated content.
+        message = WhatsAppMessageText.cleanDictated(message, stripCommandNoun = false)
         if (WhatsAppMessageText.isAssistantRecipient(recipient)) {
             return WhatsAppCommand.RecipientRejected
         }

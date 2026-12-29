@@ -194,7 +194,7 @@ object WhatsAppPhoneContacts {
                 }
             }
         }
-        return scored.filter { hasStrongMatch(it.second.name, queries) }
+        return scored.filter { WhatsAppNameMatching.hasStrongMatch(it.second.name, queries) }
             .sortedByDescending { it.first }
             .map { it.second.copy(source = "phone") }
             .distinctBy { it.number }

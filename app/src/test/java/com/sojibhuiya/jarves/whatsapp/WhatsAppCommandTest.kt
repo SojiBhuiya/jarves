@@ -109,6 +109,27 @@ class WhatsAppCommandTest {
     }
 
     @Test
+    fun `whatsapp prefix and spaced bengali recipient are captured cleanly`() {
+        val command = WhatsAppCommandParser.parse(
+            "WhatsApp এ তামিম ভাইকে বলো হাই"
+        )
+        assertTrue(command is WhatsAppCommand.Send)
+        command as WhatsAppCommand.Send
+        assertEquals("তামিম ভাই", command.recipient)
+        assertEquals("হাই", command.message)
+    }
+
+    @Test
+    fun `real message noun is not removed as command filler`() {
+        val command = WhatsAppCommandParser.parse(
+            "WhatsApp এ তামিম ভাইকে বলো একটা হাই মেসেজ"
+        )
+        assertTrue(command is WhatsAppCommand.Send)
+        command as WhatsAppCommand.Send
+        assertEquals("হাই মেসেজ", command.message)
+    }
+
+    @Test
     fun `phone follow-up normalises local number`() {
         assertEquals("8801712345678", WhatsAppCommandParser.extractPhone("নম্বর 01712-345678"))
         assertNull(WhatsAppCommandParser.extractPhone("হ্যাঁ পাঠাও"))

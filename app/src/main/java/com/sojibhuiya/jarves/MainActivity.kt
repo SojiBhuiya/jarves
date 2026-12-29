@@ -1157,6 +1157,17 @@ private fun AgiApp() {
             )
         }
         if (command.voiceNote) {
+            val appIntent = com.sojibhuiya.jarves.whatsapp.WhatsAppAppIntent
+            if (!appIntent.isAccessibilityEnabled(context)) {
+                pendingWhatsAppSend = command
+                whatsAppReport(
+                    "একবার শুধু এইটা চালু করতে হবে, তাহলে আমিই WhatsApp খুলে send চাপতে পারবো। " +
+                        "যে screen খুললাম সেখানে Jarves-এ চাপ দিয়ে Use Jarves / Allow চালু করো, " +
+                        "তারপর ফিরে এসে আবার বলো।"
+                )
+                runCatching { context.startActivity(appIntent.accessibilitySettingsIntent()) }
+                return
+            }
             // Voice notes retain the existing Cartesia + linked-device transport;
             // the transcript is composed exactly like a written message.
             scope.launch {
@@ -1358,7 +1369,18 @@ private fun AgiApp() {
      */
     fun handleWhatsAppCommand(raw: String): Boolean {
         val parser = com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
-        val pending = pendingWhatsAppSend
+        // Plain open wins even over a pending send. Clear all recipient/message/
+        // accessibility state before the normal OpenApp branch opens WhatsApp.
+        val plainOpen = parser.parse(raw, whatsappConnected = true)
+        val pending = if (plainOpen is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.OpenApp) {
+            pendingWhatsAppSend = null
+            pendingWhatsAppCandidates = emptyList()
+            whatsAppRetryAfterContactsPermission = null
+            com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.disarm()
+            null
+        } else {
+            pendingWhatsAppSend
+        }
         if (pending != null) {
             // He picked one of several same-name contacts.
             val candidates = pendingWhatsAppCandidates
@@ -2521,6 +2543,9 @@ private fun AgiApp() {
         // Typed app commands use the same actions as spoken commands and are not saved as
         // ordinary model turns. All other text continues through the existing chat pipeline.
         if (handleAppCommand(text)) return
+        // WhatsApp commands are independent of an open chat. In particular, do not
+        // drop a typed send/list/open command just because no conversation is active.
+        if (activeConversationId == null && handleWhatsAppCommand(text)) return
         val conversationId = activeConversationId ?: return
         scope.launch {
             conversationRepository.appendMessage(conversationId, text, fromUser = true)

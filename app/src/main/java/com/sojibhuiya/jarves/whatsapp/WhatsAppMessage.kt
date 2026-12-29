@@ -21,7 +21,7 @@ object WhatsAppMessageText {
      * Remove only command/dictation filler. The dictated words themselves are retained,
      * including punctuation and Bengali/English mixed text.
      */
-    fun cleanDictated(raw: String): String {
+    fun cleanDictated(raw: String, stripCommandNoun: Boolean = true): String {
         var text = raw.trim()
         var removedFiller = false
         val filler = listOf(
@@ -39,7 +39,7 @@ object WhatsAppMessageText {
         }
         // In "একটা হাই মেসেজ" / "সেখানে একটা হাই মেসেজ", মেসেজ is the
         // command noun, not part of the dictated greeting.
-        if (removedFiller) {
+        if (removedFiller && stripCommandNoun) {
             text = text.replace(Regex("""\s+(?:মেসেজ|বার্তা)$"""), "").trim()
         }
         return text.trim()
@@ -55,7 +55,9 @@ object WhatsAppMessageText {
         assistantName: String = "Maya",
         senderName: String = "সজীব"
     ): String {
-        val message = cleanDictated(raw)
+        // A composed message is user content, not a command. Keep a real word
+        // ending in মেসেজ/বার্তা; only the command parser may strip a command noun.
+        val message = cleanDictated(raw, stripCommandNoun = false)
         if (message.isBlank()) return ""
         val assistant = when (assistantName.trim().lowercase()) {
             "", "maya", "মায়া", "মায়া", "মাইয়া" -> "মায়া"

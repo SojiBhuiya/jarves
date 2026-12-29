@@ -90,6 +90,28 @@ class VoiceCommandTest {
     }
 
     @Test
+    fun `attached bengali and banglish particles are accepted`() {
+        assertEquals(
+            VoiceCommand.OpenDestination(VoiceDestination.SETTINGS),
+            VoiceCommandParser.parse("সেটিংসকে খোলো")
+        )
+        assertEquals(
+            VoiceCommand.OpenDestination(VoiceDestination.SETTINGS),
+            VoiceCommandParser.parse("settingske kholo")
+        )
+        assertEquals(
+            VoiceCommand.SetPluginEnabled("whatsapp", false),
+            VoiceCommandParser.parse("WhatsAppকে plugin বন্ধ করো")
+        )
+    }
+
+    @Test
+    fun `banglish negation does not trigger an action`() {
+        assertNull(VoiceCommandParser.parse("settings kholo na"))
+        assertNull(VoiceCommandParser.parse("plugin bandho koro na"))
+    }
+
+    @Test
     fun `ordinary conversation is left alone`() {
         assertNull(VoiceCommandParser.parse("আজকে ভাত কয়টায় দিবে?"))
         assertNull(VoiceCommandParser.parse("WhatsApp টা ভালো অ্যাপ"))
