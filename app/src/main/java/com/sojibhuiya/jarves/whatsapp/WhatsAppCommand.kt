@@ -125,7 +125,7 @@ object WhatsAppCommandParser {
                     .replace(Regex("""^(তুমি|তুই)\s+"""), "")
                     .trim()
                 // Drop leftover command words, keep the dictated greeting/text.
-                val drop = setOf("মেসেজ", "নাম", "নাম্বারটা", "নম্বরটা", "আছে", "ওই", "এই", "তুমি")
+                val drop = setOf("মেসেজ", "নাম", "নাম্বারটা", "নম্বরটা", "আছে", "ওই", "এই", "তুমি", "এ", "তে")
                 if (recipient.isNotBlank()) {
                     candidate = candidate
                         .replace(recipient + "কে", "").replace(recipient + "রে", "")
