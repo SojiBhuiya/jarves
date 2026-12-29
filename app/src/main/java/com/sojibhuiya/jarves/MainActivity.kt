@@ -1733,16 +1733,18 @@ private fun AgiApp() {
         val updateIntent = if (!isAssistant) {
             UpdateCommand.updateIntent(userBuffer.toString() + text)
         } else null
-        if (!isAssistant && (updateIntent == UpdateCommand.UpdateIntent.CHECK ||
-                updateIntent == UpdateCommand.UpdateIntent.INSTALL)
-        ) {
+        if (!isAssistant && updateIntent != null) {
+            val intent = updateIntent
             userBuffer.append(text)
             scope.launch {
                 flushTranscript(fromUser = true)
-                val result = if (updateIntent == UpdateCommand.UpdateIntent.CHECK) {
-                    runUpdateCheck()
-                } else {
-                    runSelfUpdate()
+                val result = when (intent) {
+                    UpdateCommand.UpdateIntent.CHECK -> runUpdateCheck()
+                    UpdateCommand.UpdateIntent.INSTALL -> runSelfUpdate()
+                    UpdateCommand.UpdateIntent.VERSION -> {
+                        val current = appReader.installedVersion()
+                        "এখনকার version: ${current.name} (versionCode ${current.code})।"
+                    }
                 }
                 status = result
                 val conversationId = activeConversationId

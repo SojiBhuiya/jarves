@@ -168,10 +168,6 @@ object VoiceCommandParser {
     private fun hasPhrase(text: String, phrase: String): Boolean {
         val normalizedPhrase = normalize(phrase)
         if (normalizedPhrase.isBlank()) return false
-        if (normalizedPhrase.all { it.code < 128 }) {
-            return Regex("""(?:^|\s)${Regex.escape(normalizedPhrase)}(?:\s|$)""")
-                .containsMatchIn(text)
-        }
         var from = 0
         while (true) {
             val index = text.indexOf(normalizedPhrase, from)

@@ -50,6 +50,12 @@ object WhatsAppCommandParser {
         val lower = text.lowercase()
         val mentions = mentionsWhatsApp(text)
 
+        // Specific list types must be checked before the generic chat-list
+        // phrase: "new chat list" also contains "chat list".
+        val newChatListHints = listOf(
+            "new chat list", "new-chat list", "নতুন চ্যাটের লিস্ট", "নতুন চ্যাট লিস্ট"
+        )
+        if (newChatListHints.any { lower.contains(it) }) return WhatsAppCommand.NewChatList
         // Chat list: "মেসেজের লিস্টে সবার উপরে কার নাম আছে?",
         // "WhatsApp চ্যাট লিস্ট দেখাও" — deterministic, never a model refusal.
         val chatListHints = listOf(
@@ -62,10 +68,6 @@ object WhatsAppCommandParser {
             "contactের লিস্ট", "কনট্যাক্টের লিস্ট"
         )
         if (contactListHints.any { lower.contains(it) }) return WhatsAppCommand.ContactList
-        val newChatListHints = listOf(
-            "new chat list", "new-chat list", "নতুন চ্যাটের লিস্ট", "নতুন চ্যাট লিস্ট"
-        )
-        if (newChatListHints.any { lower.contains(it) }) return WhatsAppCommand.NewChatList
         val callListHints = listOf("call list", "calls list", "কল লিস্ট", "কॉल লিস্ট")
         if (callListHints.any { lower.contains(it) }) return WhatsAppCommand.CallList
 

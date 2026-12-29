@@ -67,7 +67,7 @@ class VoiceCommandTest {
     }
 
     @Test
-    fn `update check install and version are distinct`() {
+    fun `update check install and version are distinct`() {
         assertEquals(VoiceCommand.CheckUpdate, VoiceCommandParser.parse("update আসছে কিনা দেখো"))
         assertEquals(VoiceCommand.InstallUpdate, VoiceCommandParser.parse("update দাও"))
         assertEquals(VoiceCommand.CheckVersion, VoiceCommandParser.parse("version check"))
