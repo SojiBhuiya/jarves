@@ -808,11 +808,9 @@ private fun AgiApp() {
     ) { granted ->
         val retry = whatsAppRetryAfterContactsPermission
         whatsAppRetryAfterContactsPermission = null
-        if (granted) retry?.invoke()
-        else if (pendingWhatsAppSend != null) {
-            // No contacts access: fall through to the WhatsApp-chat lookup.
-            retry?.invoke()
-        }
+        // The retry uses searchedContacts=true, so it skips the permission
+        // request and falls back to real WhatsApp lists when access is denied.
+        if (granted || pendingWhatsAppSend != null) retry?.invoke()
     }
     var whatsAppDebounceJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     // 0.0.138: dedupe — the same command/report must not fire x3 (2026-12-29
@@ -1264,6 +1262,21 @@ private fun AgiApp() {
         }
         pendingWhatsAppSend = command
         pendingWhatsAppCandidates = emptyList()
+        if (!searchedContacts &&
+            !com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts.hasPermission(context)
+        ) {
+            // Preserve the existing one-time contacts flow. The retry is
+            // explicit and never invents a number when permission is denied.
+            whatsAppRetryAfterContactsPermission = {
+                whatsAppResolveAndSend(command, searchedContacts = true)
+            }
+            whatsAppReport(
+                "${command.recipient}র নম্বরটা নিজেই খুঁজে নিচ্ছি। ফোনের contacts দেখার " +
+                    "অনুমতিটা Allow করো, তাহলেই পেয়ে যাবো।"
+            )
+            contactsPermission.launch(android.Manifest.permission.READ_CONTACTS)
+            return
+        }
         scope.launch {
             val client = com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context.applicationContext)
             val unsynced = mutableListOf<String>()
@@ -2545,6 +2558,23 @@ private fun AgiApp() {
         // Typed app commands use the same actions as spoken commands and are not saved as
         // ordinary model turns. All other text continues through the existing chat pipeline.
         if (handleAppCommand(text)) return
+        // A pending update consent is also deterministic when no chat is open.
+        if (activeConversationId == null && pendingUpdatePrompt != null &&
+            (UpdateCommand.isYes(text) || UpdateCommand.isNo(text))
+        ) {
+            val yes = UpdateCommand.isYes(text)
+            val version = pendingUpdatePrompt
+            pendingUpdatePrompt = null
+            scope.launch {
+                val result = if (yes) runSelfUpdate() else {
+                    context.getSharedPreferences("jarves_update_prompt", Context.MODE_PRIVATE)
+                        .edit().putString("dismissed_version", version).apply()
+                    "ঠিক আছে, এখন update দিচ্ছি না। পরে চাইলে বলো \"update করো\"।"
+                }
+                status = result
+            }
+            return
+        }
         // WhatsApp commands are independent of an open chat. In particular, do not
         // drop a typed send/list/open command just because no conversation is active.
         if (activeConversationId == null && handleWhatsAppCommand(text)) return
@@ -2952,7 +2982,14 @@ private fun AgiApp() {
                                     noor.savePendingReports(noorPendingReports.toList())
                                 }
                             } else if (UpdateCommand.isNoorUpdateCommand(message.kind, message.text)) {
-                                val result = runSelfUpdate()
+                                val result = when (UpdateCommand.updateIntent(message.text)) {
+                                    UpdateCommand.UpdateIntent.CHECK -> runUpdateCheck()
+                                    UpdateCommand.UpdateIntent.VERSION -> {
+                                        val current = appReader.installedVersion()
+                                        "এখনকার version: ${current.name} (versionCode ${current.code})।"
+                                    }
+                                    else -> runSelfUpdate()
+                                }
                                 status = result
                                 conversationRepository.appendMessage(chatId, result, fromUser = false)
                                     ?.let { conversations = it }

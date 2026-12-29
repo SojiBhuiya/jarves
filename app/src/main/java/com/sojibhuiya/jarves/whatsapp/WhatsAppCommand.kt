@@ -107,8 +107,8 @@ object WhatsAppCommandParser {
 
         // Recipient: the words before "কে" ("তামিম ভাইকে"), wherever WhatsApp sits.
         // No \b: Java word boundaries are ASCII-only and Bengali কে+space has none.
-        val keMatch = Regex("""([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,2})\s*(?:কে|রে)(?=\s|।|\.|$)""").find(text)
-            ?: Regex("""([\p{L}]+(?:\s+[\p{L}]+){0,2})\s+ke(?=\s|$)""", RegexOption.IGNORE_CASE).find(text)
+        val keMatch = Regex("""([\p{L}\p{M}]+(?:\s+[\p{L}\p{M}]+){0,2})\s*(?:ক\s*ে|র\s*ে)(?=\s|।|\.|$)""").find(text)
+            ?: Regex("""([\p{L}]+(?:\s+[\p{L}]+){0,2})\s+k\s*e(?=\s|$)""", RegexOption.IGNORE_CASE).find(text)
         var recipient = keMatch?.groupValues?.get(1)?.trim().orEmpty()
         // Strip leading command words that are not part of the name.
         recipient = recipient

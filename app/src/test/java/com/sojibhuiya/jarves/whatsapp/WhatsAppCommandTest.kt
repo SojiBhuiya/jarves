@@ -120,6 +120,23 @@ class WhatsAppCommandTest {
     }
 
     @Test
+    fun `spaced recipient particles keep the name intact`() {
+        val bengali = WhatsAppCommandParser.parse(
+            "WhatsApp এ তামিম ভাই ক ে বলো হাই"
+        )
+        assertTrue(bengali is WhatsAppCommand.Send)
+        bengali as WhatsAppCommand.Send
+        assertEquals("তামিম ভাই", bengali.recipient)
+        assertEquals("হাই", bengali.message)
+
+        val banglish = WhatsAppCommandParser.parse("whatsapp e Rahim k e bolo ami ashtesi")
+        assertTrue(banglish is WhatsAppCommand.Send)
+        banglish as WhatsAppCommand.Send
+        assertEquals("Rahim", banglish.recipient)
+        assertEquals("ami ashtesi", banglish.message)
+    }
+
+    @Test
     fun `real message noun is not removed as command filler`() {
         val command = WhatsAppCommandParser.parse(
             "WhatsApp এ তামিম ভাইকে বলো একটা হাই মেসেজ"

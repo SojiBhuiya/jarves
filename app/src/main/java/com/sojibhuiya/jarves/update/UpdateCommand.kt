@@ -16,7 +16,9 @@ object UpdateCommand {
     fun isNoorUpdateCommand(kind: String?, text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.startsWith("UPDATE_JARVES", ignoreCase = true)) return true
-        if (kind.equals("command", ignoreCase = true) && isUpdateCommand(trimmed)) return true
+        if (kind.equals("command", ignoreCase = true) &&
+            (isUpdateCommand(trimmed) || isVersionCommand(trimmed))
+        ) return true
         return false
     }
 

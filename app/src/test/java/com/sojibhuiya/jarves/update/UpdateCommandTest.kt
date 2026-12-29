@@ -31,6 +31,7 @@ class UpdateCommandTest {
 
     @Test fun noorCommands() {
         assertTrue(UpdateCommand.isNoorUpdateCommand("command", "update করো"))
+        assertTrue(UpdateCommand.isNoorUpdateCommand("command", "version check"))
         assertTrue(UpdateCommand.isNoorUpdateCommand(null, "UPDATE_JARVES"))
         assertTrue(UpdateCommand.isNoorUpdateCommand("message", "UPDATE_JARVES now"))
         assertFalse(UpdateCommand.isNoorUpdateCommand("message", "update করো"))
