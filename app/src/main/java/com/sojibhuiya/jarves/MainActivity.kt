@@ -784,6 +784,12 @@ private fun AgiApp() {
         }
     }
     var whatsAppDebounceJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    // 0.0.138: dedupe — the same command/report must not fire x3 (2026-12-29
+    // screenshot: three near-identical chat-list answers in a row).
+    var lastWhatsAppCommandKey by remember { mutableStateOf("") }
+    var lastWhatsAppCommandAt by remember { mutableStateOf(0L) }
+    var lastWhatsAppReport by remember { mutableStateOf("") }
+    var lastWhatsAppReportAt by remember { mutableStateOf(0L) }
 
     // Android Back: walk back up the screen stack. (0.2.48: the drawer is
     // gone, so there is no drawer to close first.)
@@ -938,6 +944,10 @@ private fun AgiApp() {
 
     /** 0.0.135: truthful WhatsApp result on screen + in chat (model turn suppressed). */
     fun whatsAppReport(text: String) {
+        val nowMs = System.currentTimeMillis()
+        if (text == lastWhatsAppReport && nowMs - lastWhatsAppReportAt < 15_000L) return
+        lastWhatsAppReport = text
+        lastWhatsAppReportAt = nowMs
         status = text
         runCatching {
             android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
@@ -951,22 +961,76 @@ private fun AgiApp() {
         }
     }
 
+    /**
+     * 0.0.138: his chosen interim route — Maya herself opens his WhatsApp
+     * app, the dictated text sits in that chat's box, and Maya presses
+     * send herself (accessibility). The linked-device server stays as
+     * fallback for incoming/chat-list only. Success is reported only when
+     * the send click happened and the box cleared; otherwise she says
+     * honestly that the text was placed but send is unconfirmed.
+     */
     fun whatsAppSendNow(
         command: com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send,
         number: String
     ) {
         pendingWhatsAppSend = null
         pendingWhatsAppCandidates = emptyList()
-        scope.launch {
-            val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
-                context.applicationContext, "whatsapp_send_message",
-                mapOf("to" to number, "text" to command.message)
-            )
+        val appIntent = com.sojibhuiya.jarves.whatsapp.WhatsAppAppIntent
+        if (!appIntent.isAccessibilityEnabled(context)) {
+            // One-time step, said plainly; she opens the right screen and
+            // keeps the pending send so returning here can retry.
+            pendingWhatsAppSend = command
             whatsAppReport(
-                if (result.contains("পাঠিয়ে দিয়েছি"))
-                    "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
-                else result
+                "একবার শুধু এইটা চালু করতে হবে, তাহলে আমিই WhatsApp খুলে send চাপতে পারবো। " +
+                    "যে screen খুললাম সেখানে Jarves-এ চাপ দিয়ে Use Jarves / Allow চালু করো, " +
+                    "তারপর ফিরে এসে আবার বলো।"
             )
+            runCatching { context.startActivity(appIntent.accessibilitySettingsIntent()) }
+            return
+        }
+        whatsAppReport("${command.recipient}র WhatsApp খুলছি, আমিই পাঠিয়ে দিচ্ছি।")
+        com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.arm(command.message) { sent ->
+            scope.launch {
+                // Come back to Jarves either way and report truthfully.
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(context, MainActivity::class.java)
+                            .addFlags(
+                                android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            )
+                    )
+                }
+                whatsAppReport(
+                    if (sent)
+                        "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
+                    else
+                        "${command.recipient}র chat-এ লেখাটা বসিয়েছিলাম, কিন্তু send হয়েছে কিনা " +
+                            "নিশ্চিত হতে পারিনি। একবার WhatsApp-এ দেখে নাও।"
+                )
+            }
+        }
+        val opened = runCatching {
+            context.startActivity(appIntent.buildIntent(number, command.message))
+        }.isSuccess
+        if (!opened) {
+            com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.disarm()
+            whatsAppReport("তোমার ফোনে WhatsApp appটা খুলতে পারলাম না, তাই পাঠানো হয়নি।")
+            return
+        }
+        // Watchdog: if the accessibility service never confirms within
+        // 25s, say so honestly instead of claiming sent.
+        scope.launch {
+            delay(25_000)
+            if (com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.pendingMessage ==
+                command.message
+            ) {
+                com.sojibhuiya.jarves.whatsapp.JarvesAccessibilityService.disarm()
+                whatsAppReport(
+                    "${command.recipient}র chat-এ লেখাটা বসিয়েছিলাম, কিন্তু send হয়েছে কিনা " +
+                        "নিশ্চিত হতে পারিনি। একবার WhatsApp-এ দেখে নাও।"
+                )
+            }
         }
     }
 
@@ -1099,12 +1163,23 @@ private fun AgiApp() {
         }
         val connected = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in connectedPluginIds
         val enabled = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in enabledPluginIds
-        // 0.0.137: bare "তামিম ভাইরে মেসেজ করো। বলো …" (no WhatsApp word)
-        // routes too when WhatsApp is connected+enabled.
-        val command = parser.parse(raw, whatsappConnected = connected && enabled)
+        // 0.0.138: sending goes through his own WhatsApp app, so a send
+        // order routes even without the linked-device link and without
+        // the word WhatsApp ("তামিম ভাইরে মেসেজ করো। বলো …").
+        val command = parser.parse(raw, whatsappConnected = true)
             ?: return false
-        if (!connected || !enabled) {
-            whatsAppReport("WhatsApp এখনো connect করা নেই। Settings → Plugins → WhatsApp → Connect করে আগে link করো, তারপর পাঠাতে পারবো।")
+        // Dedupe x3 replies: same command inside 30s runs once.
+        val commandKey = command.toString()
+        val nowMs = System.currentTimeMillis()
+        if (commandKey == lastWhatsAppCommandKey && nowMs - lastWhatsAppCommandAt < 30_000L) {
+            return true
+        }
+        lastWhatsAppCommandKey = commandKey
+        lastWhatsAppCommandAt = nowMs
+        if (command !is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send &&
+            (!connected || !enabled)
+        ) {
+            whatsAppReport("WhatsApp এখনো connect করা নেই। Settings → Plugins → WhatsApp → Connect করে আগে link করো, তারপর এইটা দেখতে পারবো।")
             return true
         }
         when (command) {
@@ -1214,10 +1289,8 @@ private fun AgiApp() {
         if (!isAssistant && run {
                 val spoken = userBuffer.toString() + text
                 val parser = com.sojibhuiya.jarves.whatsapp.WhatsAppCommandParser
-                val waOn = com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in connectedPluginIds &&
-                    com.sojibhuiya.jarves.plugins.PluginRegistry.ID_WHATSAPP in enabledPluginIds
                 parser.mentionsWhatsApp(spoken) ||
-                    parser.parse(spoken, whatsappConnected = waOn) != null
+                    parser.parse(spoken, whatsappConnected = true) != null
             }
         ) {
             engine?.suppressCurrentModelTurn()
