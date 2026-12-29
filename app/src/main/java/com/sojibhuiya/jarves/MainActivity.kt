@@ -951,6 +951,25 @@ private fun AgiApp() {
         }
     }
 
+    fun whatsAppSendNow(
+        command: com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send,
+        number: String
+    ) {
+        pendingWhatsAppSend = null
+        pendingWhatsAppCandidates = emptyList()
+        scope.launch {
+            val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
+                context.applicationContext, "whatsapp_send_message",
+                mapOf("to" to number, "text" to command.message)
+            )
+            whatsAppReport(
+                if (result.contains("পাঠিয়ে দিয়েছি"))
+                    "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
+                else result
+            )
+        }
+    }
+
     /**
      * 0.0.136: resolve a recipient without asking him first — saved mapping,
      * then phone contacts, then his existing WhatsApp chats (server lookup).
@@ -1013,25 +1032,6 @@ private fun AgiApp() {
                         "মেসেজটা হবে: \"${command.message}\""
                 )
             }
-        }
-    }
-
-    fun whatsAppSendNow(
-        command: com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.Send,
-        number: String
-    ) {
-        pendingWhatsAppSend = null
-        pendingWhatsAppCandidates = emptyList()
-        scope.launch {
-            val result = com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner.run(
-                context.applicationContext, "whatsapp_send_message",
-                mapOf("to" to number, "text" to command.message)
-            )
-            whatsAppReport(
-                if (result.contains("পাঠিয়ে দিয়েছি"))
-                    "${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি: \"${command.message}\""
-                else result
-            )
         }
     }
 
