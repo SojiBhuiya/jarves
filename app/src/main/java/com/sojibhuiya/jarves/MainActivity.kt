@@ -1239,8 +1239,10 @@ private fun AgiApp() {
     }
 
     /**
-     * Resolve by actual lists, in this order: phone contacts, WhatsApp contacts,
-     * WhatsApp search, new-chat candidates, then call metadata. A single strong
+     * Resolve by actual lists, in this order (0.0.142, Sojeeb's rule): WhatsApp
+     * chat list FIRST (existing chats carry distinguishing context), then phone
+     * contacts, WhatsApp contacts, WhatsApp search, new-chat, then call metadata.
+     * A single strong
      * match may proceed. Every multiple/weak match set waits for an explicit
      * numbered choice; no saved number can silently break that ambiguity.
      */
@@ -1262,21 +1264,8 @@ private fun AgiApp() {
         }
         pendingWhatsAppSend = command
         pendingWhatsAppCandidates = emptyList()
-        if (!searchedContacts &&
-            !com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts.hasPermission(context)
-        ) {
-            // Preserve the existing one-time contacts flow. The retry is
-            // explicit and never invents a number when permission is denied.
-            whatsAppRetryAfterContactsPermission = {
-                whatsAppResolveAndSend(command, searchedContacts = true)
-            }
-            whatsAppReport(
-                "${command.recipient}র নম্বরটা নিজেই খুঁজে নিচ্ছি। ফোনের contacts দেখার " +
-                    "অনুমতিটা Allow করো, তাহলেই পেয়ে যাবো।"
-            )
-            contactsPermission.launch(android.Manifest.permission.READ_CONTACTS)
-            return
-        }
+        // 0.0.142: truthful status first — searching, not sent.
+        whatsAppReport("${command.recipient}কে WhatsApp chat list-এ খুঁজছি, একটু দাঁড়াও।")
         scope.launch {
             val client = com.sojibhuiya.jarves.whatsapp.WhatsAppClient(context.applicationContext)
             val unsynced = mutableListOf<String>()
@@ -1316,9 +1305,40 @@ private fun AgiApp() {
                 unavailable += source
             }
 
-            // 1. Phone contact list (local, no network).
+            // Whole-list endpoints (chats/contacts/new-chat/calls) must be
+            // narrowed to this name before accept() judges ambiguity.
+            fun acceptFiltered(
+                source: String,
+                synced: Boolean,
+                all: List<com.sojibhuiya.jarves.whatsapp.WhatsAppContactMatch>
+            ): Boolean = accept(
+                source, synced,
+                com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                    .filterStrongMatches(all, command.recipient)
+            )
+
+            // 1. WhatsApp chat list FIRST (0.0.142): an existing chat with
+            // this name is the person he means; several same-name chats
+            // wait for his numbered choice, never an auto-send.
+            val chats = runCatching { client.chatDirectory() }.getOrNull()
+            if (chats == null) failed("WhatsApp chat list")
+            else if (acceptFiltered("WhatsApp chat list", chats.first, chats.second)) return@launch
+
+            // 2. Phone contact list (local, no network). The one-time
+            // permission ask happens only after the chat list missed.
             val hasContactsPermission = com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts
                 .hasPermission(context)
+            if (!searchedContacts && !hasContactsPermission) {
+                whatsAppRetryAfterContactsPermission = {
+                    whatsAppResolveAndSend(command, searchedContacts = true)
+                }
+                whatsAppReport(
+                    "Chat list-এ ${command.recipient}কে পাইনি। ফোনের contacts দেখার " +
+                        "অনুমতিটা Allow করো, ওখানে খুঁজে দেখি।"
+                )
+                contactsPermission.launch(android.Manifest.permission.READ_CONTACTS)
+                return@launch
+            }
             val phoneMatches = if (hasContactsPermission) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.sojibhuiya.jarves.whatsapp.WhatsAppPhoneContacts
@@ -1329,12 +1349,12 @@ private fun AgiApp() {
             }
             if (accept("phone contacts", hasContactsPermission, phoneMatches)) return@launch
 
-            // 2. Linked WhatsApp contact list.
+            // 3. Linked WhatsApp contact list.
             val contacts = runCatching { client.contactList() }.getOrNull()
             if (contacts == null) failed("WhatsApp contacts")
-            else if (accept("WhatsApp contacts", contacts.first, contacts.second)) return@launch
+            else if (acceptFiltered("WhatsApp contacts", contacts.first, contacts.second)) return@launch
 
-            // 3. WhatsApp search. The older deployed server may only have
+            // 4. WhatsApp search. The older deployed server may only have
             // /lookup, so retain that as a compatibility fallback.
             val search = runCatching { client.searchByName(command.recipient) }.getOrNull()
             if (search != null) {
@@ -1346,15 +1366,15 @@ private fun AgiApp() {
                 else if (legacy == null) failed("WhatsApp lookup")
             }
 
-            // 4. New-chat candidates from the linked directory.
+            // 5. New-chat candidates from the linked directory.
             val newChats = runCatching { client.newChatList() }.getOrNull()
             if (newChats == null) failed("WhatsApp new-chat")
-            else if (accept("WhatsApp new-chat", newChats.first, newChats.second)) return@launch
+            else if (acceptFiltered("WhatsApp new-chat", newChats.first, newChats.second)) return@launch
 
-            // 5. Call metadata, only when Baileys actually supplied it.
+            // 6. Call metadata, only when Baileys actually supplied it.
             val calls = runCatching { client.callList() }.getOrNull()
             if (calls == null) failed("WhatsApp calls")
-            else if (accept("WhatsApp calls", calls.first, calls.second)) return@launch
+            else if (acceptFiltered("WhatsApp calls", calls.first, calls.second)) return@launch
 
             // A previously explicit saved mapping is a fallback only after all
             // lists missed. It never overrides a pending ambiguity.

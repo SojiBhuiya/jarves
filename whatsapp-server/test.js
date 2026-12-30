@@ -77,3 +77,29 @@ test('contact and new-chat lists expose Personal Note only from real directory e
   const newChats = newChatContacts(session);
   assert.deepStrictEqual(newChats.map((contact) => contact.name), ['Personal Note']);
 });
+
+const { unwrapMessage, messageKind } = require('./server');
+
+test('extractText unwraps ephemeral/view-once so content is readable (0.0.142)', () => {
+  assert.strictEqual(
+    extractText({ message: { ephemeralMessage: { message: { conversation: 'কই আছো?' } } } }),
+    'কই আছো?',
+  );
+  assert.strictEqual(
+    extractText({ message: { viewOnceMessageV2: { message: { imageMessage: { caption: 'দেখো' } } } } }),
+    'দেখো',
+  );
+  assert.strictEqual(
+    extractText({ message: { ephemeralMessage: { message: { extendedTextMessage: { text: 'hi' } } } } }),
+    'hi',
+  );
+});
+
+test('messageKind detects wrapped voice notes (0.0.142)', () => {
+  assert.strictEqual(
+    messageKind({ message: { ephemeralMessage: { message: { audioMessage: { ptt: true } } } } }),
+    'voice',
+  );
+  assert.strictEqual(messageKind({ message: { conversation: 'x' } }), 'text');
+  assert.deepStrictEqual(unwrapMessage({ conversation: 'x' }), { conversation: 'x' });
+});

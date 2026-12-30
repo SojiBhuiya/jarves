@@ -15,8 +15,8 @@ android {
         applicationId = "com.sojibhuiya.jarves"
         minSdk = 26
         targetSdk = 35
-        versionCode = 145
-        versionName = "0.0.141"
+        versionCode = 146
+        versionName = "0.0.142"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

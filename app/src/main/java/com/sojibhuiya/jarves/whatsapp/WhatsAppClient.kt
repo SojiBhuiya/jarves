@@ -167,7 +167,7 @@ class WhatsAppClient(private val context: Context) {
 
     /** Chats with their numbers, in WhatsApp order. */
     suspend fun chatDirectory(): Pair<Boolean, List<WhatsAppContactMatch>> {
-        val result = request("GET", "/chats", timeoutMs = 60_000)
+        val result = request("GET", "/chats?limit=200", timeoutMs = 60_000)
         val matches = parseMatches(result, "chats", "whatsapp-chat")
         return isSynced(result, matches) to matches
     }
@@ -201,6 +201,34 @@ class WhatsAppClient(private val context: Context) {
         val result = request("GET", "/incoming")
         @Suppress("UNCHECKED_CAST")
         return (result["messages"] as? List<Map<*, *>>) ?: emptyList()
+    }
+
+    /**
+     * 0.0.142: hear an incoming voice note. The server downloads the audio
+     * (Baileys) and sends it base64; transcription reuses the existing
+     * Gemini LinkAudio route with Sojeeb's saved Gemini key. Returns the
+     * spoken words, or "" honestly when key/audio/transcription is absent.
+     */
+    suspend fun transcribeVoiceNote(audioBase64: String, mimetype: String): String {
+        if (audioBase64.isBlank()) return ""
+        val repo = ApiProvidersModule.repository(context)
+        val key = (repo.resolveGeminiLiveCredential() as? CredentialResult.Success)
+            ?.apiKey?.takeIf { it.isNotBlank() } ?: return ""
+        val bytes = runCatching { Base64.decode(audioBase64, Base64.DEFAULT) }
+            .getOrNull()?.takeIf { it.isNotEmpty() } ?: return ""
+        val mime = mimetype.substringBefore(";").trim().ifBlank { "audio/ogg" }
+        val heard = withContext(Dispatchers.IO) {
+            com.sojibhuiya.jarves.intelligence.LinkAudio.transcribe(
+                key,
+                com.sojibhuiya.jarves.intelligence.LinkAudio.Media(bytes, mime)
+            )
+        }
+        // LinkAudio returns labelled lines; keep only the transcript line.
+        val line = heard.lineSequence()
+            .firstOrNull { it.trim().startsWith("TRANSCRIPT", ignoreCase = true) }
+            ?.substringAfter(":")?.trim()
+        return line?.takeIf { it.isNotBlank() && !it.equals("no speech", true) }
+            ?: heard.trim().takeIf { it.isNotBlank() } ?: ""
     }
 
     /** Cartesia key saved in API Keys under the name Cartesia; null if absent. */
@@ -321,11 +349,30 @@ object WhatsAppToolRunner {
                     if (messages.isEmpty()) {
                         "WhatsApp-এ নতুন মেসেজ নেই।"
                     } else {
-                        messages.joinToString("\n") { m ->
+                        // 0.0.142: report the CONTENT, not only who sent it.
+                        // Voice notes are transcribed; failure is said plainly.
+                        messages.map { m ->
                             val who = (m["name"]?.toString()?.takeIf { it.isNotBlank() }
                                 ?: m["from"]?.toString().orEmpty())
-                            "$who: ${m["text"]}"
-                        }
+                            val kind = m["kind"]?.toString().orEmpty()
+                            val text = m["text"]?.toString().orEmpty()
+                            when {
+                                kind == "voice" || text == "[voice note]" -> {
+                                    val heard = client.transcribeVoiceNote(
+                                        m["audioBase64"]?.toString().orEmpty(),
+                                        m["mimetype"]?.toString().orEmpty()
+                                    )
+                                    if (heard.isNotBlank()) {
+                                        "$who voice message দিয়েছে, বলেছে: \"$heard\""
+                                    } else {
+                                        "$who voice message দিয়েছে, কিন্তু আমি এখনো " +
+                                            "শুনে বুঝতে পারিনি।"
+                                    }
+                                }
+                                text.isNotBlank() -> "$who মেসেজ দিয়েছে: \"$text\""
+                                else -> "$who মেসেজ দিয়েছে, কিন্তু লেখাটা পড়তে পারিনি।"
+                            }
+                        }.joinToString("\n")
                     }
                 }
                 "whatsapp_chat_list" -> {
