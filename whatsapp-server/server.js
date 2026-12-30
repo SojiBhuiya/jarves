@@ -305,16 +305,79 @@ function matchContacts(contacts, queries) {
     .map(({ name, number }) => ({ name, number }));
 }
 
+/** 0.0.142: WhatsApp wraps many messages (disappearing/view-once/edited);
+ *  the old extractor saw only the wrapper, so Maya knew WHO messaged but
+ *  not WHAT it said. Unwrap before reading any content. */
+function unwrapMessage(message) {
+  let m = message || {};
+  for (let i = 0; i < 5; i++) {
+    const inner =
+      (m.ephemeralMessage && m.ephemeralMessage.message) ||
+      (m.viewOnceMessage && m.viewOnceMessage.message) ||
+      (m.viewOnceMessageV2 && m.viewOnceMessageV2.message) ||
+      (m.viewOnceMessageV2Extension && m.viewOnceMessageV2Extension.message) ||
+      (m.documentWithCaptionMessage && m.documentWithCaptionMessage.message) ||
+      (m.editedMessage && m.editedMessage.message) ||
+      (m.protocolMessage && m.protocolMessage.editedMessage);
+    if (!inner) break;
+    m = inner;
+  }
+  return m;
+}
+
 function extractText(msg) {
-  const m = msg.message || {};
+  const m = unwrapMessage(msg.message);
   return (
     m.conversation ||
     (m.extendedTextMessage && m.extendedTextMessage.text) ||
     (m.imageMessage && m.imageMessage.caption) ||
     (m.videoMessage && m.videoMessage.caption) ||
+    (m.documentMessage && m.documentMessage.caption) ||
+    (m.buttonsResponseMessage && m.buttonsResponseMessage.selectedDisplayText) ||
+    (m.listResponseMessage && m.listResponseMessage.title) ||
+    (m.templateButtonReplyMessage && m.templateButtonReplyMessage.selectedDisplayText) ||
+    (m.reactionMessage && m.reactionMessage.text) ||
     (m.audioMessage ? '[voice note]' : '') ||
     ''
   );
+}
+
+function messageKind(msg) {
+  const m = unwrapMessage(msg.message);
+  if (m.audioMessage) return 'voice';
+  if (m.imageMessage) return 'image';
+  if (m.videoMessage) return 'video';
+  if (m.documentMessage) return 'document';
+  if (m.stickerMessage) return 'sticker';
+  return 'text';
+}
+
+// 0.0.142: incoming queue survives a Render restart/sleep. It lives in
+// incoming.json inside the auth dir, riding the same encrypted KV blob;
+// /incoming drains it and the drained state is persisted too.
+function loadIncoming(session) {
+  try {
+    const raw = fs.readFileSync(path.join(session.dir, 'incoming.json'), 'utf8');
+    const list = JSON.parse(raw);
+    if (Array.isArray(list)) session.incoming.push(...list.slice(-100));
+  } catch (_) { /* first run: nothing waiting */ }
+}
+
+function scheduleIncomingSave(session) {
+  if (session.incomingSaveTimer) return;
+  session.incomingSaveTimer = setTimeout(() => {
+    session.incomingSaveTimer = null;
+    try {
+      fs.mkdirSync(session.dir, { recursive: true });
+      fs.writeFileSync(
+        path.join(session.dir, 'incoming.json'),
+        JSON.stringify(session.incoming.slice(-100)),
+      );
+      saveAuth(session);
+    } catch (e) {
+      console.error('incoming save failed:', e.message);
+    }
+  }, 1500);
 }
 
 async function startSocket(session) {
@@ -328,6 +391,7 @@ async function startSocket(session) {
     loadContacts(session);
     loadChats(session);
     loadCalls(session);
+    if (!session.incomingLoaded) { loadIncoming(session); session.incomingLoaded = true; }
     const { state, saveCreds } = await useMultiFileAuthState(session.dir);
     // Pairing is rejected ("Couldn't link device") when the WA Web
     // version presented is stale. fetchLatestWaWebVersion tracks the
@@ -437,18 +501,43 @@ async function startSocket(session) {
         });
       }
       if (type !== 'notify') return;
-      for (const msg of messages) {
-        if (!msg.message || msg.key.fromMe) continue;
-        const text = extractText(msg);
-        if (!text) continue;
-        session.incoming.push({
-          from: (msg.key.remoteJid || '').split('@')[0],
-          name: msg.pushName || '',
-          text,
-          at: new Date().toISOString(),
-        });
-        if (session.incoming.length > 100) session.incoming.shift();
-      }
+      (async () => {
+        for (const msg of messages) {
+          if (!msg.message || msg.key.fromMe) continue;
+          const kind = messageKind(msg);
+          const text = extractText(msg);
+          if (!text && kind === 'text') continue;
+          const entry = {
+            from: (msg.key.remoteJid || '').split('@')[0],
+            name: msg.pushName || '',
+            kind,
+            text: text || `[${kind}]`,
+            at: new Date().toISOString(),
+          };
+          // 0.0.142: a voice note must be hearable, not just labelled.
+          // Download the audio (bounded) so the app can transcribe it
+          // with Sojeeb's saved Gemini key.
+          if (kind === 'voice') {
+            try {
+              const audio = unwrapMessage(msg.message).audioMessage || {};
+              entry.mimetype = audio.mimetype || 'audio/ogg; codecs=opus';
+              entry.seconds = Number(audio.seconds || 0) || 0;
+              const { downloadMediaMessage } = baileys;
+              const buffer = await downloadMediaMessage(
+                msg, 'buffer', {}, { logger: undefined, reuploadRequest: sock.updateMediaMessage },
+              );
+              if (buffer && buffer.length > 0 && buffer.length <= 4_000_000) {
+                entry.audioBase64 = buffer.toString('base64');
+              }
+            } catch (e) {
+              console.error('voice download failed:', e.message);
+            }
+          }
+          session.incoming.push(entry);
+          if (session.incoming.length > 100) session.incoming.shift();
+        }
+        scheduleIncomingSave(session);
+      })().catch((e) => console.error('incoming failed:', e.message));
     });
     return sock;
   })();
@@ -615,7 +704,7 @@ async function handle(req, res) {
       return sendJson(res, 200, {
         ok: true, connected: session.connected,
         synced: session.chats.size > 0,
-        chats: sortedChats(session),
+        chats: sortedChats(session, Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 20))),
       });
     }
     if (url.pathname === '/contacts' && req.method === 'GET') {
@@ -700,6 +789,7 @@ async function handle(req, res) {
         if (blob) startSocket(session).catch(() => {});
       }
       const messages = session.incoming.splice(0, session.incoming.length);
+      if (messages.length) scheduleIncomingSave(session);
       return sendJson(res, 200, { ok: true, connected: session.connected, messages });
     }
     if (url.pathname === '/disconnect' && req.method === 'POST') {
@@ -734,4 +824,5 @@ if (require.main === module) {
 module.exports = {
   encryptBlob, decryptBlob, digitsOnly, extractText, normalizeName, matchContacts,
   sortedChats, sortedContacts, newChatContacts, chatTimestamp, rememberCalls,
+  unwrapMessage, messageKind,
 };

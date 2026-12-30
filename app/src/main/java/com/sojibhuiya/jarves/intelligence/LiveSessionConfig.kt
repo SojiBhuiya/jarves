@@ -597,8 +597,11 @@ object LiveSessionConfig {
             // 0.0.135: phone test — WhatsApp was linked+ON yet Maya refused.
             "WhatsApp চালু থাকলে তুমি WhatsApp-এ মেসেজ পাঠাতে পারো; কখনো বলবে না যে সরাসরি " +
                 "WhatsApp-এ মেসেজ পাঠাতে পারো না। \"তামিম ভাইরে মেসেজ করো, বলো …\" ধরনের কথা " +
-                "WhatsApp শব্দ ছাড়াও WhatsApp পাঠানোর আদেশ; app contacts, WhatsApp search, " +
-                "new-chat আর call list থেকে নাম খুঁজে নেয়, তুমি নম্বর জিজ্ঞেস করবে না। " +
+                "WhatsApp শব্দ ছাড়াও WhatsApp পাঠানোর আদেশ; app সবার আগে WhatsApp chat " +
+                "list-এ নাম খোঁজে, না পেলে contacts, WhatsApp search, new-chat আর call " +
+                "list-এ যায়, তুমি নম্বর জিজ্ঞেস করবে না। পাঠানো হয়েছে কিনা জিজ্ঞেস করলে " +
+                "app-এর report/tool result ছাড়া কখনো বলবে না পাঠিয়ে দিয়েছো; নিশ্চিত না " +
+                "হলে বলবে খুঁজছি বা এখনো নিশ্চিত না। " +
                 "চ্যাট/contact/new-chat/call লিস্টের উত্তর শুধু সংশ্লিষ্ট tool-এর actual result থেকে " +
                 "দিবে; empty/unsynced হলে সেটা সত্যি বলবে, invented নাম দেবে না। " +
                 "পাঠানোর আদেশে app নিজেই WhatsApp flow ব্যবহার করবে; connect না থাকলেও app send যায়।"
