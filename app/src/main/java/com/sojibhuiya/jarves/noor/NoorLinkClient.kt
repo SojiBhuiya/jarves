@@ -2,7 +2,9 @@ package com.sojibhuiya.jarves.noor
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
+import com.sojibhuiya.jarves.BuildConfig
 import com.sojibhuiya.jarves.apiproviders.AesGcmCredentialCipher
+import com.sojibhuiya.jarves.chat.Conversation
 import com.sojibhuiya.jarves.storage.AndroidKeystoreKeyProvider
 import com.sojibhuiya.jarves.storage.KeystoreAliases
 import com.sojibhuiya.jarves.storage.PrefKeys
@@ -290,6 +292,16 @@ class NoorLinkClient(private val context: Context) {
             }
             request("/app/report", token, payload.toString())
         }
+    }
+
+    /**
+     * 0.0.141: Sojeeb asked Noor to be able to see Maya's chat list and
+     * conversations. Uploads one snapshot (titles, timestamps, messages) to
+     * the Noor Link server, where Noor reads it with the jarves_chats tool.
+     * Only chat fields are sent — never API keys, tokens or other app data.
+     */
+    suspend fun syncChats(token: String, conversations: List<Conversation>) = withContext(Dispatchers.IO) {
+        request("/app/chats", token, buildChatSnapshot(conversations, BuildConfig.VERSION_NAME).toString())
     }
 
     /**
@@ -627,4 +639,45 @@ internal fun formatModelFailures(failures: List<String>): String {
     val rest = failures.drop(1).map { it.substringBefore(" (").take(60) }
     val suffix = if (rest.isEmpty()) "" else " | also failed: " + rest.joinToString("; ")
     return ("Gemini reply failed. First error: " + first + suffix).take(500)
+}
+
+/**
+ * 0.0.141: the chat snapshot Noor reads. Bounded so one upload stays small:
+ * newest 50 chats, last 200 messages each, message text capped at 4000 chars.
+ * Explicit field list only — nothing else from the app can leak into it.
+ */
+internal fun buildChatSnapshot(conversations: List<Conversation>, appVersion: String): JSONObject {
+    fun iso(millis: Long): String = java.time.Instant.ofEpochMilli(millis).toString()
+    val chats = JSONArray()
+    conversations.take(50).forEach { conversation ->
+        val messages = JSONArray()
+        conversation.messages.takeLast(200).forEach { message ->
+            val sources = JSONArray()
+            message.sources.take(5).forEach { source ->
+                sources.put(JSONObject().put("title", source.title.take(200)).put("url", source.url.take(500)))
+            }
+            messages.put(
+                JSONObject()
+                    .put("id", message.id)
+                    .put("role", if (message.fromUser) "user" else "assistant")
+                    .put("text", message.text.take(4000))
+                    .put("timestamp", iso(message.timestamp))
+                    .put("sources", sources)
+            )
+        }
+        chats.put(
+            JSONObject()
+                .put("id", conversation.id)
+                .put("title", conversation.title.take(200))
+                .put("created_at", iso(conversation.createdAt))
+                .put("updated_at", iso(conversation.updatedAt))
+                .put("project_id", conversation.projectId ?: JSONObject.NULL)
+                .put("message_count", conversation.messages.size)
+                .put("messages", messages)
+        )
+    }
+    return JSONObject()
+        .put("app_version", appVersion)
+        .put("chat_count", chats.length())
+        .put("chats", chats)
 }
