@@ -819,6 +819,10 @@ private fun AgiApp() {
     var lastWhatsAppCommandAt by remember { mutableStateOf(0L) }
     var lastWhatsAppReport by remember { mutableStateOf("") }
     var lastWhatsAppReportAt by remember { mutableStateOf(0L) }
+    // 0.0.143: last dictated number / last read chat, for follow-ups like
+    // "WhatsApp এ ঢুকে দেখো এটার কি নাম লেখা আছে" / "পুরাতন যা আছে পড়ো".
+    var lastWhatsAppPhone by remember { mutableStateOf("") }
+    var lastWhatsAppChatName by remember { mutableStateOf("") }
 
     // Android Back: walk back up the screen stack. (0.2.48: the drawer is
     // gone, so there is no drawer to close first.)
@@ -1280,8 +1284,35 @@ private fun AgiApp() {
                 val strong = com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
                     .filterStrongMatches(matches, command.recipient)
                 if (matches.size == 1 && strong.size == 1) {
-                    whatsAppSaveNumber(command.recipient, matches[0].number)
-                    whatsAppSendNow(command, matches[0].number)
+                    val match = matches[0]
+                    if (match.number.isNotBlank()) {
+                        whatsAppSaveNumber(command.recipient, match.number)
+                        whatsAppSendNow(command, match.number)
+                    } else if (match.jid.isNotBlank()) {
+                        // @lid chat with no phone number yet: server send.
+                        scope.launch {
+                            runCatching {
+                                com.sojibhuiya.jarves.whatsapp
+                                    .WhatsAppClient(context.applicationContext)
+                                    .sendMessage(
+                                        match.jid,
+                                        com.sojibhuiya.jarves.whatsapp.WhatsAppMessageText
+                                            .compose(
+                                                command.message,
+                                                assistantName = assistantNameInput
+                                                    .ifBlank { "Maya" }
+                                            )
+                                    )
+                            }.onSuccess {
+                                pendingWhatsAppSend = null
+                                whatsAppReport("${command.recipient}কে WhatsApp-এ পাঠিয়ে দিয়েছি।")
+                            }.onFailure {
+                                whatsAppReport(
+                                    "পাঠানো যায়নি: ${it.message ?: "server সাড়া দেয়নি"}।"
+                                )
+                            }
+                        }
+                    }
                     return true
                 }
                 if (matches.isNotEmpty()) {
@@ -1316,6 +1347,28 @@ private fun AgiApp() {
                 com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
                     .filterStrongMatches(all, command.recipient)
             )
+
+            // 0.0.143: Personal Note is his own self chat. If the saved
+            // WhatsApp phone is known, send there directly; the chat
+            // directory also carries it as a self entry now.
+            val recipientNorm = com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                .normalize(command.recipient)
+            if (recipientNorm in setOf(
+                    "personal note", "পার্সোনাল নোট", "পারসোনাল নোট", "message yourself"
+                )
+            ) {
+                val own = runCatching {
+                    context.jarvesDataStore.data.first()[
+                        com.sojibhuiya.jarves.storage.PrefKeys.WHATSAPP_PHONE]
+                }.getOrNull()?.filter { it.isDigit() }.orEmpty()
+                val ownNormalized = com.sojibhuiya.jarves.whatsapp.WhatsAppNameMatching
+                    .normalizePhone(own)
+                if (ownNormalized != null) {
+                    whatsAppSaveNumber(command.recipient, ownNormalized)
+                    whatsAppSendNow(command, ownNormalized)
+                    return@launch
+                }
+            }
 
             // 1. WhatsApp chat list FIRST (0.0.142): an existing chat with
             // this name is the person he means; several same-name chats
@@ -1565,6 +1618,66 @@ private fun AgiApp() {
                         context.applicationContext, "whatsapp_call_list", null
                     )
                 )
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.NoteNumber -> {
+                lastWhatsAppPhone = command.phone
+                whatsAppReport(
+                    "নম্বরটা নোট করলাম (…${command.phone.takeLast(4)})। " +
+                        "এবার বলো এই নম্বরে কি করতে হবে।"
+                )
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.NumberName -> {
+                val phone = command.phone.ifBlank { lastWhatsAppPhone }
+                if (phone.isBlank()) {
+                    whatsAppReport("কোন নম্বরের নাম দেখবো? নম্বরটা বলো।")
+                } else {
+                    lastWhatsAppPhone = phone
+                    scope.launch {
+                        whatsAppReport(
+                            runCatching {
+                                val client = com.sojibhuiya.jarves.whatsapp
+                                    .WhatsAppClient(context.applicationContext)
+                                com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner
+                                    .numberNameReport(client, phone)
+                            }.getOrElse {
+                                "WhatsApp-এ নামটা দেখা যায়নি: ${it.message ?: "server সাড়া দেয়নি"}।"
+                            }
+                        )
+                    }
+                }
+            }
+            is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.ReadChat -> {
+                val who = command.recipient.ifBlank { lastWhatsAppChatName }
+                if (who.isNotBlank()) lastWhatsAppChatName = who
+                whatsAppReport(
+                    (who.ifBlank { "WhatsApp chat" }) + "-এর chat খুলে পড়ছি, একটু দাঁড়াও।"
+                )
+                scope.launch {
+                    whatsAppReport(
+                        runCatching {
+                            val client = com.sojibhuiya.jarves.whatsapp
+                                .WhatsAppClient(context.applicationContext)
+                            // Blank recipient = top chat in WhatsApp order.
+                            var query = who
+                            var jid = ""
+                            if (query.isBlank() && command.phone == null) {
+                                val (_, chats) = client.chatDirectory()
+                                chats.firstOrNull()?.let {
+                                    query = it.name; jid = it.jid
+                                    lastWhatsAppChatName = it.name
+                                }
+                            }
+                            com.sojibhuiya.jarves.whatsapp.WhatsAppToolRunner
+                                .readChatReport(
+                                    client, query, command.phone, jid,
+                                    voiceOnly = command.voiceOnly
+                                )
+                        }.getOrElse {
+                            "Chat-টা পড়া যায়নি: ${it.message ?: "server সাড়া দেয়নি"}। " +
+                                "আরেকবার বলো।"
+                        }
+                    )
+                }
             }
             is com.sojibhuiya.jarves.whatsapp.WhatsAppCommand.OpenApp -> {
                 // Plain open is not a send follow-up. Drop every pending recipient/message and

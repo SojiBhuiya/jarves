@@ -40,6 +40,8 @@ object WhatsAppNameMatching {
         "রুমা" to "ruma", "সুমি" to "sumi", "লিমা" to "lima",
         // English words he says in Bengali script, saved in English in contacts.
         "পার্সোনাল" to "personal", "পারসোনাল" to "personal", "নোট" to "note",
+        "এলিয়াস" to "elias", "ইলিয়াস" to "elias", "এন্টারপ্রাইজ" to "enterprise",
+        "আকরাম" to "akram",
         "অফিস" to "office", "হোম" to "home", "মোবাইল" to "mobile",
         "নতুন" to "new", "পুরান" to "old", "সিম" to "sim"
     )
@@ -149,7 +151,11 @@ object WhatsAppNameMatching {
 data class WhatsAppContactMatch(
     val name: String,
     val number: String,
-    val source: String = "phone"
+    val source: String = "phone",
+    // 0.0.143: Baileys @lid chats may have no phone number yet; keep the
+    // jid so the chat is still findable/readable instead of dropped.
+    val jid: String = "",
+    val isSelf: Boolean = false
 )
 
 object WhatsAppPhoneContacts {

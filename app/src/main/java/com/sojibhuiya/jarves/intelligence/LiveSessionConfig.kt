@@ -604,7 +604,12 @@ object LiveSessionConfig {
                 "হলে বলবে খুঁজছি বা এখনো নিশ্চিত না। " +
                 "চ্যাট/contact/new-chat/call লিস্টের উত্তর শুধু সংশ্লিষ্ট tool-এর actual result থেকে " +
                 "দিবে; empty/unsynced হলে সেটা সত্যি বলবে, invented নাম দেবে না। " +
-                "পাঠানোর আদেশে app নিজেই WhatsApp flow ব্যবহার করবে; connect না থাকলেও app send যায়।"
+                "পাঠানোর আদেশে app নিজেই WhatsApp flow ব্যবহার করবে; connect না থাকলেও app send যায়। " +
+                "Existing chat-এর ভিতরের পুরনো মেসেজ/voice পড়তে whatsapp_read_chat, " +
+                "নাম/নম্বর দিয়ে chat খুঁজতে whatsapp_find_chat, নম্বরের নাম জানতে " +
+                "whatsapp_number_name ব্যবহার করবে; কখনো বলবে না পুরনো chat পড়তে পারো না। " +
+                "Personal Note হলো তার নিজের self chat। Plain 'চ্যাট বক্স ওপেন করো' মানে " +
+                "Jarves-এর নিজের chat box, WhatsApp-এর top chat নয়।"
     }
 
     /** Always-appended safety rules for the app-controlled A/B command surface. */

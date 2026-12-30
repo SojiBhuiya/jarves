@@ -115,15 +115,32 @@ function normalizeName(value) {
     .trim();
 }
 
-function rememberContact(session, jid, names) {
-  if (!jid || !jid.endsWith('@s.whatsapp.net')) return;
-  const number = jid.split('@')[0].split(':')[0];
-  if (!/^\d{7,}$/.test(number)) return;
+function jidUser(jid) { return String(jid || '').split('@')[0].split(':')[0]; }
+function isPhoneJid(jid) { return String(jid || '').endsWith('@s.whatsapp.net'); }
+function isLidJid(jid) { return String(jid || '').endsWith('@lid'); }
+
+// 0.0.143: Baileys 7 addresses many chats by @lid, not phone JID. The old
+// directory dropped every @lid contact/chat, so existing chats (Elias
+// Enterprise, Personal Note) were invisible. Keep lid entries and learn
+// lid<->phone mappings from contact id/lid pairs and message key alts.
+function rememberContact(session, jid, names, phoneNumber) {
+  if (!jid || !(isPhoneJid(jid) || isLidJid(jid))) return;
+  const user = jidUser(jid);
+  if (!/^\d{7,}$/.test(user)) return;
+  const number = isPhoneJid(jid) ? user
+    : String(phoneNumber || '').replace(/[^0-9]/g, '') ||
+      (session.lidToPhone && session.lidToPhone.get(jid)) || '';
+  if (isLidJid(jid) && number) {
+    if (!session.lidToPhone) session.lidToPhone = new Map();
+    session.lidToPhone.set(jid, number);
+  }
   const clean = [...new Set((names || []).map((n) => String(n || '').trim()).filter(Boolean))];
   const existing = session.contacts.get(jid);
   const merged = [...new Set([...(existing ? existing.names : []), ...clean])];
-  if (existing && merged.length === existing.names.length) return;
-  session.contacts.set(jid, { jid, number, names: merged });
+  const mergedNumber = number || (existing && existing.number) || '';
+  if (existing && merged.length === existing.names.length &&
+      mergedNumber === (existing.number || '')) return;
+  session.contacts.set(jid, { jid, number: mergedNumber, names: merged });
   scheduleContactsSave(session);
 }
 
@@ -148,7 +165,13 @@ function loadContacts(session) {
   try {
     const raw = fs.readFileSync(path.join(session.dir, 'contacts.json'), 'utf8');
     for (const c of JSON.parse(raw)) {
-      if (c && c.jid && c.number) session.contacts.set(c.jid, c);
+      if (c && c.jid) {
+        session.contacts.set(c.jid, c);
+        if (isLidJid(c.jid) && c.number) {
+          if (!session.lidToPhone) session.lidToPhone = new Map();
+          session.lidToPhone.set(c.jid, c.number);
+        }
+      }
     }
   } catch (_) { /* first run: no directory yet */ }
 }
@@ -251,13 +274,32 @@ function rememberCalls(session, calls) {
 }
 
 /** Contact directory in a stable, displayable order. */
+function selfNumber(session) {
+  const me = session.me || (session.sock && session.sock.user && session.sock.user.id) || '';
+  return isPhoneJid(me) ? jidUser(me) : '';
+}
+function selfJids(session) {
+  const out = new Set();
+  const user = session.sock && session.sock.user;
+  for (const jid of [session.me, user && user.id, user && user.lid]) {
+    if (jid) out.add(String(jid).split(':')[0] + '@' + String(jid).split('@')[1]);
+  }
+  const num = selfNumber(session);
+  if (num) out.add(num + '@s.whatsapp.net');
+  return out;
+}
+const SELF_ALIASES = ['Personal Note', 'Message yourself', 'নিজেকে মেসেজ', 'পার্সোনাল নোট'];
 function sortedContacts(session, limit = 100) {
+  const self = selfJids(session);
   return [...session.contacts.values()]
     .map((contact) => ({
       jid: contact.jid,
-      number: contact.number,
-      name: (contact.names || []).find((name) => String(name || '').trim()) || contact.number,
+      number: contact.number ||
+        (session.lidToPhone && session.lidToPhone.get(contact.jid)) || '',
+      name: (contact.names || []).find((name) => String(name || '').trim()) ||
+        contact.number || jidUser(contact.jid),
       names: contact.names || [],
+      isSelf: self.has(contact.jid),
     }))
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, limit);
@@ -269,40 +311,100 @@ function newChatContacts(session, limit = 50) {
 }
 
 /** Top chats in WhatsApp order (latest first), names resolved. */
+function chatEntry(session, chat) {
+  const contact = session.contacts.get(chat.jid);
+  const number = isPhoneJid(chat.jid) ? jidUser(chat.jid)
+    : (contact && contact.number) ||
+      (session.lidToPhone && session.lidToPhone.get(chat.jid)) || '';
+  const isSelf = selfJids(session).has(chat.jid) ||
+    (!!number && number === selfNumber(session));
+  const name = chat.name || (contact && contact.names && contact.names[0]) ||
+    (isSelf ? 'Personal Note' : '') || number || jidUser(chat.jid);
+  return {
+    name, number, jid: chat.jid, lastAt: chat.lastAt || 0, isSelf,
+    names: [...new Set([name, ...((contact && contact.names) || []),
+      ...(isSelf ? SELF_ALIASES : [])].filter(Boolean))],
+  };
+}
 function sortedChats(session, limit = 20) {
-  return [...session.chats.values()]
+  const list = [...session.chats.values()]
     .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))
-    .slice(0, limit)
-    .map((chat) => {
-      const contact = session.contacts.get(chat.jid);
-      const number = chat.jid.split('@')[0].split(':')[0];
-      const name = chat.name || (contact && contact.names && contact.names[0]) || number;
-      return { name, number, lastAt: chat.lastAt || 0 };
+    .map((chat) => chatEntry(session, chat));
+  // 0.0.143: the self chat ("Personal Note" in his phone) always exists
+  // even when history sync never delivered it as a named chat.
+  const num = selfNumber(session);
+  if (num && !list.some((c) => c.isSelf)) {
+    list.push({
+      name: 'Personal Note', number: num, jid: num + '@s.whatsapp.net',
+      lastAt: 0, isSelf: true, names: SELF_ALIASES.slice(),
     });
+  }
+  return list.slice(0, limit);
 }
 
 /** Matches a spoken name (plus app-supplied Bengali/English variants). */
+function nameScore(names, wanted) {
+  let best = 0;
+  for (const name of names || []) {
+    const norm = normalizeName(name);
+    if (!norm) continue;
+    const tokens = norm.split(' ');
+    for (const q of wanted) {
+      const qTokens = q.split(' ');
+      if (norm === q) best = Math.max(best, 5);
+      else if (qTokens.every((t) => tokens.includes(t))) best = Math.max(best, 4);
+      else if (tokens.some((t) => qTokens.includes(t))) best = Math.max(best, 3);
+      else if (tokens.some((t) => qTokens.some((qt) =>
+        qt.length >= 3 && (t.startsWith(qt) || qt.startsWith(t))))) best = Math.max(best, 2);
+      else if (norm.includes(q) || q.includes(norm)) best = Math.max(best, 1);
+    }
+  }
+  return best;
+}
+function normalizeNumberQuery(value) {
+  let d = String(value || '').replace(/[^0-9]/g, '');
+  if (d.length === 11 && d.startsWith('01')) d = '88' + d;
+  if (d.length === 10 && d.startsWith('1')) d = '880' + d;
+  return d;
+}
+/** Search chats+contacts by name (partial, any language variant) or number. */
+function findChats(session, queries) {
+  const raw = (queries || []).filter((v) => typeof v === 'string' && v.trim());
+  const wanted = [...new Set(raw.map(normalizeName).filter(Boolean))];
+  const numbers = raw.map(normalizeNumberQuery).filter((d) => d.length >= 7);
+  const byJid = new Map();
+  const consider = (entry, source) => {
+    let score = nameScore(entry.names && entry.names.length ? entry.names : [entry.name], wanted);
+    const num = normalizeNumberQuery(entry.number || '');
+    for (const n of numbers) {
+      if (num && num === n) score = Math.max(score, 6);
+      else if (num && (num.endsWith(n) || n.endsWith(num))) score = Math.max(score, 5);
+      else if (num && n.length >= 7 && num.includes(n.slice(-7))) score = Math.max(score, 3);
+    }
+    if (score <= 0) return;
+    const prev = byJid.get(entry.jid);
+    if (!prev || score > prev.score) byJid.set(entry.jid, { ...entry, source, score });
+  };
+  for (const chat of sortedChats(session, 1000)) consider(chat, 'whatsapp-chat');
+  for (const contact of sortedContacts(session, 2000)) {
+    consider({ ...contact, lastAt: 0 }, 'whatsapp-contact');
+  }
+  return [...byJid.values()]
+    .sort((a, b) => b.score - a.score || (b.lastAt || 0) - (a.lastAt || 0))
+    .slice(0, 10)
+    .map((entry) => entry);
+}
 function matchContacts(contacts, queries) {
   const wanted = [...new Set((queries || []).map(normalizeName).filter(Boolean))];
   if (!wanted.length) return [];
-  const scored = [];
-  for (const contact of contacts) {
-    let best = 0;
-    for (const name of contact.names || []) {
-      const norm = normalizeName(name);
-      if (!norm) continue;
-      for (const q of wanted) {
-        if (norm === q) best = Math.max(best, 3);
-        else if (norm.split(' ').includes(q) || q.split(' ').includes(norm)) best = Math.max(best, 2);
-        else if (norm.includes(q) || q.includes(norm)) best = Math.max(best, 1);
-      }
-    }
-    if (best > 0) {
-      scored.push({ name: (contact.names || [])[0] || '', number: contact.number, score: best });
-    }
-  }
-  return scored.sort((a, b) => b.score - a.score).slice(0, 5)
-    .map(({ name, number }) => ({ name, number }));
+  return contacts
+    .map((contact) => ({
+      name: (contact.names || [])[0] || '', number: contact.number || '',
+      jid: contact.jid || '', score: nameScore(contact.names, wanted),
+    }))
+    .filter((c) => c.score > 0)
+    .sort((a, b) => b.score - a.score).slice(0, 5)
+    .map(({ name, number, jid }) => ({ name, number, jid }));
 }
 
 /** 0.0.142: WhatsApp wraps many messages (disappearing/view-once/edited);
@@ -380,6 +482,93 @@ function scheduleIncomingSave(session) {
   }, 1500);
 }
 
+// 0.0.143: stored chat history. messaging-history.set used to be read for
+// chats/contacts only and its messages thrown away, and messages.upsert
+// kept only new incoming — so "পুরাতন যা আছে সেটাই পড়ো" was impossible.
+// Store bounded text/voice metadata per chat (voice keeps the raw proto
+// so the audio can be downloaded later), persisted in the encrypted blob.
+const MAX_MSGS_PER_CHAT = 200;
+const MAX_STORED_CHATS = 300;
+function loadMessages(session) {
+  try {
+    const raw = fs.readFileSync(path.join(session.dir, 'messages.json'), 'utf8');
+    const obj = JSON.parse(raw);
+    for (const [jid, list] of Object.entries(obj || {})) {
+      if (Array.isArray(list)) session.messages.set(jid, list.slice(-MAX_MSGS_PER_CHAT));
+    }
+  } catch (_) { /* first run */ }
+}
+function scheduleMessagesSave(session) {
+  if (session.messagesSaveTimer) return;
+  session.messagesSaveTimer = setTimeout(() => {
+    session.messagesSaveTimer = null;
+    try {
+      const entries = [...session.messages.entries()]
+        .sort((a, b) => ((b[1].at(-1) || {}).at || 0) - ((a[1].at(-1) || {}).at || 0))
+        .slice(0, MAX_STORED_CHATS);
+      fs.mkdirSync(session.dir, { recursive: true });
+      fs.writeFileSync(path.join(session.dir, 'messages.json'),
+        JSON.stringify(Object.fromEntries(entries)));
+      saveAuth(session);
+    } catch (e) { console.error('messages save failed:', e.message); }
+  }, 3000);
+}
+function reviveBuffers(value) {
+  if (!value || typeof value !== 'object') return value;
+  if (value.type === 'Buffer' && Array.isArray(value.data)) return Buffer.from(value.data);
+  if (Array.isArray(value)) return value.map(reviveBuffers);
+  const out = {};
+  for (const [k, v] of Object.entries(value)) out[k] = reviveBuffers(v);
+  return out;
+}
+function storeMessage(session, msg) {
+  if (!msg || !msg.key || !msg.key.remoteJid || !msg.message) return;
+  const jid = msg.key.remoteJid;
+  if (jid.endsWith('@broadcast')) return;
+  const kind = messageKind(msg);
+  const text = extractText(msg);
+  if (!text && kind === 'text') return;
+  const tsRaw = msg.messageTimestamp;
+  const ts = Number(tsRaw && tsRaw.low !== undefined ? tsRaw.low : tsRaw) || 0;
+  const entry = {
+    id: msg.key.id || '', fromMe: !!msg.key.fromMe,
+    name: msg.pushName || '', kind, text: text || `[${kind}]`,
+    at: ts ? ts * 1000 : Date.now(),
+  };
+  if (kind === 'voice') {
+    const audio = unwrapMessage(msg.message).audioMessage || {};
+    entry.mimetype = audio.mimetype || 'audio/ogg; codecs=opus';
+    entry.seconds = Number(audio.seconds || 0) || 0;
+    try { entry.raw = JSON.parse(JSON.stringify(msg)); } catch (_) {}
+  }
+  const list = session.messages.get(jid) || [];
+  const idx = entry.id ? list.findIndex((m) => m.id === entry.id) : -1;
+  if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+  else list.push(entry);
+  list.sort((a, b) => a.at - b.at);
+  session.messages.set(jid, list.slice(-MAX_MSGS_PER_CHAT));
+  scheduleMessagesSave(session);
+}
+function storedMessages(session, jid, number) {
+  const lists = [];
+  const seen = new Set();
+  const add = (key) => {
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    if (session.messages.has(key)) lists.push(...session.messages.get(key));
+  };
+  add(jid);
+  if (number) {
+    add(number + '@s.whatsapp.net');
+    for (const [lid, phone] of (session.lidToPhone || new Map())) {
+      if (phone === number) add(lid);
+    }
+  }
+  const byId = new Map();
+  for (const m of lists) byId.set(m.id || `${m.at}|${m.text}`, m);
+  return [...byId.values()].sort((a, b) => a.at - b.at);
+}
+
 async function startSocket(session) {
   if (session.sock) return session.sock;
   if (session.starting) return session.starting;
@@ -391,6 +580,7 @@ async function startSocket(session) {
     loadContacts(session);
     loadChats(session);
     loadCalls(session);
+    if (!session.messagesLoaded) { loadMessages(session); session.messagesLoaded = true; }
     if (!session.incomingLoaded) { loadIncoming(session); session.incomingLoaded = true; }
     const { state, saveCreds } = await useMultiFileAuthState(session.dir);
     // Pairing is rejected ("Couldn't link device") when the WA Web
@@ -465,15 +655,28 @@ async function startSocket(session) {
     // sends about existing chats and contacts.
     const learnContact = (c) => {
       if (!c) return;
-      rememberContact(session, c.id || c.jid, [c.name, c.notify, c.verifiedName, c.pushName]);
+      const names = [c.name, c.notify, c.verifiedName, c.pushName];
+      const id = c.id || c.jid;
+      const lid = c.lid || (isLidJid(id) ? id : null);
+      const phoneJid = isPhoneJid(id) ? id
+        : (c.phoneNumber && isPhoneJid(c.phoneNumber) ? c.phoneNumber : null);
+      if (lid && phoneJid) {
+        if (!session.lidToPhone) session.lidToPhone = new Map();
+        session.lidToPhone.set(lid, jidUser(phoneJid));
+      }
+      rememberContact(session, id, names, phoneJid ? jidUser(phoneJid) : '');
+      if (lid && lid !== id) rememberContact(session, lid, names, phoneJid ? jidUser(phoneJid) : '');
+      if (phoneJid && phoneJid !== id) rememberContact(session, phoneJid, names);
     };
-    sock.ev.on('messaging-history.set', ({ chats, contacts }) => {
+    sock.ev.on('messaging-history.set', ({ chats, contacts, messages }) => {
       (contacts || []).forEach(learnContact);
       (chats || []).forEach((chat) => {
-        rememberContact(session, chat.id, [chat.name]);
+        learnContact({ id: chat.id, lid: chat.lidJid || chat.lid, name: chat.name });
         rememberChat(session, chat);
       });
-      console.log('whatsapp directory size', session.contacts.size);
+      (messages || []).forEach((msg) => storeMessage(session, msg));
+      console.log('whatsapp directory size', session.contacts.size,
+        'chats', session.chats.size, 'stored chats', session.messages.size);
     });
     sock.ev.on('contacts.upsert', (contacts) => (contacts || []).forEach(learnContact));
     sock.ev.on('contacts.update', (contacts) => (contacts || []).forEach(learnContact));
@@ -482,16 +685,24 @@ async function startSocket(session) {
     sock.ev.on('call', (calls) => rememberCalls(session, calls));
     sock.ev.on('calls.upsert', (calls) => rememberCalls(session, calls));
     sock.ev.on('chats.upsert', (chats) => (chats || []).forEach((chat) => {
-      rememberContact(session, chat.id, [chat.name]);
+      learnContact({ id: chat.id, lid: chat.lidJid || chat.lid, name: chat.name });
       rememberChat(session, chat);
     }));
     sock.ev.on('chats.update', (chats) => (chats || []).forEach((chat) => {
-      rememberContact(session, chat.id, [chat.name]);
+      learnContact({ id: chat.id, lid: chat.lidJid || chat.lid, name: chat.name });
       rememberChat(session, chat);
     }));
     sock.ev.on('messages.upsert', ({ messages, type }) => {
       for (const msg of messages) {
-        if (!msg.key.fromMe && msg.pushName) {
+        const alt = msg.key.remoteJidAlt || msg.key.participantAlt;
+        if (alt) {
+          learnContact({
+            id: msg.key.remoteJid,
+            lid: isLidJid(msg.key.remoteJid) ? msg.key.remoteJid : alt,
+            phoneNumber: isPhoneJid(alt) ? alt : null,
+            name: msg.key.fromMe ? '' : (msg.pushName || ''),
+          });
+        } else if (!msg.key.fromMe && msg.pushName) {
           rememberContact(session, msg.key.remoteJid, [msg.pushName]);
         }
         rememberChat(session, {
@@ -499,6 +710,7 @@ async function startSocket(session) {
           name: msg.key.fromMe ? '' : (msg.pushName || ''),
           conversationTimestamp: msg.messageTimestamp,
         });
+        storeMessage(session, msg);
       }
       if (type !== 'notify') return;
       (async () => {
@@ -567,6 +779,9 @@ function getSession(secret) {
       chatsSaveTimer: null,
       calls: [],
       callsSaveTimer: null,
+      messages: new Map(),
+      messagesSaveTimer: null,
+      lidToPhone: new Map(),
     });
   }
   return sessions.get(hash);
@@ -577,6 +792,7 @@ function digitsOnly(value) {
 }
 
 async function resolveJid(sock, to) {
+  if (String(to || '').includes('@')) return String(to);
   const digits = digitsOnly(to);
   if (digits.length < 7) throw new Error('bad number');
   const results = await sock.onWhatsApp(digits);
@@ -704,7 +920,8 @@ async function handle(req, res) {
       return sendJson(res, 200, {
         ok: true, connected: session.connected,
         synced: session.chats.size > 0,
-        chats: sortedChats(session, Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 20))),
+        chats: sortedChats(session, Math.min(1000, Math.max(1, Number(url.searchParams.get('limit')) || 20))),
+        directory: session.chats.size, contacts: session.contacts.size,
       });
     }
     if (url.pathname === '/contacts' && req.method === 'GET') {
@@ -759,6 +976,137 @@ async function handle(req, res) {
         ok: true, connected: session.connected,
         synced: session.calls.length > 0,
         calls: session.calls,
+      });
+    }
+    if (url.pathname === '/find' && req.method === 'POST') {
+      // 0.0.143: find a chat/contact by name OR number (partial ok).
+      const body = await readBody(req);
+      const queries = [body.query, body.name, body.number,
+        ...(Array.isArray(body.variants) ? body.variants : [])]
+        .filter((v) => typeof v === 'string' && v.trim());
+      if (!queries.length) return sendJson(res, 400, { ok: false, error: 'query needed' });
+      await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      if (session.connected && session.chats.size === 0) {
+        await new Promise((r) => setTimeout(r, 4000));
+      }
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected,
+        synced: session.chats.size > 0 || session.contacts.size > 0,
+        directory: session.chats.size, contacts: session.contacts.size,
+        matches: findChats(session, queries),
+      });
+    }
+    if (url.pathname === '/number-name' && req.method === 'POST') {
+      // 0.0.143: read-only number -> name lookup. Never a send.
+      const body = await readBody(req);
+      const number = normalizeNumberQuery(body.number || body.query || '');
+      if (number.length < 7) return sendJson(res, 400, { ok: false, error: 'number needed' });
+      const sock = await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      const matches = findChats(session, [number]);
+      let exists = null; let businessName = '';
+      if (session.connected && number.length >= 10) {
+        try {
+          const results = await sock.onWhatsApp(number);
+          exists = !!(results && results[0] && results[0].exists);
+        } catch (_) {}
+        try {
+          const profile = await sock.getBusinessProfile(number + '@s.whatsapp.net');
+          businessName = (profile && (profile.name || profile.verifiedName)) || '';
+        } catch (_) {}
+      }
+      const top = matches[0] || null;
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected, number, exists,
+        name: (top && top.name) || businessName || '',
+        businessName, matches,
+        isSelf: number === selfNumber(session),
+      });
+    }
+    if (url.pathname === '/chat-messages' && req.method === 'POST') {
+      // 0.0.143: read inside an existing chat (history, not only new).
+      const body = await readBody(req);
+      const queries = [body.query, body.name, body.number,
+        ...(Array.isArray(body.variants) ? body.variants : [])]
+        .filter((v) => typeof v === 'string' && v.trim());
+      const sock = await startSocket(session);
+      const deadline = Date.now() + 20000;
+      while (!session.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      let chat = null;
+      if (body.jid) {
+        chat = sortedChats(session, 1000).find((c) => c.jid === body.jid) ||
+          { jid: body.jid, name: '', number: isPhoneJid(body.jid) ? jidUser(body.jid) : '' };
+      } else if (queries.length) {
+        const matches = findChats(session, queries);
+        if (matches.length === 1) chat = matches[0];
+        else if (matches.length > 1 &&
+            (matches[0].score > matches[1].score || body.number)) chat = matches[0];
+        if (!chat && matches.length > 1) {
+          return sendJson(res, 200, {
+            ok: true, connected: session.connected, ambiguous: true,
+            matches, messages: [],
+          });
+        }
+        if (!chat && body.number) {
+          const number = normalizeNumberQuery(body.number);
+          chat = { jid: number + '@s.whatsapp.net', name: '', number };
+        }
+      }
+      if (!chat) {
+        return sendJson(res, 200, {
+          ok: true, connected: session.connected, found: false, messages: [],
+          directory: session.chats.size, contacts: session.contacts.size,
+        });
+      }
+      let stored = storedMessages(session, chat.jid, chat.number);
+      const limit = Math.min(100, Math.max(1, Number(body.limit) || 30));
+      // Ask WhatsApp for older history when we have an anchor message.
+      if (session.connected && stored.length < limit && stored.length > 0 &&
+          typeof sock.fetchMessageHistory === 'function') {
+        try {
+          const oldest = stored[0];
+          await sock.fetchMessageHistory(limit, {
+            remoteJid: chat.jid, fromMe: oldest.fromMe, id: oldest.id,
+          }, Math.floor(oldest.at / 1000));
+          await new Promise((r) => setTimeout(r, 3500));
+          stored = storedMessages(session, chat.jid, chat.number);
+        } catch (e) { console.error('fetchMessageHistory failed:', e.message); }
+      }
+      const slice = stored.slice(-limit);
+      const out = [];
+      for (const m of slice) {
+        const entry = {
+          id: m.id, fromMe: m.fromMe, name: m.name || chat.name || '',
+          kind: m.kind, text: m.text, at: m.at, seconds: m.seconds || 0,
+        };
+        if (m.kind === 'voice' && body.includeVoiceAudio && m.raw) {
+          try {
+            const baileys = await import('@whiskeysockets/baileys');
+            const buffer = await baileys.downloadMediaMessage(
+              reviveBuffers(m.raw), 'buffer', {},
+              { logger: undefined, reuploadRequest: sock.updateMediaMessage },
+            );
+            if (buffer && buffer.length > 0 && buffer.length <= 4_000_000) {
+              entry.audioBase64 = buffer.toString('base64');
+              entry.mimetype = m.mimetype || 'audio/ogg; codecs=opus';
+            }
+          } catch (e) { console.error('history voice download failed:', e.message); }
+        }
+        out.push(entry);
+      }
+      return sendJson(res, 200, {
+        ok: true, connected: session.connected, found: true,
+        chat: { name: chat.name, number: chat.number, jid: chat.jid, isSelf: !!chat.isSelf },
+        stored: stored.length, messages: out,
       });
     }
     if (url.pathname === '/send' && req.method === 'POST') {
@@ -824,5 +1172,6 @@ if (require.main === module) {
 module.exports = {
   encryptBlob, decryptBlob, digitsOnly, extractText, normalizeName, matchContacts,
   sortedChats, sortedContacts, newChatContacts, chatTimestamp, rememberCalls,
-  unwrapMessage, messageKind,
+  unwrapMessage, messageKind, findChats, normalizeNumberQuery, storeMessage,
+  storedMessages, rememberContact, rememberChat, selfNumber,
 };

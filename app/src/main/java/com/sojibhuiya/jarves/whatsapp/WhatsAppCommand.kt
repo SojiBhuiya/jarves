@@ -27,6 +27,15 @@ sealed interface WhatsAppCommand {
     data object OpenApp : WhatsAppCommand
     /** Maya/মায়া is the assistant, never a WhatsApp recipient. */
     data object RecipientRejected : WhatsAppCommand
+    /** 0.0.143: read inside an existing chat (old messages/voice too).
+     *  recipient may be blank = the chat just mentioned / top chat. */
+    data class ReadChat(
+        val recipient: String, val phone: String?, val voiceOnly: Boolean = false
+    ) : WhatsAppCommand
+    /** 0.0.143: number -> name, read-only, never a send. */
+    data class NumberName(val phone: String) : WhatsAppCommand
+    /** 0.0.143: he dictated a number to note; next utterance may ask its name. */
+    data class NoteNumber(val phone: String) : WhatsAppCommand
 }
 
 object WhatsAppCommandParser {
@@ -49,6 +58,67 @@ object WhatsAppCommandParser {
         val text = raw.trim()
         val lower = text.lowercase()
         val mentions = mentionsWhatsApp(text)
+
+        // 0.0.143: plain "চ্যাট বক্স ওপেন করো" is the Jarves chat box,
+        // never WhatsApp's top chat. Only an explicit WhatsApp mention
+        // makes it a WhatsApp command.
+        if (!mentions && (lower.contains("চ্যাট বক্স") || lower.contains("chat box") ||
+                lower.contains("chatbox"))
+        ) return null
+
+        val spokenPhone = Regex("""\\+?\\d[\\d\\s-]{8,}\\d""").find(text)
+            ?.value?.filter { it.isDigit() }?.takeIf { it.length >= 10 }
+            ?.let { if (it.length == 11 && it.startsWith("01")) "88$it" else it }
+        // Number -> name is a read-only lookup, not a send:
+        // "WhatsApp এ ঢুকে দেখো এটার কি নাম লেখা আছে"
+        val numberNameHints = listOf(
+            "কি নাম লেখা", "কী নাম লেখা", "নাম লেখা আছে", "নামটা কি", "নাম কি",
+            "কার নম্বর", "কার নাম্বার", "what name", "whose number", "name written"
+        )
+        if (numberNameHints.any { lower.contains(it) }) {
+            return WhatsAppCommand.NumberName(spokenPhone ?: "")
+        }
+        // Read inside a chat: old messages / voice / what they wrote.
+        val readHints = listOf(
+            "পুরাতন", "পুরনো", "কি লিখেছে", "কী লিখেছে", "কি লেখা আছে", "কী লেখা আছে",
+            "কি বলেছে", "কী বলেছে", "দাম কত বলেছে", "মেসেজটা পড়ো", "মেসেজ পড়ো",
+            "পড়ে শোনাও", "পড়ে জানাও", "শুনতে পারো কিনা", "ভয়েস আছে দেখো",
+            "ভয়েসটা শুনো", "ভয়েস শুনো", "chat খুঁজে দেখো", "চ্যাট খুঁজে দেখো",
+            "read the chat", "read old", "old message"
+        )
+        val readVerbHints = listOf(
+            "মেসেজটা চেক করো", "মেসেজ চেক করো", "ওইখানে কি লেখা", "ওখানে কি লেখা"
+        )
+        if ((mentions || whatsappConnected) &&
+            (readHints.any { lower.contains(it) } ||
+                readVerbHints.any { lower.contains(it) })
+        ) {
+            // Recipient: words before WhatsApp/chat, or a known-style name
+            // before "এর/র chat|মেসেজ"; blank means last/top chat.
+            var who = ""
+            val beforeWa = Regex(
+                """([\\p{L}\\p{M}]+(?:\\s+[\\p{L}\\p{M}]+){0,2})\\s+(?:whatsapp|হোয়াটসঅ্যাপ)""",
+                RegexOption.IGNORE_CASE
+            ).find(text)?.groupValues?.get(1)?.trim().orEmpty()
+            if (beforeWa.isNotBlank() &&
+                beforeWa.split(Regex("""\\s+""")).none {
+                    it.lowercase() in setOf("maya", "মায়া", "মায়া", "দেখো", "খুঁজে")
+                }
+            ) who = beforeWa
+            if (who.isBlank()) {
+                who = Regex(
+                    """([\\p{L}\\p{M}]+(?:\\s+[\\p{L}\\p{M}]+){0,2})\\s*(?:এর|র)\\s+(?:chat|চ্যাট|মেসেজ|ভয়েস)"""
+                ).find(text)?.groupValues?.get(1)?.trim().orEmpty()
+            }
+            val voiceOnly = lower.contains("ভয়েস") || lower.contains("voice")
+            return WhatsAppCommand.ReadChat(who, spokenPhone, voiceOnly)
+        }
+        // A bare dictated number: note it, do not ask what to send.
+        if (spokenPhone != null &&
+            listOf("নম্বর", "নাম্বার", "number", "উঠাও", "নোট করো", "লিখে রাখো")
+                .any { lower.contains(it) } &&
+            listOf("পাঠাও", "মেসেজ করো", "send").none { lower.contains(it) }
+        ) return WhatsAppCommand.NoteNumber(spokenPhone)
 
         // Specific list types must be checked before the generic chat-list
         // phrase: "new chat list" also contains "chat list".

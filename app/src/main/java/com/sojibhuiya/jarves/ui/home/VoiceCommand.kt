@@ -189,7 +189,7 @@ object VoiceCommandParser {
      * a phrase, but only when the complete particle ends at a word boundary.
      */
     private fun hasAttachedParticleAfter(text: String, end: Int): Boolean {
-        val particles = listOf("কে", "রে", "এর", "এ", "তে", "ke", "re", "er")
+        val particles = listOf("কে", "রে", "এর", "এ", "তে", "টা", "টি", "ke", "re", "er", "ta", "ti")
         return particles.any { particle ->
             text.startsWith(particle, end, ignoreCase = true) &&
                 (end + particle.length == text.length ||
@@ -259,7 +259,7 @@ object VoiceCommandParser {
     private val EDIT_ACTIONS = listOf("edit", "এডিট", "সম্পাদনা", "পরিবর্তন")
 
     private val CHAT_BOX_SUBJECTS = listOf(
-        "chat box", "chatbox", "চ্যাট বক্স", "চ্যাটবক্স", "chat", "চ্যাট"
+        "chat box", "chatbox", "চ্যাট বক্স", "চ্যাটবক্স", "চ্যাট বক্সটা", "chat", "চ্যাট"
     )
     private val SETTINGS_SUBJECTS = listOf("settings", "setting", "সেটিংস", "সেটিং")
     private val PLUGIN_SUBJECTS = listOf("plugin", "plugins", "প্লাগইন", "প্লাগইনস", "প্লাগিন")
