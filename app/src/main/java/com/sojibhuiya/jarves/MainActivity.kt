@@ -2881,6 +2881,10 @@ private fun AgiApp() {
         val noor = NoorLinkClient(context.applicationContext)
         noorPendingMessages.addAll(noor.loadPendingInbox())
         noorPendingReports.addAll(noor.loadPendingReports())
+        // 0.0.141: chat snapshot for Noor — sent on open and when chats change,
+        // at most once a minute so the free KV write limit is never approached.
+        var lastChatSyncFingerprint: String? = null
+        var lastChatSyncAt = 0L
         while (true) {
             // 0.0.124: heartbeat + inbox fetch must not wait for chat loading;
             // only message processing below needs conversationsReady.
@@ -2903,6 +2907,24 @@ private fun AgiApp() {
                                 .put("event", "inbox_sync_error")
                                 .put("reason", (syncError.message ?: "Noor inbox sync failed").take(120))
                         ))
+                    }
+                }
+
+                // 0.0.141: keep Noor's view of the chat list/conversations fresh.
+                // A failed sync never blocks inbox or reports; it retries next minute.
+                if (conversationsReady) {
+                    val nowMillis = System.currentTimeMillis()
+                    if (nowMillis - lastChatSyncAt >= 60_000L) {
+                        val allChats = conversationRepository.load()
+                        val fingerprint = allChats.joinToString("|") { chat ->
+                            "${chat.id}:${chat.title}:${chat.updatedAt}:${chat.messages.size}:${chat.messages.lastOrNull()?.id}"
+                        }
+                        if (fingerprint != lastChatSyncFingerprint) {
+                            lastChatSyncAt = nowMillis
+                            if (runCatching { noor.syncChats(token, allChats) }.isSuccess) {
+                                lastChatSyncFingerprint = fingerprint
+                            }
+                        }
                     }
                 }
 
