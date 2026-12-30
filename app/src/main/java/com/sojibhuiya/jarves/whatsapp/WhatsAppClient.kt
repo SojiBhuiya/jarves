@@ -118,14 +118,19 @@ class WhatsAppClient(private val context: Context) {
             if (rawNumber.isBlank()) rawNumber = map["jid"]?.toString().orEmpty()
             if (rawNumber.isBlank()) rawNumber = map["from"]?.toString().orEmpty()
             if (rawNumber.isBlank()) rawNumber = map["to"]?.toString().orEmpty()
-            val number = WhatsAppNameMatching.normalizePhone(rawNumber)
-                ?: return@mapNotNull null
-            val name = listOf("name", "pushName", "contactName", "from", "to")
+            val jid = map["jid"]?.toString()?.trim().orEmpty()
+            // 0.0.143: @lid chats may have no phone number; do not drop them.
+            val number = WhatsAppNameMatching.normalizePhone(rawNumber) ?: ""
+            if (number.isBlank() && jid.isBlank()) return@mapNotNull null
+            val name = listOf("name", "pushName", "contactName")
                 .firstNotNullOfOrNull { field ->
                     map[field]?.toString()?.trim()?.takeIf { it.isNotBlank() }
-                } ?: number
-            WhatsAppContactMatch(name, number, source)
-        }.distinctBy { it.number }
+                } ?: number.ifBlank { jid }
+            WhatsAppContactMatch(
+                name, number, source, jid = jid,
+                isSelf = map["isSelf"] == true
+            )
+        }.distinctBy { it.jid.ifBlank { it.number } }
     }
 
     private fun isSynced(result: Map<*, *>, matches: List<*>): Boolean =
@@ -167,7 +172,7 @@ class WhatsAppClient(private val context: Context) {
 
     /** Chats with their numbers, in WhatsApp order. */
     suspend fun chatDirectory(): Pair<Boolean, List<WhatsAppContactMatch>> {
-        val result = request("GET", "/chats?limit=200", timeoutMs = 60_000)
+        val result = request("GET", "/chats?limit=500", timeoutMs = 60_000)
         val matches = parseMatches(result, "chats", "whatsapp-chat")
         return isSynced(result, matches) to matches
     }
@@ -192,6 +197,41 @@ class WhatsAppClient(private val context: Context) {
         val matches = parseMatches(result, "calls", "whatsapp-call")
         return isSynced(result, matches) to matches
     }
+
+    /** 0.0.143: find a chat/contact by name or number (partial ok). */
+    suspend fun findChat(query: String): Pair<Boolean, List<WhatsAppContactMatch>> {
+        val result = request(
+            "POST", "/find",
+            mapOf(
+                "query" to query,
+                "variants" to WhatsAppNameMatching.variants(query)
+            ),
+            timeoutMs = 60_000
+        )
+        val matches = parseMatches(result, "matches", "whatsapp-chat")
+        return isSynced(result, matches) to matches
+    }
+
+    /** 0.0.143: read inside an existing chat, old messages included. */
+    suspend fun readChat(
+        query: String, phone: String?, jid: String = ""
+    ): Map<*, *> = request(
+        "POST", "/chat-messages",
+        mapOf(
+            "query" to query,
+            "variants" to WhatsAppNameMatching.variants(query),
+            "number" to (phone ?: ""),
+            "jid" to jid,
+            "limit" to 30,
+            "includeVoiceAudio" to true
+        ),
+        timeoutMs = 90_000
+    )
+
+    /** 0.0.143: number -> name, read-only. */
+    suspend fun numberName(phone: String): Map<*, *> = request(
+        "POST", "/number-name", mapOf("number" to phone), timeoutMs = 60_000
+    )
 
     suspend fun sendMessage(to: String, text: String) {
         request("POST", "/send", mapOf("to" to to, "text" to text))
@@ -297,6 +337,76 @@ class WhatsAppClient(private val context: Context) {
 
 /** Voice-tool runner for WhatsApp: real sends, honest Bengali results. */
 object WhatsAppToolRunner {
+    /** 0.0.143: format stored chat history; voice notes transcribed. */
+    suspend fun readChatReport(
+        client: WhatsAppClient, query: String, phone: String?,
+        jid: String = "", voiceOnly: Boolean = false
+    ): String {
+        val result = client.readChat(query, phone, jid)
+        if (result["ambiguous"] == true) {
+            val items = (result["matches"] as? List<*>)?.mapNotNull { it as? Map<*, *> }
+                .orEmpty()
+            val list = items.mapIndexed { i, m ->
+                val num = m["number"]?.toString().orEmpty()
+                "${i + 1}. ${m["name"]}" +
+                    if (num.isNotBlank()) " (…${num.takeLast(4)})" else ""
+            }.joinToString("\n")
+            return "একই নামে একাধিক chat পেয়েছি, কোনটা পড়বো নম্বর বলো:\n$list"
+        }
+        if (result["found"] != true) {
+            return "WhatsApp chat list-এ ${query.ifBlank { phone ?: "" }} খুঁজে পাইনি। " +
+                "নাম বা নম্বরটা আরেকবার বলো।"
+        }
+        val chat = result["chat"] as? Map<*, *>
+        val chatName = chat?.get("name")?.toString()?.takeIf { it.isNotBlank() }
+            ?: query.ifBlank { phone ?: "chat" }
+        val messages = (result["messages"] as? List<*>)
+            ?.mapNotNull { it as? Map<*, *> }.orEmpty()
+        if (messages.isEmpty()) {
+            return "$chatName-এর chat পেয়েছি, কিন্তু ভিতরের পুরনো মেসেজ এখনো " +
+                "আমার কাছে আসেনি। নতুন মেসেজ এলে পড়তে পারবো।"
+        }
+        val lines = mutableListOf<String>()
+        for (m in messages.takeLast(15)) {
+            val who = if (m["fromMe"] == true) "তুমি" else chatName
+            val kind = m["kind"]?.toString().orEmpty()
+            val text = m["text"]?.toString().orEmpty()
+            when {
+                kind == "voice" || text == "[voice note]" -> {
+                    val heard = client.transcribeVoiceNote(
+                        m["audioBase64"]?.toString().orEmpty(),
+                        m["mimetype"]?.toString().orEmpty()
+                    )
+                    lines += if (heard.isNotBlank()) {
+                        "$who voice message-এ বলেছে: \"$heard\""
+                    } else {
+                        "$who একটা voice message দিয়েছে, কিন্তু শুনে বুঝতে পারিনি।"
+                    }
+                }
+                !voiceOnly && text.isNotBlank() -> lines += "$who: \"$text\""
+            }
+        }
+        if (lines.isEmpty()) return "$chatName-এর chat-এ voice message পাইনি।"
+        return "$chatName-এর chat-এ যা আছে:\n" + lines.joinToString("\n")
+    }
+
+    suspend fun numberNameReport(client: WhatsAppClient, phone: String): String {
+        val result = client.numberName(phone)
+        val name = result["name"]?.toString()?.trim().orEmpty()
+        val tail = phone.takeLast(4)
+        return when {
+            result["isSelf"] == true ->
+                "…$tail নম্বরটা তোমার নিজের, WhatsApp-এ Personal Note / নিজের chat।"
+            name.isNotBlank() && name != phone ->
+                "…$tail নম্বরে WhatsApp-এ নাম লেখা আছে: $name।"
+            result["exists"] == true ->
+                "…$tail নম্বরটা WhatsApp-এ আছে, কিন্তু নাম লেখা পাইনি।"
+            result["exists"] == false ->
+                "…$tail নম্বরটা WhatsApp-এ পাওয়া যায়নি।"
+            else -> "…$tail নম্বরের নাম WhatsApp-এ খুঁজে পাইনি।"
+        }
+    }
+
     suspend fun run(context: Context, toolName: String, args: Map<*, *>?): String {
         val client = WhatsAppClient(context)
         fun arg(name: String): String = args?.get(name)?.toString()?.trim().orEmpty()
@@ -311,7 +421,7 @@ object WhatsAppToolRunner {
                 prefix = "$label: ",
                 postfix = "।"
             ) { match ->
-                "${match.name} (…${match.number.takeLast(4)})"
+                if (match.number.isNotBlank()) "${match.name} (…${match.number.takeLast(4)})" else match.name
             }
             synced -> "$emptyLabel এখনো খালি দেখাচ্ছে।"
             else -> "$emptyLabel আমার কাছে এখনো sync হয়নি, তাই লিস্ট বলতে পারছি না।"
@@ -412,6 +522,30 @@ object WhatsAppToolRunner {
                 "whatsapp_call_list" -> {
                     val (synced, matches) = client.callList()
                     formatList(synced, matches, "WhatsApp call list", "WhatsApp call list")
+                }
+                "whatsapp_find_chat" -> {
+                    val query = arg("query").ifBlank { arg("name") }.ifBlank { arg("number") }
+                    if (query.isBlank()) "কার chat খুঁজবো, নাম বা নম্বরটা বলো।"
+                    else {
+                        val (synced, matches) = client.findChat(query)
+                        if (matches.isNotEmpty()) {
+                            formatList(true, matches, "WhatsApp-এ পেয়েছি", "")
+                        } else if (synced) {
+                            "WhatsApp chat list/contact-এ $query পাওয়া যায়নি।"
+                        } else {
+                            "WhatsApp chat list এখনো sync হয়নি, তাই $query খুঁজতে পারছি না।"
+                        }
+                    }
+                }
+                "whatsapp_read_chat" -> {
+                    val query = arg("name").ifBlank { arg("query") }
+                    val phone = WhatsAppNameMatching.normalizePhone(arg("number"))
+                    readChatReport(client, query, phone)
+                }
+                "whatsapp_number_name" -> {
+                    val phone = WhatsAppNameMatching.normalizePhone(arg("number"))
+                    if (phone == null) "কোন নম্বরের নাম দেখবো, নম্বরটা বলো।"
+                    else numberNameReport(client, phone)
                 }
                 else -> "এই WhatsApp টুলটা আমি চিনি না।"
             }

@@ -187,6 +187,21 @@ object PluginRegistry {
                 descriptionBn = "WhatsApp new-chat candidates list দেখা — শুধু linked directory থেকে"
             ),
             PluginTool(
+                name = "whatsapp_find_chat",
+                descriptionBn = "WhatsApp chat list/contact-এ নাম বা নম্বর (আংশিক হলেও) খুঁজে দেখা; parameters = query",
+                parameters = listOf("query")
+            ),
+            PluginTool(
+                name = "whatsapp_read_chat",
+                descriptionBn = "WhatsApp-এর existing chat খুলে ভিতরের পুরনো মেসেজ/voice পড়া; parameters = name, number",
+                parameters = listOf("name", "number")
+            ),
+            PluginTool(
+                name = "whatsapp_number_name",
+                descriptionBn = "নম্বর দিয়ে WhatsApp-এ কি নাম লেখা আছে দেখা (শুধু পড়া, পাঠানো নয়); parameters = number",
+                parameters = listOf("number")
+            ),
+            PluginTool(
                 name = "whatsapp_call_list",
                 descriptionBn = "WhatsApp call metadata list দেখা — শুধু Baileys call events থেকে"
             )
